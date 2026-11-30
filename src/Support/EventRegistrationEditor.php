@@ -148,6 +148,22 @@ class EventRegistrationEditor
         ];
     }
 
+    /** The registration's values for the change form (who comes, their passes, the donation). */
+    public static function changeFormData(EventRegistration $registration): array
+    {
+        $data = self::formData($registration);
+        $people = array_values((array) $registration->people);
+        $data['ticket'] = isset($people[0]['ticket_id']) ? (string) $people[0]['ticket_id'] : '';
+        foreach ($data['guests'] as $i => $guest) {
+            $data['guests'][$i]['ticket'] = isset($people[$i + 1]['ticket_id']) ? (string) $people[$i + 1]['ticket_id'] : '';
+        }
+        $data['donation'] = (float) $registration->donation > 0 ? (float) $registration->donation : '';
+        // The donation as chosen: one of the suggested amounts, another amount, or none.
+        $data['donation_choice'] = EventPaidRegistrar::donationChoiceOf($registration->event, (float) $registration->donation);
+
+        return $data;
+    }
+
     /**
      * Save the corrections. Only the details: the same people, each with their
      * ticket, age group and membership; a member's email kept.

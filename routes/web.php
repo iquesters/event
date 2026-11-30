@@ -38,6 +38,8 @@ Route::middleware('web')->group(function () use ($ulid) {
             Route::post('/{uid}/attendees', [EventManageController::class, 'addAttendee'])->where('uid', $ulid)->name('attendees.add');
             Route::get('/registrations/{uid}', [EventManageController::class, 'registration'])->where('uid', $ulid)->name('registrations.show');
             Route::post('/registrations/{uid}/cancel', [EventManageController::class, 'cancelRegistration'])->where('uid', $ulid)->name('registrations.cancel');
+            // Gone on to pay but not paid: let the registrant change who comes again (no payment details sent).
+            Route::post('/registrations/{uid}/unlock', [EventManageController::class, 'unlockRegistration'])->where('uid', $ulid)->name('registrations.unlock');
             // Correct a registration's details (names, mobiles, meals, a member's details): any time.
             Route::put('/registrations/{uid}', [EventManageController::class, 'updateRegistration'])->where('uid', $ulid)->name('registrations.update');
 
@@ -58,6 +60,8 @@ Route::middleware('web')->group(function () use ($ulid) {
             // Paid events: the registration with guests and meals; then the pay page.
             Route::post('/{uid}/pay-register', [EventController::class, 'payRegister'])->where('uid', $ulid)->name('pay-register');
             Route::post('/{uid}/pay-quote', [EventController::class, 'payQuote'])->where('uid', $ulid)->name('pay-quote');
+            // Before going on to pay: change who comes (the same order, at today's prices).
+            Route::post('/{uid}/pay-register/change', [EventController::class, 'changeRegistration'])->where('uid', $ulid)->name('pay-register.change');
             // The registrant corrects their registration's details until registration closes.
             Route::put('/{uid}/registration', [EventController::class, 'updateRegistration'])->where('uid', $ulid)->name('registration.update');
             Route::delete('/{uid}/register', [EventController::class, 'cancel'])->where('uid', $ulid)->name('cancel');

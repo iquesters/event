@@ -7,5 +7,6 @@
         @else
             With {{ $ticket['membership']['name'] }}: {{ $money($ticket['membership']['price']) }}
         @endif
+        @if (! empty($ticket['membership']['validity']))<span class="text-muted"> · {{ $ticket['membership']['validity'] }}</span>@endif
     </div>
 @endif

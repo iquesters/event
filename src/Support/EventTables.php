@@ -27,6 +27,8 @@ class EventTables
             'row_component' => self::ATTENDEE_ROW,
             'record' => [
                 ['html' => '/events/manage/registrations/{uid}/summary', 'title' => 'Registration'],
+                // Gone on to pay, no payment details sent: let them change who comes again.
+                ['form' => EventForms::UNLOCK_REGISTRATION, 'mode' => 'edit', 'title' => 'Let them change it again', 'when' => ['can_unlock' => '1']],
                 ['form' => EventForms::ADMIN_CANCEL_REGISTRATION, 'mode' => 'edit', 'title' => 'Cancel this registration', 'when' => ['can_cancel' => '1']],
             ],
             'dt-options' => [

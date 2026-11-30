@@ -26,9 +26,9 @@
     "php": "^8.3",
     "laravel/framework": "^12.0|^13.0",
     "iquesters/foundation": "^2.2",
-    "iquesters/user-interface": "^2.4",
+    "iquesters/user-interface": "^2.5",
     "iquesters/organisation": "^2.2",
-    "iquesters/commerce": "^2.0",
+    "iquesters/commerce": "^2.1",
     "spatie/laravel-permission": "^8.0"
   },
   "require-dev": {

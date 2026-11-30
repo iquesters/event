@@ -92,11 +92,74 @@ class EventPaidRegistrar
             // A guest's mobile is optional; a member's is needed (checked in people(): only an adult can be one).
             'guests.*.phone' => ['nullable', ...$phone],
             'guests.*.ticket' => ['nullable', Rule::in($tickets)],
+            // Suggested amounts (set on the donation product): one of them, "other" (then the amount box) or "none".
+            'donation_choice' => ['nullable', Rule::in(self::donationChoices($event))],
             // Empty: no donation; else within the donation product's limits (₹1 or more when it sets none).
-            'donation' => ['nullable', 'numeric', 'min:'.$donationLimits['min'], 'max:'.($donationLimits['max'] ?? 10000000)],
+            // With suggested amounts the box counts only for "Other amount" (else ignored, even if filled before).
+            'donation' => [
+                ...($donationProduct && $donationProduct->suggestedAmounts() ? ['exclude_unless:donation_choice,other', 'required'] : ['nullable']),
+                'numeric', 'min:'.$donationLimits['min'], 'max:'.($donationLimits['max'] ?? 10000000),
+            ],
             'accept_terms' => [$admin ? 'nullable' : 'accepted'],
             'note' => ['nullable', 'string', 'max:500'],
         ];
+    }
+
+    /**
+     * The donation's choices on the form: its suggested amounts (as "1000"),
+     * "other" and "none". Empty when it suggests none (just the amount box).
+     *
+     * @return array<int, string>
+     */
+    public static function donationChoices(Event $event): array
+    {
+        $product = EventProducts::donationOffered($event);
+        $amounts = $product ? $product->suggestedAmounts() : [];
+
+        return $amounts ? [...array_map(fn (float $a) => self::amountKey($a), $amounts), 'other', 'none'] : [];
+    }
+
+    /**
+     * What is given, from the form: the suggested amount picked, the amount
+     * typed for "Other amount" (or, with no suggestions, the amount box), else 0.
+     */
+    public static function donationAmount(Event $event, array $data): float
+    {
+        // No donation asked: the amount as sent, so registering refuses it ("This event takes no donations.").
+        if (! EventProducts::donationOffered($event)) {
+            return max(0, round((float) ($data['donation'] ?? 0), 2));
+        }
+        $choice = (string) ($data['donation_choice'] ?? '');
+        $choices = self::donationChoices($event);
+        if ($choices !== []) {
+            if ($choice === 'other') {
+                return max(0, round((float) ($data['donation'] ?? 0), 2));
+            }
+
+            return in_array($choice, $choices, true) && is_numeric($choice) ? round((float) $choice, 2) : 0.0;
+        }
+
+        return max(0, round((float) ($data['donation'] ?? 0), 2));
+    }
+
+    /** A saved donation as the form's choice: its suggested amount or "other"; empty for none (or without suggestions). */
+    public static function donationChoiceOf(?Event $event, float $donation): string
+    {
+        $choices = $event ? self::donationChoices($event) : [];
+        if ($choices === []) {
+            return '';
+        }
+        if ($donation <= 0) {
+            return ''; // nothing picked: no donation
+        }
+
+        return in_array(self::amountKey($donation), $choices, true) ? self::amountKey($donation) : 'other';
+    }
+
+    /** An amount as a choice's value: "1000", "1250.5". */
+    private static function amountKey(float $amount): string
+    {
+        return rtrim(rtrim(number_format($amount, 2, '.', ''), '0'), '.');
     }
 
     public static function messages(?Event $event = null): array
@@ -106,6 +169,8 @@ class EventPaidRegistrar
         $limits = $donation ? $donation->amountLimitsText() : '₹1 or more';
 
         return [
+            'donation.required' => 'Enter the amount you would like to give.',
+            'donation_choice.in' => 'Choose one of the amounts, "Other amount" or "No thanks".',
             'donation.min' => "A donation is {$limits} (or leave it empty).",
             'donation.max' => "A donation is {$limits}.",
             'accept_terms.accepted' => 'Please agree to the Terms and the Privacy policy.',
@@ -193,7 +258,7 @@ class EventPaidRegistrar
                 'children' => count(array_filter($people, fn ($p) => $p['age_group'] === 'child')),
                 'veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'veg')),
                 'non_veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'non_veg')),
-                'donation' => round((float) ($data['donation'] ?? 0), 2),
+                'donation' => self::donationAmount($event, $data),
                 'people' => $people,
                 'note' => isset($data['note']) ? mb_substr(trim((string) $data['note']), 0, 500) : null,
                 'source' => $admin ? 'admin' : 'self',
@@ -211,7 +276,7 @@ class EventPaidRegistrar
                 'name' => $people[0]['name'],
                 'email' => $people[0]['email'],
                 'phone' => $people[0]['phone'],
-            ], $this->items($event, $registration, $people, $admin, $userId, (float) ($data['donation'] ?? 0), $mode), [
+            ], $this->items($event, $registration, $people, $admin, $userId, self::donationAmount($event, $data), $mode), [
                 // Numbered by commerce (its order_reference_prefix setting).
                 'source' => $admin ? 'admin' : 'event_registration',
                 'ref_type' => 'event_registration',
@@ -238,12 +303,120 @@ class EventPaidRegistrar
         return $registration->fresh(['order', 'event']);
     }
 
+    /** May the registrant still change who comes (before going on to pay)? */
+    public static function mayChange(EventRegistration $registration): bool
+    {
+        $order = $registration->order;
+
+        return $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT
+            && $order && $order->isChangeable()
+            // Full is fine: they may remove people (adding someone checks the places).
+            && $registration->event && ! $registration->event->registrationClosedReason(ignoreFull: true);
+    }
+
+    /**
+     * Change a registration before payment starts: the same order (its number
+     * and pay link stay) with the people as now entered, at today's prices.
+     * The places it holds count as free for it; a person added needs a place.
+     *
+     * @param  array  $data  validated by rules()
+     *
+     * @throws \DomainException with a message for the person
+     * @throws OrderException
+     */
+    public function change(EventRegistration $registration, array $data, Authenticatable $user): EventRegistration
+    {
+        $event = $registration->event;
+        $userId = (int) $user->getAuthIdentifier();
+        if ((int) $registration->user_id !== $userId) {
+            throw new \DomainException('This isn\'t your registration.');
+        }
+        if (! self::mayChange($registration)) {
+            throw new \DomainException($registration->order?->paymentStarted()
+                ? 'You have gone on to pay, so this registration can no longer be changed. Please contact the organisers.'
+                : 'This registration can no longer be changed.');
+        }
+
+        $mode = $event->attendModeFor($data['attend_mode'] ?? null);
+        $people = $this->people($event, $data, false, $mode);
+        $before = array_values((array) $registration->people);
+
+        DB::transaction(function () use ($registration, $event, $data, &$people, $userId, $mode, $before) {
+            $event = Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
+            // The places: those coming in person, with the places this registration already holds free for it.
+            $inPerson = fn (array $list) => $event->isHybrid()
+                ? count(array_filter($list, fn ($p) => $registration->attendModeOf((array) $p) === EventRegistration::ATTEND_IN_PERSON))
+                : count($list);
+            $coming = $inPerson($people);
+            $left = $coming > 0 && $event->seatsLeft() !== null ? $event->seatsLeft() + $inPerson($before) : null;
+            if ($left !== null && $left < $coming) {
+                $where = $event->isHybrid() ? ' in person (you can still join online)' : '';
+                throw new \DomainException($left === 1 ? "Only 1 place is left{$where}." : "Only {$left} places are left{$where}.");
+            }
+
+            $order = $this->orders->change($registration->order, $this->items($event, $registration, $people, false, $userId, self::donationAmount($event, $data), $mode), [
+                'by' => $userId,
+                'note' => self::peopleChange($before, $people),
+            ]);
+
+            $registration->update([
+                'name' => $people[0]['name'],
+                'email' => $people[0]['email'],
+                'phone' => $people[0]['phone'],
+                'gender' => $people[0]['gender'],
+                'meal' => $people[0]['meal'],
+                'attend_mode' => $event->isHybrid() ? $mode : null,
+                'online_people' => $event->isHybrid() ? count(array_filter($people, fn ($p) => $p['attend_mode'] === EventRegistration::ATTEND_ONLINE)) : 0,
+                'guests' => count($people) - 1,
+                'adults' => count(array_filter($people, fn ($p) => $p['age_group'] === 'adult')),
+                'children' => count(array_filter($people, fn ($p) => $p['age_group'] === 'child')),
+                'veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'veg')),
+                'non_veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'non_veg')),
+                'donation' => self::donationAmount($event, $data),
+                'people' => $people,
+                'status' => self::statusFor($order->status) ?? EventRegistration::STATUS_AWAITING_PAYMENT,
+                'edit_history' => [...(array) $registration->edit_history, [
+                    'at' => now()->toIso8601String(),
+                    'by' => $userId,
+                    'by_name' => $registration->user?->name,
+                    'admin' => false,
+                    'changes' => array_values(array_filter([
+                        self::peopleChange($before, $people),
+                        'Total: ₹'.number_format((float) $registration->order->total, 2).' → ₹'.number_format((float) $order->total, 2),
+                    ])),
+                ]],
+            ]);
+        });
+
+        static::logInfo('Paid registration changed', ['event' => $event->uid, 'registration' => $registration->uid, 'people' => count($people)]);
+
+        return $registration->fresh(['order', 'event']);
+    }
+
+    /** "Added Amit; removed Bina" (by name; people keep their place by name and role). */
+    private static function peopleChange(array $before, array $after): string
+    {
+        $names = fn (array $list) => array_map(fn ($p) => trim((string) ($p['name'] ?? '')), array_slice($list, 1));
+        $added = array_values(array_diff($names($after), $names($before)));
+        $removed = array_values(array_diff($names($before), $names($after)));
+
+        return implode('; ', array_filter([
+            $added ? 'Added '.implode(', ', $added) : null,
+            $removed ? 'Removed '.implode(', ', $removed) : null,
+            ! $added && ! $removed ? 'Changed the registration' : null,
+        ]));
+    }
+
     /** Cancel a registration whose order isn't paid (its order is cancelled too, giving back stock). */
-    public function cancel(EventRegistration $registration, ?int $by = null, ?string $reason = null): void
+    public function cancel(EventRegistration $registration, ?int $by = null, ?string $reason = null, bool $admin = false): void
     {
         $order = $registration->order;
         if ($order?->isPaid() && (float) $order->total > 0) {
             throw new \DomainException('This registration is paid. Please contact the organisers to cancel it.');
+        }
+        // Gone on to pay: they may have paid by UPI already; the organisers cancel it if needed.
+        if (! $admin && $order && ! $order->isPaid() && $order->paymentStarted()) {
+            throw new \DomainException('You have gone on to pay, so this registration can\'t be cancelled here. Please contact the organisers.');
         }
         DB::transaction(function () use ($registration, $order, $by, $reason) {
             // A free order stays paid (nothing to give back); an unpaid one is cancelled.
@@ -312,6 +485,8 @@ class EventPaidRegistrar
             $price = (float) $t['product']->price;
             $lines[$ticketId]['membership'] = [
                 'name' => $membership ?: $t['name'],
+                // How long it lasts (its product in commerce), e.g. "valid 1 Jan 2027 – 31 Dec 2027".
+                'validity' => EventProducts::membershipValidity($t),
                 // null: the same price as the ticket (the membership costs nothing extra).
                 'price' => abs($price - $lines[$ticketId]['price']) < 0.005 ? null : $price,
             ];
@@ -355,7 +530,7 @@ class EventPaidRegistrar
                 $lines[] = ['who' => $person['who'], 'ticket' => null, 'price' => null];
             }
         }
-        $donation = EventProducts::donationOffered($event) ? max(0, round((float) ($data['donation'] ?? 0), 2)) : 0.0;
+        $donation = EventProducts::donationOffered($event) ? self::donationAmount($event, $data) : 0.0;
 
         return [
             'lines' => $lines,

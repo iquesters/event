@@ -26,6 +26,15 @@ class EventServiceProvider extends BaseServiceProvider
             $this->app->make($registry)->register(\Iquesters\Event\Support\EventTables::ATTENDEE_ROW, 'event::records.attendee.summary', 'summary', 'Attendee (name, status badge, order, people)');
         }
 
+        // The pay page's "Change registration" (before going on to pay): back to the event page, the change form open.
+        if (class_exists(\Iquesters\Payment\Support\OrderChangeLinks::class)) {
+            \Iquesters\Payment\Support\OrderChangeLinks::register('event_registration', function ($order) {
+                $registration = \Iquesters\Event\Models\EventRegistration::query()->with('event:id,uid')->find($order->ref_id);
+
+                return $registration?->event ? route('events.show', ['uid' => $registration->event->uid, 'change' => 1]).'#change-registration' : null;
+            }, 'Change registration');
+        }
+
         // A paid registration follows its order: under review, confirmed (paid), back to awaiting payment (rejected), cancelled.
         if (class_exists(OrderStatusChanged::class)) {
             Events::listen(OrderStatusChanged::class, fn (OrderStatusChanged $e) => EventPaidRegistrar::syncFromOrder($e->order));
