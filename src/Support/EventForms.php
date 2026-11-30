@@ -243,14 +243,21 @@ class EventForms
         $inPerson = ['field' => 'attend_mode', 'equals' => EventRegistration::ATTEND_IN_PERSON];
         $mealFor = fn (array $f) => $event->isOnline() ? [] : [$hybrid ? $f + ['showWhen' => $inPerson] : $f];
         $mine = $admin ? null : EventProducts::registrantTicket($event);
-        // The membership's validity, from its product in commerce (e.g. "valid 1 Jan 2027 – 31 Dec 2027").
-        $mineValidity = $mine && $mine['bundle'] ? EventProducts::membershipValidity($mine) : null;
+        // Three lines, e.g.:
+        //   Selected Pass: Alumnus Pass with Annual Membership — ₹600
+        //   This pass includes your membership, valid from 1 January 2027 to 31 December 2027.
+        //   Already paid for your 2027 membership? You will be issued the event pass at no additional membership charge.
+        $period = $mine && $mine['bundle'] ? EventProducts::membershipPeriod($mine) : null;
         $mineText = $mine
-            // e.g. "Your pass: Alumnus pass with membership · ₹600. It includes your membership, valid 1 Jan 2027 – 31 Dec 2027.
-            // Already paid for this membership? You'll get the pass without it."
-            ? 'Your ticket: '.$label($mine).'.'.($mine['bundle'] && $sellsMembership
-                ? ' It includes your membership'.($mineValidity ? ', '.$mineValidity : '').". Already paid for this membership? You'll get the ticket without it."
-                : '')
+            ? implode("\n", array_filter([
+                EventWords::t('Selected Ticket').': '.str_replace(' · ', ' — ', $label($mine)),
+                $mine['bundle'] && $sellsMembership
+                    ? EventWords::t('This ticket includes your membership').($period['text'] ?? null ? ', '.$period['text'] : '').'.'
+                    : null,
+                $mine['bundle'] && $sellsMembership
+                    ? 'Already paid for your '.($period['year'] ?? null ? $period['year'].' ' : '').'membership? '.EventWords::t('You will be issued the event ticket at no additional membership charge.')
+                    : null,
+            ]))
             : null;
         $ticketOptions = array_map(fn ($t) => ['value' => (string) $t['product']->id, 'label' => $label($t)], EventProducts::tickets($event, $admin));
         $ticket = ['id' => 'ticket', 'label' => 'Ticket', 'type' => 'select', 'options' => [['value' => '', 'label' => 'Chosen for me'], ...$ticketOptions], 'helperText' => 'Leave "Chosen for me": by age, and with membership for a '.strtolower($memberLabel).'.'];
@@ -261,7 +268,7 @@ class EventForms
                 ['id' => 'attending', 'type' => 'section', 'label' => 'How '.($admin ? 'they' : 'you').' will attend', 'description' => 'Each guest chooses their own way below. Online: the link comes by email once registered.'],
                 ['id' => 'attend_mode', 'label' => 'Attending', 'type' => 'radio', 'required' => true, 'options' => $pairs(EventRegistration::ATTEND_MODES)],
             ] : []),
-            ['id' => 'you', 'type' => 'section', 'label' => $admin ? 'Attendee' : 'You', 'description' => $admin ? 'The person registering (an account with this email is linked).' : trim('Your details for the organisers. '.($mineText ?? ''))],
+            ['id' => 'you', 'type' => 'section', 'label' => $admin ? 'Attendee' : 'You', 'description' => $admin ? 'The person registering (an account with this email is linked).' : trim("Your details for the organisers.\n".($mineText ?? ''))],
             ['id' => 'name', 'label' => 'Name', 'type' => 'text', 'required' => true, 'maxLength' => 255],
             ['id' => 'email', 'label' => 'Email', 'type' => 'email', 'required' => ! $admin, 'maxLength' => 255],
             ['id' => 'phone_code', 'label' => 'Country code', 'type' => 'select', 'required' => true, 'default' => '+91', 'options' => $codes],

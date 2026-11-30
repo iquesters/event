@@ -41,8 +41,8 @@ class EventNotifications
             'pay_url' => 'Pay page link',
         ];
         $sample = [
-            'name' => 'Rahul Sen', 'organisation' => 'TTV Alumni Association', 'event' => '4th Annual Alumni Meet',
-            'date' => 'Sat, 3 Jan 2027, 10:00 AM', 'place' => 'School Auditorium, Tribeni', 'people' => '4 people',
+            'name' => 'Rahul Sen', 'organisation' => 'Riverside Alumni Association', 'event' => 'Annual Alumni Meet',
+            'date' => 'Sat, 3 Jan 2027, 10:00 AM', 'place' => 'School Auditorium', 'people' => '4 people',
             'reference' => 'ORD-0001', 'amount' => '₹1,900', 'event_url' => url('/events/01ABCDEFGHJKMNPQRSTVWXYZ00'), 'pay_url' => url('/pay/01ABCDEFGHJKMNPQRSTVWXYZ00'),
         ];
         $types = app(self::TYPES);
@@ -67,6 +67,32 @@ class EventNotifications
             'defaults' => ['email' => [
                 'subject' => 'You\'re registered for {{event}}',
                 'body' => "Dear {{name}},\n\nYou're registered for **{{event}}** ({{date}}, {{place}}) for {{people}}. See you there!\n\n[See the event]({{event_url}})\n\n{{organisation}}",
+            ]],
+        ]);
+        $types->register('event.registration.updated', [
+            'label' => 'Registration changed (payment due)',
+            'description' => 'Someone changed their registration before paying (added or removed guests, changed someone): the new total and the pay link.',
+            'module' => 'event',
+            'variables' => $variables + [
+                'changes' => 'What changed (e.g. "Added Bina")',
+                'previous_amount' => 'The amount before the change',
+            ],
+            'sample' => $sample + ['changes' => 'Added Bina', 'previous_amount' => '₹1,300'],
+            'defaults' => ['email' => [
+                'subject' => 'Your registration for {{event}} is updated: please pay {{amount}}',
+                'body' => "Dear {{name}},
+
+Your registration for **{{event}}** ({{date}}, {{place}}) is updated. What changed: {{changes}}. It is now for {{people}}.
+
+The amount to pay is now **{{amount}}** (it was {{previous_amount}}) for order **{{reference}}**. Please use this amount, not the one in our earlier email.
+
+[Pay now]({{pay_url}})
+
+After paying, send the UTR and a screenshot on the same page; we'll confirm by email.
+
+[See the event]({{event_url}})
+
+{{organisation}}",
             ]],
         ]);
         $types->register('event.online.join', [
@@ -139,14 +165,61 @@ class EventNotifications
                 return;
             }
         }
-        $people = 1 + (int) $registration->guests;
-        $money = ($order->currency === 'INR' ? '₹' : $order->currency.' ').number_format((float) $order->total, 2);
+        (self::SENDER)::send($order->isPaid() ? 'event.registration.confirmed' : 'event.registration.received', $event->organisation_id,
+            self::recipient($registration), self::details($registration), $registration);
+    }
 
-        (self::SENDER)::send($order->isPaid() ? 'event.registration.confirmed' : 'event.registration.received', $event->organisation_id, [
+    /**
+     * Changed before paying (Change registration): the new total and the pay link, so the
+     * amount in the first email isn't the one they go by. Nothing left to pay: confirmed instead.
+     */
+    public static function updated(EventRegistration $registration, string $changes, float $previousTotal): void
+    {
+        if (! self::available()) {
+            return;
+        }
+        $registration->loadMissing(['event.organisation', 'order', 'user']);
+        $event = $registration->event;
+        $order = $registration->order;
+        if (! $event || ! $order) {
+            return;
+        }
+        if ($order->isPaid()) {
+            self::registered($registration);
+
+            return;
+        }
+
+        (self::SENDER)::send('event.registration.updated', $event->organisation_id, self::recipient($registration), self::details($registration) + [
+            'changes' => $changes,
+            'previous_amount' => self::money($order->currency, $previousTotal),
+        ], $registration);
+    }
+
+    /** Who gets a registration's emails: the person registering. */
+    private static function recipient(EventRegistration $registration): array
+    {
+        return [
             'email' => $registration->email ?: $registration->user?->email,
             'name' => $registration->displayName(),
             'user_id' => $registration->user_id,
-        ], [
+        ];
+    }
+
+    private static function money(?string $currency, float $amount): string
+    {
+        return (($currency ?: 'INR') === 'INR' ? '₹' : $currency.' ').number_format($amount, 2);
+    }
+
+    /** A registration's email variables (event, people, order, links). */
+    private static function details(EventRegistration $registration): array
+    {
+        $event = $registration->event;
+        $order = $registration->order;
+        $people = 1 + (int) $registration->guests;
+        $money = self::money($order->currency, (float) $order->total);
+
+        return [
             'name' => (string) $registration->displayName(),
             'organisation' => $event->organisation?->name ?? '',
             'event' => $event->title,
@@ -157,6 +230,6 @@ class EventNotifications
             'amount' => $money,
             'event_url' => Route::has('events.show') ? route('events.show', $event->uid) : '',
             'pay_url' => Route::has('payment.pay') ? route('payment.pay', $order->uid) : '',
-        ], $registration);
+        ];
     }
 }

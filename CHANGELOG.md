@@ -5,6 +5,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- **The selected pass on the registration form, in three lines**: *Selected Pass: Alumnus pass with membership — ₹600* / *This pass includes your membership, valid from 1 January 2027 to 31 December 2027.* / *Already paid for your 2027 membership? You will be issued the event pass at no additional membership charge.* (full dates from the membership product; the pass word from the setting).
+
+### Added (the organisation's public page)
+- **Events on the organisation's public page** (organisation `PublicPage`, when installed): its public events coming up (date, venue or online, *Get tickets* / *Register*, linking to each public event page), and its past ones, in two tabs, *Upcoming* and *Past* (up to 6 each; always both tabs, an empty one says so; Upcoming opens first, else Past). Members-only, draft and cancelled events stay off.
+
+### Added
+- **"Registration changed" email** (`event.registration.updated`, editable per organisation under Notifications): after *Change registration*, the person gets the new total, what changed (*Added Bina*), the previous amount and the pay link, so they don't go by the amount in the first email. Nothing left to pay: the usual *confirmed* email instead. *Edit details* still sends nothing (small corrections).
+
+### Changed
+- The email previews' sample data is generic (*Riverside Alumni Association*), not one app's.
+
 ## [1.6.0] – 2026-11-30
 
 ### Changed (the donation asks nicely)

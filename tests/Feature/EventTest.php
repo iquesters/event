@@ -229,4 +229,32 @@ class EventTest extends TestCase
             $this->assertStringStartsWith($message, $e->getMessage());
         }
     }
+
+    public function test_the_organisations_public_page_lists_its_public_events(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $organisation->setMetaValue(\Iquesters\Organisation\Support\OrganisationProfile::PUBLIC_PAGE, '1');
+        $this->makeEvent($organisation, ['title' => 'Alumni Meet 2027', 'visibility' => Event::VISIBILITY_PUBLIC, 'venue' => 'School hall']);
+        $this->makeEvent($organisation, ['title' => 'Members-only Quiz']);
+        $this->makeEvent($organisation, ['title' => 'Draft Picnic', 'visibility' => Event::VISIBILITY_PUBLIC, 'status' => Event::STATUS_DRAFT]);
+        $this->makeEvent($organisation, ['title' => 'Cancelled Walk', 'visibility' => Event::VISIBILITY_PUBLIC, 'status' => Event::STATUS_CANCELLED]);
+        $this->makeEvent($organisation, ['title' => 'Last Year Meet', 'visibility' => Event::VISIBILITY_PUBLIC, 'starts_at' => now()->subYear()]);
+        foreach (range(1, 7) as $i) {
+            $this->makeEvent($organisation, ['title' => "Old Meet {$i}", 'visibility' => Event::VISIBILITY_PUBLIC, 'starts_at' => now()->subYears(1 + $i)]);
+        }
+
+        // Two tabs (Upcoming 1, Past 6): upcoming public events and the latest 6 past ones, each linking to its public page;
+        // members-only, drafts and cancelled stay off.
+        $response = $this->get('/o/'.$organisation->uid)->assertOk()
+            ->assertSee('data-tab="upcoming"', false)->assertSee('data-tab="past"', false)
+            ->assertSee('Alumni Meet 2027')->assertSee('School hall')
+            ->assertSee('Last Year Meet')->assertSee('Old Meet 5')->assertDontSee('Old Meet 6')
+            ->assertDontSee('Members-only Quiz')->assertDontSee('Draft Picnic')->assertDontSee('Cancelled Walk');
+        $meet = Event::query()->where('title', 'Alumni Meet 2027')->sole();
+        $response->assertSee('/e/'.$meet->uid, false);
+
+        // Nothing coming up: both tabs still, Past open, Upcoming says so.
+        $meet->update(['status' => Event::STATUS_DRAFT]);
+        $this->get('/o/'.$organisation->uid)->assertOk()->assertSee('Last Year Meet')->assertSee('data-tab="upcoming"', false)->assertSee('No events coming up right now.');
+    }
 }

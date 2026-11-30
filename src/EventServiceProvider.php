@@ -40,6 +40,25 @@ class EventServiceProvider extends BaseServiceProvider
             Events::listen(OrderStatusChanged::class, fn (OrderStatusChanged $e) => EventPaidRegistrar::syncFromOrder($e->order));
         }
 
+        // The organisation's public page (/o/{uid}): its public events: Upcoming and Past tabs (up to 6 each).
+        if (class_exists(\Iquesters\Organisation\Support\PublicPage::class)) {
+            app(\Iquesters\Organisation\Support\PublicPage::class)->section('events', function ($organisation) {
+                $public = fn () => \Iquesters\Event\Models\Event::query()
+                    ->with('organisation')
+                    ->where('organisation_id', $organisation->id)
+                    ->where('visibility', \Iquesters\Event\Models\Event::VISIBILITY_PUBLIC)
+                    ->whereNotIn('status', [\Iquesters\Event\Models\Event::STATUS_DRAFT, \Iquesters\Event\Models\Event::STATUS_CANCELLED]);
+                $upcoming = $public()->upcoming()->orderBy('starts_at')->limit(6)->get();
+                $past = $public()->whereNotIn('id', $upcoming->pluck('id'))->where('starts_at', '<', now())->orderByDesc('starts_at')->limit(10)->get()
+                    ->filter(fn ($event) => $event->isPast())->take(6)->values();
+                if ($upcoming->isEmpty() && $past->isEmpty()) {
+                    return null;
+                }
+
+                return view('event::public.organisation-events', ['upcoming' => $upcoming, 'past' => $past])->render();
+            }, 20);
+        }
+
         // A product of the organisation changes (e.g. a donation or a bundle made after the event):
         // its paid events' registration forms are rebuilt, so they offer it.
         if (class_exists(\Iquesters\Commerce\Models\Product::class)) {

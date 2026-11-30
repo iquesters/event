@@ -340,6 +340,7 @@ class EventPaidRegistrar
         $mode = $event->attendModeFor($data['attend_mode'] ?? null);
         $people = $this->people($event, $data, false, $mode);
         $before = array_values((array) $registration->people);
+        $previousTotal = (float) $registration->order?->total;
 
         DB::transaction(function () use ($registration, $event, $data, &$people, $userId, $mode, $before) {
             $event = Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
@@ -389,6 +390,11 @@ class EventPaidRegistrar
         });
 
         static::logInfo('Paid registration changed', ['event' => $event->uid, 'registration' => $registration->uid, 'people' => count($people)]);
+
+        // The new total by email (the first email's amount is out of date); confirmed when nothing is left to pay.
+        $fresh = $registration->fresh(['order', 'event.organisation', 'user']);
+        $changes = self::peopleChange($before, $people);
+        EventNotifications::updated($fresh, $changes === 'Changed the registration' ? 'details of the people in it' : $changes, $previousTotal);
 
         return $registration->fresh(['order', 'event']);
     }
