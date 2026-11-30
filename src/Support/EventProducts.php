@@ -166,6 +166,34 @@ class EventProducts
         return $product && method_exists($product, 'validityText') ? $product->validityText() : null;
     }
 
+    /**
+     * A ticket's membership period in words for people: "valid from 1 January 2027 to
+     * 31 December 2027" (or "valid until …", "valid for 12 months from payment") and its
+     * year when it has one ("2027"). Null when the ticket has no membership.
+     *
+     * @return array{text: ?string, year: ?string}|null
+     */
+    public static function membershipPeriod(array $ticket): ?array
+    {
+        $id = (int) ($ticket['membership_product_id'] ?? 0);
+        $product = $id ? Product::query()->find($id) : null;
+        if (! $product) {
+            return null;
+        }
+        $from = $product->valid_from;
+        $until = $product->valid_until;
+        $text = match (true) {
+            $product->validity === Product::VALIDITY_FIXED && $from && $until => 'valid from '.$from->format('j F Y').' to '.$until->format('j F Y'),
+            $product->validity === Product::VALIDITY_FIXED && (bool) $until => 'valid until '.$until->format('j F Y'),
+            $product->validity === Product::VALIDITY_FIXED && (bool) $from => 'valid from '.$from->format('j F Y'),
+            default => method_exists($product, 'validityText') ? $product->validityText() : null,
+        };
+        // The year it covers, when it is one calendar year (e.g. 2027).
+        $year = $product->validity === Product::VALIDITY_FIXED && $from && (! $until || $from->year === $until->year) ? (string) $from->year : null;
+
+        return ['text' => $text, 'year' => $year];
+    }
+
     /** May this ticket be had by someone attending this way (null: any way)? */
     public static function allows(array $ticket, ?string $mode): bool
     {

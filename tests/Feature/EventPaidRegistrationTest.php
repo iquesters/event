@@ -114,7 +114,7 @@ class EventPaidRegistrationTest extends TestCase
         $tickets = collect($setup['fields'])->firstWhere('id', 'tickets');
         $this->assertSame(['Passes', 'Add pass'], [$tickets['label'], $tickets['addLabel']]);
         $registration = collect(json_decode(DB::table('form_schemas')->where('slug', EventForms::paidRegistrationSlug($event))->value('schema'), true)['fields']);
-        $this->assertStringStartsWith('Your details for the organisers. Your pass: Alumnus pass', $registration->firstWhere('id', 'you')['description']);
+        $this->assertStringStartsWith("Your details for the organisers.\nSelected Pass: Alumnus pass", $registration->firstWhere('id', 'you')['description']);
         // Messages and pages.
         $member = $this->memberOf($organisation);
         $this->register($event, $member, ['ticket' => '999999'])->assertStatus(422)->assertJsonPath('errors.ticket.0', "Choose one of this event's passes.");
@@ -341,9 +341,9 @@ class EventPaidRegistrationTest extends TestCase
         $this->assertTrue(collect($fields->firstWhere('id', 'guests')['fields'])->contains('id', 'member'));
         // No Ticket list (no choice); the form says what they get and its price.
         $this->assertFalse($fields->contains('id', 'ticket'));
-        $this->assertStringContainsString('Your ticket: Alumnus pass · ₹600', $fields->firstWhere('id', 'you')['description']);
+        $this->assertStringContainsString('Selected Ticket: Alumnus pass — ₹600', $fields->firstWhere('id', 'you')['description']);
         // The membership's validity, from its product in commerce.
-        $this->assertStringContainsString('Alumnus pass · ₹600. It includes your membership, valid 1 Jan 2027 – 31 Dec 2027. Already paid for this membership?', $fields->firstWhere('id', 'you')['description']);
+        $this->assertStringContainsString("Alumnus pass — ₹600\nThis ticket includes your membership, valid from 1 January 2027 to 31 December 2027.\nAlready paid for your 2027 membership? You will be issued the event ticket at no additional membership charge.", $fields->firstWhere('id', 'you')['description']);
 
         // Without "Registration includes membership": a plain ticketed event, even with the bundle there.
         $plain = $event->paid_settings;
@@ -352,7 +352,7 @@ class EventPaidRegistrationTest extends TestCase
         EventForms::syncPaid($event->fresh('organisation'));
         $fields = collect(json_decode(DB::table('form_schemas')->where('slug', EventForms::paidRegistrationSlug($event))->value('schema'), true)['fields']);
         $this->assertFalse(collect($fields->firstWhere('id', 'guests')['fields'])->contains('id', 'member'));
-        $this->assertStringContainsString('Your ticket: Guest pass · ₹600', $fields->firstWhere('id', 'you')['description']);
+        $this->assertStringContainsString('Selected Ticket: Guest pass — ₹600', $fields->firstWhere('id', 'you')['description']);
         $other = $this->memberOf($organisation);
         $this->actingAs($other)->postJson('/events/'.$event->uid.'/pay-register', ['name' => 'B', 'email' => 'b@example.test', 'phone' => '9800000002', 'gender' => 'male', 'meal' => 'veg', 'accept_terms' => true])->assertOk();
         $this->assertSame(0, EventRegistration::query()->where('user_id', $other->id)->sole()->order->lines->where('product_type', 'membership')->count());
