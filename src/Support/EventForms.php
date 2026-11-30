@@ -32,10 +32,19 @@ class EventForms
 
     public const ADMIN_CANCEL_REGISTRATION = 'event-registration-admin-cancel';
 
+    /** Admins: let a registrant who went on to pay (no payment details sent) change who comes again. */
+    public const UNLOCK_REGISTRATION = 'event-registration-admin-unlock';
+
     /** The paid registration form of one event: event-paid-registration-{uid}. */
     public static function paidRegistrationSlug(Event $event): string
     {
         return 'event-paid-registration-'.strtolower($event->uid);
+    }
+
+    /** Before going on to pay, the registrant changes who comes: event-paid-change-{uid}. */
+    public static function paidChangeSlug(Event $event): string
+    {
+        return 'event-paid-change-'.strtolower($event->uid);
     }
 
     /** Admins add an attendee (crew, invited guests, people paying at the desk): event-add-attendee-{uid}. */
@@ -61,6 +70,16 @@ class EventForms
             'endpoint' => '/events/manage/registrations/{uid}/cancel',
             'method' => 'POST',
             'submitButtonLabel' => 'Cancel',
+            'allowCancel' => false,
+            'modes' => ['edit' => ['allowCancel' => false, 'allowDelete' => false]],
+            'disableSnackbar' => true,
+            'fields' => [],
+        ]);
+        self::upsert(self::UNLOCK_REGISTRATION, 'Unlock a registration for changes (admin)', [
+            'endpoint' => '/events/manage/registrations/{uid}/unlock',
+            'method' => 'POST',
+            'submitButtonLabel' => 'Unlock for changes',
+            'submittingLabel' => 'Unlocking',
             'allowCancel' => false,
             'modes' => ['edit' => ['allowCancel' => false, 'allowDelete' => false]],
             'disableSnackbar' => true,
@@ -180,6 +199,8 @@ class EventForms
         }
         self::upsert(self::paidRegistrationSlug($event), 'Registration: '.Str::limit($event->title, 80), self::paidRegistration($event, false));
         self::upsert(self::addAttendeeSlug($event), 'Add attendee: '.Str::limit($event->title, 80), self::paidRegistration($event, true));
+        // Before going on to pay: the same form, to change who comes.
+        self::upsert(self::paidChangeSlug($event), 'Change registration: '.Str::limit($event->title, 80), self::paidChange($event));
         // Correcting a registration's details: the registrant's form and the admins'.
         self::upsert(EventRegistrationEditor::slug($event), 'Edit registration: '.Str::limit($event->title, 80), EventRegistrationEditor::form($event, false));
         self::upsert(EventRegistrationEditor::adminSlug($event), 'Edit registration (admin): '.Str::limit($event->title, 80), EventRegistrationEditor::form($event, true));
@@ -222,8 +243,14 @@ class EventForms
         $inPerson = ['field' => 'attend_mode', 'equals' => EventRegistration::ATTEND_IN_PERSON];
         $mealFor = fn (array $f) => $event->isOnline() ? [] : [$hybrid ? $f + ['showWhen' => $inPerson] : $f];
         $mine = $admin ? null : EventProducts::registrantTicket($event);
+        // The membership's validity, from its product in commerce (e.g. "valid 1 Jan 2027 – 31 Dec 2027").
+        $mineValidity = $mine && $mine['bundle'] ? EventProducts::membershipValidity($mine) : null;
         $mineText = $mine
-            ? 'Your ticket: '.$label($mine).($mine['bundle'] && $sellsMembership ? ' (the membership is included; if you already paid it, you get the plain ticket)' : '').'.'
+            // e.g. "Your pass: Alumnus pass with membership · ₹600. It includes your membership, valid 1 Jan 2027 – 31 Dec 2027.
+            // Already paid for this membership? You'll get the pass without it."
+            ? 'Your ticket: '.$label($mine).'.'.($mine['bundle'] && $sellsMembership
+                ? ' It includes your membership'.($mineValidity ? ', '.$mineValidity : '').". Already paid for this membership? You'll get the ticket without it."
+                : '')
             : null;
         $ticketOptions = array_map(fn ($t) => ['value' => (string) $t['product']->id, 'label' => $label($t)], EventProducts::tickets($event, $admin));
         $ticket = ['id' => 'ticket', 'label' => 'Ticket', 'type' => 'select', 'options' => [['value' => '', 'label' => 'Chosen for me'], ...$ticketOptions], 'helperText' => 'Leave "Chosen for me": by age, and with membership for a '.strtolower($memberLabel).'.'];
@@ -280,11 +307,26 @@ class EventForms
         ];
         // A donation: when the event asks for one (the organisation's donation product, in commerce).
         if ($donation = EventProducts::donationOffered($event)) {
-            $fields[] = ['id' => 'giving', 'type' => 'section', 'label' => 'Donation', 'description' => 'Optional: any amount for '.$organisation.'.'];
+            // The ask: the product's "Why give" message (set in commerce), else a plain line.
+            $fields[] = ['id' => 'giving', 'type' => 'section', 'label' => 'Support '.$organisation,
+                'description' => $donation->donationMessage() ?? 'Would you like to add a donation? Every gift helps '.$organisation.'. It is optional.'];
             // The donation product's limits (its minimum, else ₹1; its maximum if set).
             $limits = $donation->amountLimits();
-            $fields[] = ['id' => 'donation', 'label' => 'Donation, ₹', 'type' => 'number', 'min' => $limits['min'], 'step' => '1', 'placeholder' => 'No donation', 'helperText' => $donation->amountLimitsText().'; leave empty for none.']
+            $amount = ['id' => 'donation', 'type' => 'number', 'min' => $limits['min'], 'step' => '1', 'helperText' => $donation->amountLimitsText().'.']
                 + ($limits['max'] !== null ? ['max' => $limits['max']] : []);
+            if ($suggested = $donation->suggestedAmounts()) {
+                // Its suggested amounts as buttons (one marked "Suggested") and "Other amount"; none picked beforehand.
+                $highlight = $donation->highlightedAmount();
+                $options = array_map(fn (float $a) => ['value' => rtrim(rtrim(number_format($a, 2, '.', ''), '0'), '.'), 'label' => $donation->formatAmount($a)]
+                    + ($a === $highlight ? ['highlight' => true, 'badge' => 'Suggested'] : []), $suggested);
+                $options[] = ['value' => 'other', 'label' => 'Other amount'];
+                // Not a choice: a plain "No thanks" that un-picks an amount, shown once one is picked (nothing picked = no donation).
+                $options[] = ['value' => 'none', 'label' => 'No thanks', 'clear' => true];
+                $fields[] = ['id' => 'donation_choice', 'label' => 'Choose an amount', 'type' => 'radio', 'display' => 'buttons', 'options' => $options];
+                $fields[] = $amount + ['label' => 'Your amount', 'placeholder' => 'Enter the amount', 'showWhen' => ['field' => 'donation_choice', 'equals' => 'other']];
+            } else {
+                $fields[] = $amount + ['label' => 'Donation, ₹', 'placeholder' => 'No donation', 'helperText' => $donation->amountLimitsText().'; leave empty for none.'];
+            }
         }
         if ($admin) {
             $fields[] = ['id' => 'note', 'label' => 'Note', 'type' => 'text', 'maxLength' => 500];
@@ -307,6 +349,17 @@ class EventForms
             'disableSnackbar' => true,
             'fields' => $fields,
         ];
+    }
+
+    /** The registration form again, filled in, to change who comes before paying (no terms: agreed already). */
+    public static function paidChange(Event $event): array
+    {
+        $form = self::paidRegistration($event, false);
+        $form['endpoint'] = '/events/{uid}/pay-register/change';
+        $form['submitButtonLabel'] = 'Save changes';
+        $form['fields'] = array_values(array_filter($form['fields'], fn ($f) => ! in_array($f['id'] ?? null, ['agree', 'accept_terms'], true)));
+
+        return $form;
     }
 
     public static function cancelRegistration(): array
@@ -427,6 +480,6 @@ class EventForms
         $label = mb_strtolower(trim($memberLabel)) ?: 'member';
         $article = in_array(mb_substr($label, 0, 1), ['a', 'e', 'i', 'o', 'u'], true) ? 'an' : 'a';
 
-        return "Tick if this guest is also {$article} {$label}.";
+        return "Click Yes if this guest is also {$article} {$label}.";
     }
 }

@@ -157,6 +157,15 @@ class EventProducts
         return $tickets->concat($bundles)->values()->all();
     }
 
+    /** How long a ticket's membership lasts, from its product in commerce ("valid 1 Jan 2027 – 31 Dec 2027"); null when none. */
+    public static function membershipValidity(array $ticket): ?string
+    {
+        $id = (int) ($ticket['membership_product_id'] ?? 0);
+        $product = $id ? Product::query()->find($id) : null;
+
+        return $product && method_exists($product, 'validityText') ? $product->validityText() : null;
+    }
+
     /** May this ticket be had by someone attending this way (null: any way)? */
     public static function allows(array $ticket, ?string $mode): bool
     {

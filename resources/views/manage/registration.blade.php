@@ -24,6 +24,17 @@
         </div>
     @endif
 
+    @if ($unlockFormId ?? null)
+        <div class="card border-0 shadow-sm">
+            <div class="card-body small">
+                <h6 class="fs-6 mb-1">Let them change it again</h6>
+                <p class="text-muted mb-2">{{ $registration->displayName() }} went on to pay but hasn't sent payment details, so the people and {{ \Iquesters\Event\Support\EventWords::t('tickets') }} are fixed. Unlocking lets them add or remove guests again before paying. Do this only if they confirm they haven't paid yet.</p>
+                {{-- Form schema event-registration-admin-unlock; {uid} = the registration. --}}
+                @include('userinterface::components.form', ['id' => $unlockFormId, 'entity_uid' => $registration->uid, 'formData' => ''])
+            </div>
+        </div>
+    @endif
+
     @if ($canCancel)
         <div class="card border-0 shadow-sm">
             <div class="card-body small">

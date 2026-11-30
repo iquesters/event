@@ -196,6 +196,45 @@ class EventPaidRegistrationTest extends TestCase
         $this->register($event, $member, ['donation' => 150])->assertOk();
     }
 
+    public function test_a_donation_offers_the_products_suggested_amounts(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $event = $this->paidEvent($organisation, $this->memberOf($organisation, 'admin'));
+        $member = $this->memberOf($organisation);
+        $donation = Product::query()->where('type', 'donation')->where('organisation_id', $organisation->id)->firstOrFail();
+        $donation->update(['min_amount' => 500]);
+        $donation->setMetaValue(Product::META_DONATION_AMOUNTS, '100, 500, 1000, 2000');
+        $donation->setMetaValue(Product::META_DONATION_HIGHLIGHT, '1000');
+        $donation->setMetaValue(Product::META_DONATION_MESSAGE, 'Your gift funds scholarships.');
+        EventForms::syncPaid($event->fresh('organisation'));
+        $fields = collect(json_decode(DB::table('form_schemas')->where('slug', EventForms::paidRegistrationSlug($event))->value('schema'), true)['fields']);
+
+        // The product's message; its amounts as buttons (₹100 is below its ₹500 minimum: left out), one suggested, nothing picked.
+        $this->assertSame('Your gift funds scholarships.', $fields->firstWhere('id', 'giving')['description']);
+        $choice = $fields->firstWhere('id', 'donation_choice');
+        $this->assertSame('buttons', $choice['display']);
+        $this->assertSame(['500', '1000', '2000', 'other', 'none'], array_column($choice['options'], 'value'));
+        $this->assertSame('Suggested', collect($choice['options'])->firstWhere('value', '1000')['badge']);
+        // "No thanks" only un-picks an amount (shown once one is picked).
+        $this->assertTrue(collect($choice['options'])->firstWhere('value', 'none')['clear']);
+        $this->assertArrayNotHasKey('default', $choice);
+        $this->assertSame(['field' => 'donation_choice', 'equals' => 'other'], $fields->firstWhere('id', 'donation')['showWhen']);
+
+        // The total follows the choice.
+        $this->actingAs($member)->postJson('/events/'.$event->uid.'/pay-quote', ['donation_choice' => '1000', 'donation' => 7])->assertJsonPath('data.donation', 1000);
+        $this->actingAs($member)->postJson('/events/'.$event->uid.'/pay-quote', ['donation_choice' => 'none', 'donation' => 700])->assertJsonPath('data.donation', 0);
+
+        // Only offered amounts; "Other amount" needs an amount within the limits.
+        $this->register($event, $member, ['donation_choice' => '100'])->assertStatus(422)->assertJsonValidationErrors('donation_choice');
+        $this->register($event, $member, ['donation_choice' => 'other'])->assertStatus(422)->assertJsonPath('errors.donation.0', 'Enter the amount you would like to give.');
+        $this->register($event, $member, ['donation_choice' => 'other', 'donation' => 200])->assertStatus(422)->assertJsonValidationErrors('donation');
+        // A picked amount: given, whatever an amount box left behind says.
+        $this->register($event, $member, ['donation_choice' => '2000', 'donation' => 3])->assertOk();
+        $registration = EventRegistration::query()->where('event_id', $event->id)->sole();
+        $this->assertSame(2000.0, (float) $registration->donation);
+        $this->assertSame('2000', \Iquesters\Event\Support\EventRegistrationEditor::changeFormData($registration)['donation_choice']);
+    }
+
     public function test_asking_for_a_donation_makes_the_organisations_donation_product_once(): void
     {
         $organisation = $this->makeOrganisation();
@@ -303,6 +342,8 @@ class EventPaidRegistrationTest extends TestCase
         // No Ticket list (no choice); the form says what they get and its price.
         $this->assertFalse($fields->contains('id', 'ticket'));
         $this->assertStringContainsString('Your ticket: Alumnus pass · ₹600', $fields->firstWhere('id', 'you')['description']);
+        // The membership's validity, from its product in commerce.
+        $this->assertStringContainsString('Alumnus pass · ₹600. It includes your membership, valid 1 Jan 2027 – 31 Dec 2027. Already paid for this membership?', $fields->firstWhere('id', 'you')['description']);
 
         // Without "Registration includes membership": a plain ticketed event, even with the bundle there.
         $plain = $event->paid_settings;
@@ -670,6 +711,55 @@ class EventPaidRegistrationTest extends TestCase
         // The wife's pass is for in person only too; the registrant's (with membership) as well. Meals change freely.
         $this->actingAs($admin)->putJson('/events/manage/registrations/'.$registration->uid, array_replace_recursive($edit, ['guests' => [1 => ['meal' => 'veg']]]))->assertOk();
         $this->assertSame([2, 0], [$registration->fresh()->veg, $registration->fresh()->non_veg]);
+    }
+
+    public function test_the_registration_changes_before_going_on_to_pay_and_then_stays(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $admin = $this->memberOf($organisation, 'admin');
+        $event = $this->paidEvent($organisation, $admin, ['limit_places' => true, 'capacity' => 3]);
+        $member = $this->memberOf($organisation);
+        $guest = fn (string $name) => ['name' => $name, 'relation' => 'sibling', 'gender' => 'male', 'age_group' => 'adult', 'meal' => 'veg'];
+
+        $this->register($event, $member, ['guests' => [$guest('Amit')]])->assertOk();
+        $registration = EventRegistration::query()->sole();
+        $order = $registration->order;
+        $this->assertSame('1200.00', (string) $order->total);
+        // The event page offers the change; the pay page links back to it (payment module).
+        $this->actingAs($member)->get('/events/'.$event->uid)->assertOk()->assertSee('Change registration')->assertSee(EventForms::paidChangeSlug($event));
+
+        // Add a guest: the same order (number and pay link), at today's prices; its own places count as free.
+        $change = fn (array $guests) => $this->actingAs($member)->postJson('/events/'.$event->uid.'/pay-register/change', [
+            'name' => 'Rahul Sen', 'phone' => '9800000001', 'email' => 'rahul@example.test', 'gender' => 'male', 'meal' => 'veg', 'guests' => $guests,
+        ]);
+        $change([$guest('Amit'), $guest('Bina')])->assertOk()->assertJsonPath('success', true);
+        $registration->refresh();
+        $this->assertSame([$order->id, $order->reference], [$registration->order->id, $registration->order->reference]);
+        $this->assertSame(['1800.00', 2, 3], [(string) $registration->order->total, $registration->guests, $registration->veg]);
+        $this->assertSame(0, $event->fresh()->seatsLeft());
+        $this->assertStringContainsString('Added Bina', implode(' | ', collect($registration->edit_history)->last()['changes']));
+        // No room for a fourth (the event has 3 places).
+        $change([$guest('Amit'), $guest('Bina'), $guest('Chandan')])->assertStatus(422)->assertJsonPath('message', 'Only 3 places are left.');
+        // Remove a guest: the place is free again.
+        $change([$guest('Amit')])->assertOk();
+        $this->assertSame(['1200.00', 1], [(string) $registration->order->fresh()->total, $registration->fresh()->guests]);
+
+        // "Continue to payment" (the pay page): from now on it stays; no cancelling either (they may have paid by UPI).
+        app(OrderService::class)->startPayment($registration->order->fresh());
+        $change([$guest('Amit'), $guest('Bina')])->assertStatus(422)->assertJsonPath('message', 'You have gone on to pay, so this registration can no longer be changed. Please contact the organisers.');
+        $this->actingAs($member)->deleteJson('/events/'.$event->uid.'/register')->assertStatus(422);
+        $this->actingAs($member)->get('/events/'.$event->uid)->assertOk()->assertDontSee(EventForms::paidChangeSlug($event));
+
+        // An admin unlocks it (no payment details sent): on its page, and in the Attendees side panel.
+        $this->actingAs($admin)->get('/events/manage/registrations/'.$registration->uid)->assertOk()->assertSee(EventForms::UNLOCK_REGISTRATION);
+        $row = collect($this->actingAs($admin)->getJson('/events/manage/'.$event->uid.'/attendees/data')->assertOk()->json('response_schema.data'))->firstWhere('uid', $registration->uid);
+        $this->assertSame('1', $row['can_unlock']);
+        $this->actingAs($admin)->postJson('/events/manage/registrations/'.$registration->uid.'/unlock')->assertOk();
+        $change([$guest('Amit'), $guest('Bina')])->assertOk();
+
+        // Payment details sent (under review): no unlocking.
+        app(OrderService::class)->markUnderReview(app(OrderService::class)->startPayment($registration->order->fresh()));
+        $this->actingAs($admin)->postJson('/events/manage/registrations/'.$registration->uid.'/unlock')->assertStatus(422);
     }
 
     public function test_terms_places_and_who_may_register(): void

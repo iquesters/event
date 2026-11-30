@@ -163,7 +163,7 @@ class EventManageController extends Controller
         if ($event->is_paid) {
             EventForms::syncPaid($event->loadMissing('organisation'));
         }
-        $registrations = $event->registrations()->with(['user:id,name,email', 'order:id,uid,reference,total,currency,status'])->orderBy('created_at')->get();
+        $registrations = $event->registrations()->with(['user:id,name,email', 'order:id,uid,reference,total,currency,status,payment_started_at'])->orderBy('created_at')->get();
         $active = $registrations->filter->isActive();
         $confirmed = $registrations->where('status', EventRegistration::STATUS_REGISTERED);
         $count = fn ($rows, string $field) => $event->is_paid ? (int) $rows->sum($field) : null;
@@ -224,7 +224,7 @@ class EventManageController extends Controller
     public function attendeesData(Request $request, string $uid): JsonResponse
     {
         $event = $this->find($request, $uid);
-        $query = $event->registrations()->with(['user:id,name,email', 'order:id,uid,reference,total,currency,status']);
+        $query = $event->registrations()->with(['user:id,name,email', 'order:id,uid,reference,total,currency,status,payment_started_at']);
         if ($search = trim((string) $request->query('search', ''))) {
             $like = '%'.addcslashes($search, '%_\\').'%';
             $query->where(fn ($q) => $q->where('name', 'like', $like)->orWhere('email', 'like', $like)->orWhere('phone', 'like', $like)
@@ -246,7 +246,7 @@ class EventManageController extends Controller
     public function attendeeRecord(Request $request, string $uid, string $registration): JsonResponse
     {
         $event = $this->find($request, $uid);
-        $row = $event->registrations()->with(['user:id,name,email', 'order:id,uid,reference,total,currency,status'])->where('uid', $registration)->firstOrFail();
+        $row = $event->registrations()->with(['user:id,name,email', 'order:id,uid,reference,total,currency,status,payment_started_at'])->where('uid', $registration)->firstOrFail();
 
         return ApiResponse::success($this->attendeeRow($event, $row));
     }
@@ -297,6 +297,8 @@ class EventManageController extends Controller
             'added_by_admin' => $r->source === 'admin' ? 'Added by admin' : null,
             'registered_at' => $r->created_at?->format('j M, g:i A'),
             'can_cancel' => $r->isActive() && ! ($order?->isPaid() && (float) $order->total > 0) ? '1' : '0',
+            // Gone on to pay but no payment details sent: an admin may unlock it for changes.
+            'can_unlock' => $r->isActive() && $order && $order->status === \Iquesters\Commerce\Models\Order::STATUS_AWAITING_PAYMENT && $order->paymentStarted() ? '1' : '0',
         ];
     }
 
@@ -311,6 +313,9 @@ class EventManageController extends Controller
             'editFormId' => EventRegistrationEditor::mayEdit($request->user(), $registration, true) ? EventRegistrationEditor::adminSlug($event) : null,
             'editFormData' => is_array($registration->people) ? EventRegistrationEditor::formData($registration) : null,
             'canCancel' => $registration->isActive() && ! ($registration->order?->isPaid() && (float) $registration->order->total > 0),
+            // Gone on to pay, no payment details sent: an admin can let them change it again.
+            'unlockFormId' => $registration->isActive() && $registration->order && ! $registration->order->isChangeable()
+                && $registration->order->status === \Iquesters\Commerce\Models\Order::STATUS_AWAITING_PAYMENT ? EventForms::UNLOCK_REGISTRATION : null,
             'payUrl' => $registration->order && ! $registration->order->isPaid() && Route::has('payment.pay')
                 ? route('payment.pay', $registration->order->uid) : null,
         ]);
@@ -332,6 +337,31 @@ class EventManageController extends Controller
         return response()->json(['success' => true, 'message' => $message, 'redirect_url' => route('events.manage.registrations.show', $registration->uid)]);
     }
 
+    /** The registrant went on to pay but hasn't sent payment details: let them change who comes again. */
+    public function unlockRegistration(Request $request, string $uid): JsonResponse
+    {
+        $registration = EventRegistration::query()->with(['event', 'order'])->where('uid', $uid)->firstOrFail();
+        $this->find($request, $registration->event->uid);
+        if (! $registration->order || ! $registration->isActive()) {
+            return response()->json(['success' => false, 'message' => 'This registration has no order to unlock.'], 422);
+        }
+        try {
+            app(\Iquesters\Commerce\Services\OrderService::class)->unlockPayment($registration->order, (int) $request->user()->id);
+        } catch (\Iquesters\Commerce\Support\OrderException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
+        $registration->update(['edit_history' => [...(array) $registration->edit_history, [
+            'at' => now()->toIso8601String(), 'by' => $request->user()->id, 'by_name' => $request->user()->name, 'admin' => true,
+            'changes' => ['Unlocked: the registrant can change who comes again before paying.'],
+        ]]]);
+        $message = 'Unlocked: '.$registration->displayName().' can change the registration again before paying.';
+        session()->flash('success', $message);
+        // Back where the admin was: the Attendees list (side panel) or the registration's page.
+        $back = str_contains(url()->previous(), '/registrations/') ? route('events.manage.registrations.show', $registration->uid) : route('events.manage.attendees', $registration->event->uid);
+
+        return response()->json(['success' => true, 'message' => $message, 'redirect_url' => $back]);
+    }
+
     public function cancelRegistration(Request $request, string $uid): JsonResponse
     {
         $registration = EventRegistration::query()->with(['event', 'order'])->where('uid', $uid)->firstOrFail();
@@ -339,7 +369,7 @@ class EventManageController extends Controller
 
         try {
             $event->is_paid && $registration->order_id
-                ? $this->paid->cancel($registration, (int) $request->user()->id, 'Cancelled by an admin')
+                ? $this->paid->cancel($registration, (int) $request->user()->id, 'Cancelled by an admin', true)
                 : $registration->update(['status' => EventRegistration::STATUS_CANCELLED]);
         } catch (\DomainException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);

@@ -64,13 +64,41 @@
                         @if ($payUrl)
                             <a href="{{ $payUrl }}" class="btn btn-sm btn-primary">{{ $registration->status === $R::STATUS_UNDER_REVIEW ? 'See payment' : 'Pay now' }}</a>
                         @endif
+                        {{-- The second actions side by side (Pay now stays alone above: the main one). --}}
+                        @if (($changeFormId ?? null) || $editFormId)
+                        <div class="d-flex flex-wrap gap-2 event-second-actions">
+                        @endif
+                        @if ($changeFormId ?? null)
+                            {{-- Before going on to pay: change who comes (form schema event-paid-change-{uid}). --}}
+                            <a href="#change-registration" class="btn btn-sm btn-outline-primary" data-bs-toggle="collapse" role="button" aria-expanded="false" aria-controls="change-registration"><i class="fas fa-fw fa-user-plus"></i> Change registration</a>
+                        @endif
                         @if ($editFormId)
                             {{-- Correct names, mobiles, meals, a member's details: until registration closes. --}}
                             <a href="#edit-registration" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" role="button" aria-expanded="false" aria-controls="edit-registration"><i class="fas fa-fw fa-pen"></i> Edit details</a>
                         @endif
-                        @if (! $event->isPast() && $event->status !== \Iquesters\Event\Models\Event::STATUS_CANCELLED && ! ($order && $order->isPaid() && (float) $order->total > 0))
+                        @if (($changeFormId ?? null) || $editFormId)
+                        </div>
+                        <style>.event-second-actions > .btn { flex: 1 1 10rem; white-space: nowrap; }</style>
+                        @endif
+                        @if (($mayCancel ?? true) && ! $event->isPast() && $event->status !== \Iquesters\Event\Models\Event::STATUS_CANCELLED && ! ($order && $order->isPaid() && (float) $order->total > 0))
                             {{-- Form schema event-registration-cancel (a paid registration only before it's paid). --}}
-                            @include('userinterface::components.form', ['id' => \Iquesters\Event\Support\EventForms::CANCEL_REGISTRATION, 'entity_uid' => $event->uid, 'formData' => ''])
+                            <div class="event-cancel-action">
+                                @include('userinterface::components.form', ['id' => \Iquesters\Event\Support\EventForms::CANCEL_REGISTRATION, 'entity_uid' => $event->uid, 'formData' => ''])
+                            </div>
+                            <style>
+                                /* A button-only form: sized like the buttons above it (full width, small), red outline as it cancels. */
+                                .event-cancel-action .lab-form-actions { margin-top: 0; padding: 0; border-top: 0; position: static; background: transparent; display: block; }
+                                .event-cancel-action .ui-form-schema-label { display: none; }
+                                .event-cancel-action .lab-form-actions .btn[type="submit"] {
+                                    width: 100%; min-height: 0; padding: 0.25rem 0.5rem; font-size: 0.875rem; font-weight: 400; border-radius: var(--bs-border-radius-sm);
+                                    background: transparent; border-color: var(--bs-danger); color: var(--bs-danger);
+                                }
+                                .event-cancel-action .lab-form-actions .btn[type="submit"]:hover,
+                                .event-cancel-action .lab-form-actions .btn[type="submit"]:focus-visible,
+                                .event-cancel-action .lab-form-actions .btn[type="submit"]:active {
+                                    background: var(--bs-danger); border-color: var(--bs-danger); color: #fff;
+                                }
+                            </style>
                         @endif
                     @elseif ($closedReason)
                         <div class="text-muted small">{{ $closedReason }}</div>
@@ -110,6 +138,19 @@
         </div>
     </div>
 
+    @if ($changeFormId ?? null)
+        {{-- Form schema event-paid-change-{uid}: who comes, changed before going on to pay (the same order, at today's prices). --}}
+        <div class="collapse {{ request()->boolean('change') ? 'show' : '' }}" id="change-registration">
+            <div class="card border-0 shadow-sm" id="register">
+                <div class="card-body">
+                    <h5 class="fs-6 mb-1">Change your registration</h5>
+                    <p class="small text-muted mb-3">Add or remove guests, or change anyone's details. The total is worked out again at today's prices; your order number stays the same. You can do this until you continue to payment.</p>
+                    @include('userinterface::components.form', ['id' => $changeFormId, 'entity_uid' => $event->uid, 'formData' => json_encode($changeFormData, JSON_UNESCAPED_UNICODE)])
+                </div>
+            </div>
+        </div>
+    @endif
+
     @if ($editFormId)
         {{-- Form schema event-registration-edit-{uid}: the same people, their details corrected. --}}
         <div class="collapse {{ request()->boolean('edit') ? 'show' : '' }}" id="edit-registration">
@@ -134,7 +175,7 @@
         </div>
     @endif
 </div>
-@if ($paidOpen)
+@if ($paidOpen || ($changeFormId ?? null))
     {{-- The total, above the terms: worked out by the server (the same ticket rules as the order) as the form is filled in. --}}
     <script>
         // The form draws itself after the page loads: start once its Total section is there.
@@ -182,7 +223,14 @@
                     if (mine !== seq || !json?.data) return;
                     const q = json.data;
                     linesEl.replaceChildren(...q.lines.map(l => row(l.who + (l.ticket ? ' · ' + l.ticket : ''), l.price === null ? @json(\Iquesters\Event\Support\EventWords::t('Choose a ticket')) : (l.price > 0 ? money(l.price) : 'Free'), l.price === null)));
-                    if (q.donation > 0) linesEl.appendChild(row('Donation', money(q.donation)));
+                    if (q.donation > 0) {
+                        // Their gift, thanked right away.
+                        const gift = row('Your donation', money(q.donation));
+                        const thanks = document.createElement('div');
+                        thanks.className = 'text-success';
+                        thanks.innerHTML = '<i class="fas fa-heart me-1"></i>Thank you for your support!';
+                        linesEl.append(gift, thanks);
+                    }
                     totalEl.textContent = money(q.total);
                 } catch (e) { /* the total stays as it was */ }
             };

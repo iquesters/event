@@ -5,10 +5,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.6.0] – 2026-11-30
+
+### Changed (the donation asks nicely)
+- **The donation section invites a gift**: *Support {organisation}* with the donation product's *Why give* message; the product's suggested amounts as buttons (one marked *Suggested*), *Other amount* (then the amount box); nothing picked beforehand, and a plain *No thanks* appears once an amount is picked, to un-pick it. The live total shows *Your donation* with a thank-you. Without suggested amounts the form keeps the single amount box. New form field `donation_choice` (an amount, `other` or `none`); a donation already given shows as its choice in *Change registration*. Requires commerce `^2.1` (`Product::suggestedAmounts()`) and user-interface `^2.5` (radio `"display": "buttons"`).
+
+### Fixed
+- **"Cancel my registration" matches the buttons above it** (Pay now, Change registration, Edit details): full width, small, a red outline; no longer a large blue button on the right with the developers' form-schema note under it.
+- The feedback poster's QR code loads the library from the app (user-interface), not an outside CDN.
+
+### Added (change the registration before paying)
+- **Change registration** (event page; the pay page links to it): until the registrant continues to payment, the registration form opens filled in (form `event-paid-change-{uid}`): add or remove guests, change anyone; the same order at today's prices (its number and pay link stay); places checked with its own places counted free; a full event still lets them remove people. Kept in the history (*Added Bina; Total: ₹1,200.00 → ₹1,800.00*).
+- **Once they continue to payment** the registration stays as it is, and they can't cancel it themselves (they may have paid by UPI already). **Unlock for changes** on the admin's registration page (form `event-registration-admin-unlock`) while no payment details were sent.
+- Requires commerce `^2.1`.
+
 ### Changed (mobile numbers)
 - **Mobile numbers are checked for their country** (foundation's `MobileNumber`): you, each guest, Add attendee and the edit form. An Indian number needs 10 digits starting 6–9, a UAE one a mobile (not a landline), and so on for every country. Kept tidied: `+91 98000 00001`. Numbers already saved are not changed.
 - **Every country's code** in the Country code list (India first, then the usual ones), instead of 24. `EventRegistration::PHONE_CODES` stays for code using it (deprecated).
-- **A guest's "Joining as a member?" says who should tick it**: *Tick if this guest is also an alumnus.* (the app's member label).
+- **A guest's "Joining as a member?" says who should tick it**: *Click Yes if this guest is also an alumnus.* (the app's member label).
 - Requires foundation `^2.2`.
 
 ### Changed (in person and online: each guest chooses)

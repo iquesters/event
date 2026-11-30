@@ -36,8 +36,12 @@
         <div class="text-muted small">Takes less than a minute · Thank you for coming</div>
     </main>
 
-    {{-- QR code drawn in the browser (qrcodejs 1.0.0); no server package needed. --}}
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+    {{-- QR code drawn in the browser (qrcodejs 1.0.0), served by the app itself (user-interface's copy; else the CDN). --}}
+    @if (class_exists(\Iquesters\UserInterface\Support\VendorLibraries::class) && method_exists(\Iquesters\UserInterface\Support\VendorLibraries::class, 'script'))
+        {!! \Iquesters\UserInterface\Support\VendorLibraries::script('qrcodejs') !!}
+    @else
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+    @endif
     <script>
         new QRCode(document.getElementById('qr'), { text: @json($url), width: 512, height: 512, correctLevel: QRCode.CorrectLevel.M });
     </script>

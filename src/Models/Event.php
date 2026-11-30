@@ -362,8 +362,8 @@ class Event extends Model
         return $this->capacity === null ? null : max(0, $this->capacity - $this->seatsTaken());
     }
 
-    /** Why registration is closed now, or null when people can register. */
-    public function registrationClosedReason(): ?string
+    /** Why registration is closed now, or null when people can register. $ignoreFull: a full event still lets those registered change theirs. */
+    public function registrationClosedReason(bool $ignoreFull = false): ?string
     {
         return match (true) {
             $this->status === self::STATUS_CANCELLED => 'This event was cancelled.',
@@ -372,7 +372,7 @@ class Event extends Model
             ! $this->registration_open => 'Registration is closed.',
             $this->registration_closes_at !== null && $this->registration_closes_at->isPast() => 'Registration closed on '.$this->registration_closes_at->format('j M Y').'.',
             // In person and online: a full venue still leaves joining online.
-            $this->seatsLeft() === 0 && ! $this->isHybrid() => 'This event is full.',
+            ! $ignoreFull && $this->seatsLeft() === 0 && ! $this->isHybrid() => 'This event is full.',
             default => null,
         };
     }

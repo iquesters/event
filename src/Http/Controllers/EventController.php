@@ -61,8 +61,10 @@ class EventController extends Controller
         $event = $this->find($request, $uid);
         $user = $request->user();
         $registration = $this->registrar->registrationOf($user, $event);
-        // The registration form follows what's on sale now (e.g. a bundle whose sale starts today).
-        if ($event->is_paid && ! $registration) {
+        // Before going on to pay, they may still change who comes.
+        $mayChange = $registration && $event->is_paid && EventPaidRegistrar::mayChange($registration->setRelation('event', $event));
+        // The registration (and change) form follows what's on sale now (e.g. a bundle whose sale starts today).
+        if ($event->is_paid && (! $registration || $mayChange)) {
             EventForms::syncPaid($event);
         }
 
@@ -86,6 +88,11 @@ class EventController extends Controller
             // Correcting their details (names, mobiles, meals…), until registration closes.
             'editFormId' => $registration && EventRegistrationEditor::mayEdit($user, $registration->setRelation('event', $event)) ? EventRegistrationEditor::slug($event) : null,
             'editFormData' => $registration && is_array($registration->people) ? EventRegistrationEditor::formData($registration) : null,
+            // Change who comes (the same order, at today's prices), until they go on to pay.
+            'changeFormId' => $mayChange ? EventForms::paidChangeSlug($event) : null,
+            'changeFormData' => $mayChange && is_array($registration->people) ? EventRegistrationEditor::changeFormData($registration) : null,
+            // Gone on to pay: they can't cancel here (they may have paid by UPI already).
+            'mayCancel' => ! ($registration?->order && ! $registration->order->isPaid() && $registration->order->paymentStarted()),
             'mayRegister' => EventAccess::mayRegister($user, $event),
             'canManage' => EventAccess::canManageEvent($user, $event),
             // In person and online: the link only for those joining online once confirmed (and the organisers).
@@ -136,6 +143,30 @@ class EventController extends Controller
         }
 
         return $this->toPayment($event, $registration, $registration->order?->isPaid() ? "You're registered." : 'Registered: now pay '.$registration->order?->reference.' to confirm.');
+    }
+
+    /** Before going on to pay: change who comes (form schema event-paid-change-{uid}); back to the pay page. */
+    public function changeRegistration(Request $request, string $uid): JsonResponse
+    {
+        $event = $this->find($request, $uid);
+        abort_unless($event->is_paid, 404);
+        $registration = $this->paid->activeRegistration($request->user(), $event);
+        if (! $registration) {
+            return response()->json(['success' => false, 'message' => 'You have no registration for this event.'], 422);
+        }
+        $rules = EventPaidRegistrar::rules($event);
+        $rules['accept_terms'] = ['nullable']; // agreed when registering
+        $data = $request->validate($rules, EventPaidRegistrar::messages($event));
+
+        try {
+            $registration = $this->paid->change($registration->setRelation('event', $event), $data, $request->user());
+        } catch (\DomainException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        } catch (OrderException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage(), 'errors' => $e->errors], 422);
+        }
+
+        return $this->toPayment($event, $registration, $registration->order?->isPaid() ? "You're registered." : 'Changes saved: the total is now ₹'.number_format((float) $registration->order?->total, 2).'.');
     }
 
     /** The total of the paid form as filled in so far (shown above the terms). */
