@@ -16,6 +16,11 @@ class EventServiceProvider extends BaseServiceProvider
     {
         parent::boot();
 
+        // Once after updating: older events' times (typed in local time) to UTC.
+        if ($this->app->runningInConsole()) {
+            $this->commands([\Iquesters\Event\Console\TimesToUtc::class]);
+        }
+
         // Its messages (registration received / confirmed), when notifications is installed.
         \Iquesters\Event\Support\EventNotifications::register();
 

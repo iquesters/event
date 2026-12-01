@@ -35,14 +35,14 @@
                             <img src="{{ $event->coverUrl() }}" alt="" class="w-100 h-100" style="object-fit: cover;">
                         @else
                             <div class="w-100 h-100 d-flex flex-column align-items-center justify-content-center text-white">
-                                <div class="text-uppercase fw-semibold" style="font-size: .65rem; letter-spacing: .1em;">{{ $event->starts_at->format('M') }}</div>
-                                <div class="fw-bold" style="font-size: 1.6rem; line-height: 1;">{{ $event->starts_at->format('j') }}</div>
+                                <div class="text-uppercase fw-semibold" style="font-size: .65rem; letter-spacing: .1em;">{!! \Iquesters\Foundation\Support\LocalTime::html($event->localStart(), 'month') !!}</div>
+                                <div class="fw-bold" style="font-size: 1.6rem; line-height: 1;">{!! \Iquesters\Foundation\Support\LocalTime::html($event->localStart(), 'daynum') !!}</div>
                             </div>
                         @endif
                     </div>
                     <div class="min-w-0 flex-grow-1">
                         <div class="small fw-semibold" style="color: {{ $key === 'past' ? '#6b7083' : $from }};">
-                            {{ $event->starts_at->format($key === 'past' ? 'j M Y' : 'D, j M Y · g:i A') }}
+                            @if ($key === 'past'){!! \Iquesters\Foundation\Support\LocalTime::html($event->localStart(), 'date') !!}@else{!! \Iquesters\Foundation\Support\LocalTime::html($event->localStart(), 'daytime', true) !!}@endif
                             @if ($key === 'past')<span class="badge rounded-pill text-bg-light border ms-1 fw-semibold">Past</span>@endif
                         </div>
                         <div class="fw-bold text-truncate">{{ $event->title }}</div>

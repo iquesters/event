@@ -5,6 +5,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed (event times in UTC)
+- **An event's start, end and registration closing are stored in UTC**, like every other time. The organiser types them in their own time zone (the form shows them back that way); everyone sees them in theirs (6:00 PM in India is 12:30 PM in London). Rules (registration closed, event over) now compare like with like, so they are exact.
+- **Events made before**: a new column `times_utc` marks them as not yet converted (they still show correctly meanwhile, read in `display_timezone`). Convert them once with **`php artisan event:times-to-utc Asia/Kolkata`** (the zone they were typed in; `--dry-run` first to see the list). It also moves their tickets' *on sale until*, and skips events already converted, so it is safe to run again.
+- **Emails** show the event's start in the recipient's time zone and format (their choice, else their device at their last sign-in), with the zone, e.g. *Sun, 3 Jan 2027 · 6:00 PM IST*.
+- Ticket products take the event's dates as the organiser sees them.
+
+### Changed
+- **Visitors see the event in their own time zone and format from the first page**: on the public event page and the organisation page's events, times are `<time>` tags that user-interface's local-time script (added to every page) shows in the browser's own zone (6:00 PM IST for a visitor in India, 12:30 PM GMT in London) before the server knows them.
+- **Dates and times shown the way each viewer wants** (their time zone, date format and clock; foundation `LocalTime`): Registered on (the registration card, the registrations list, CSV exports), a registration's change history, feedback times in the CSV. The event's start, end and registration closing too (see above). Needs foundation 2.3. Stored times stay UTC; dates on their own (no time of day) are shown in the person's date format.
+
+## [1.8.0] – 2026-12-01
+
 ### Added
 - **The public event page shows who is interested**: *19 going · 7 interested*. *Going*: approved registrations; *interested*: paid, payment still being checked (not yet approved). Guests included; not yet paid and cancelled are in neither. Only numbers, no names. New setting **`interested_word`** (default *interested*).
 

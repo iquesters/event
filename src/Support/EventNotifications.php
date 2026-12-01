@@ -3,6 +3,7 @@
 namespace Iquesters\Event\Support;
 
 use Illuminate\Support\Facades\Route;
+use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
 
 /**
@@ -138,7 +139,7 @@ After paying, send the UTR and a screenshot on the same page; we'll confirm by e
             'name' => (string) $registration->displayName(),
             'organisation' => $event->organisation?->name ?? '',
             'event' => $event->title,
-            'date' => $event->starts_at?->format('D, j M Y, g:i A') ?? '',
+            'date' => self::eventDate($event, $registration),
             'people' => $people === 1 ? '1 person' : $people.' people',
             'online_url' => (string) $event->online_url,
             'event_url' => Route::has('events.show') ? route('events.show', $event->uid) : '',
@@ -223,7 +224,7 @@ After paying, send the UTR and a screenshot on the same page; we'll confirm by e
             'name' => (string) $registration->displayName(),
             'organisation' => $event->organisation?->name ?? '',
             'event' => $event->title,
-            'date' => $event->starts_at?->format('D, j M Y, g:i A') ?? '',
+            'date' => self::eventDate($event, $registration),
             'place' => $registration->attendsOnline() ? 'Online' : trim(implode(', ', array_filter([$event->venue, $event->address]))),
             'people' => $people === 1 ? '1 person' : $people.' people',
             'reference' => $order->reference,
@@ -231,5 +232,24 @@ After paying, send the UTR and a screenshot on the same page; we'll confirm by e
             'event_url' => Route::has('events.show') ? route('events.show', $event->uid) : '',
             'pay_url' => Route::has('payment.pay') ? route('payment.pay', $order->uid) : '',
         ];
+    }
+
+    /**
+     * The event's start for an email: in the recipient's own time zone and format
+     * (their choice in Settings, else their device at their last sign-in), with
+     * the zone's short name, e.g. "Sun, 3 Jan 2027 · 6:00 PM IST".
+     */
+    private static function eventDate(Event $event, ?EventRegistration $registration): string
+    {
+        if (! $event->starts_at) {
+            return '';
+        }
+        $format = fn () => $event->localStart()->format(\Iquesters\Foundation\Support\LocalTime::style('daytime').' T');
+        $preferences = 'Iquesters\UserManagement\Support\TimePreferences';
+        $user = $registration?->user;
+
+        return $user && class_exists($preferences)
+            ? \Iquesters\Foundation\Support\LocalTime::as($preferences::forUser($user), $format)
+            : \Iquesters\Foundation\Support\LocalTime::as([], $format);
     }
 }

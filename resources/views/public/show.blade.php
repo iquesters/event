@@ -9,7 +9,7 @@
     <meta name="description" content="{{ \Illuminate\Support\Str::limit((string) $event->description, 160) ?: $event->title }}">
     {{-- Shared links show the cover and the title. --}}
     <meta property="og:title" content="{{ $event->title }}">
-    <meta property="og:description" content="{{ $event->starts_at->format('D, j M Y') }}{{ $event->organisation?->name ? ' · '.$event->organisation->name : '' }}">
+    <meta property="og:description" content="{{ $event->localStart()->format(\Iquesters\Foundation\Support\LocalTime::style('day')) }}{{ $event->organisation?->name ? ' · '.$event->organisation->name : '' }}">
     @if ($event->coverUrl())<meta property="og:image" content="{{ url($event->coverUrl()) }}">@endif
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
@@ -18,8 +18,8 @@
     @php
         [, $from, $to] = $event->themeColors();
         $money = fn ($v) => '₹'.rtrim(rtrim(number_format((float) $v, 2), '0'), '.');
-        $ends = $event->ends_at;
-        $sameDay = ! $ends || $ends->isSameDay($event->starts_at);
+        $ends = $event->localEnd(); // shown in the viewer's time zone
+        $sameDay = ! $ends || $ends->isSameDay($event->localStart());
         // The map and "Open in Maps" only when the organisers gave the place's Google Maps link.
         $mapsUrl = ! $event->isOnline() && $event->maps_url ? $event->maps_url : null;
         $mapEmbed = $event->mapEmbedUrl();
@@ -92,12 +92,12 @@
             {{-- When --}}
             <div class="d-flex align-items-center gap-3 mb-3">
                 <div class="tile text-center">
-                    <div class="tile-month">{{ $event->starts_at->format('M') }}</div>
-                    <div class="tile-day">{{ $event->starts_at->format('j') }}</div>
+                    <div class="tile-month">{!! \Iquesters\Foundation\Support\LocalTime::html($event->localStart(), 'month') !!}</div>
+                    <div class="tile-day">{!! \Iquesters\Foundation\Support\LocalTime::html($event->localStart(), 'daynum') !!}</div>
                 </div>
                 <div>
-                    <div class="fw-semibold">{{ $event->starts_at->format('l, j F') }}{{ $sameDay ? '' : ' – '.$ends->format('l, j F') }}</div>
-                    <div class="text-muted small">{{ $event->starts_at->format('g:i A') }}@if ($ends) – {{ $ends->format($sameDay ? 'g:i A' : 'j M, g:i A') }}@endif</div>
+                    <div class="fw-semibold">{!! \Iquesters\Foundation\Support\LocalTime::html($event->localStart(), 'longday') !!}@if (! $sameDay) – {!! \Iquesters\Foundation\Support\LocalTime::html($ends, 'longday') !!}@endif</div>
+                    <div class="text-muted small">@if ($ends){!! \Iquesters\Foundation\Support\LocalTime::html($event->localStart(), 'time') !!} – {!! \Iquesters\Foundation\Support\LocalTime::html($ends, $sameDay ? 'time' : 'shorttime', true) !!}@else{!! \Iquesters\Foundation\Support\LocalTime::html($event->localStart(), 'time', true) !!}@endif</div>
                 </div>
             </div>
 
@@ -149,7 +149,7 @@
                     </p>
                     <a href="{{ route('events.show', ['uid' => $event->uid, 'register' => 1]) }}" class="btn btn-theme w-100">{{ $event->is_paid ? \Iquesters\Event\Support\EventWords::t('Get tickets') : 'Register' }}</a>
                     @if ($event->registration_closes_at)
-                        <div class="small text-muted text-center mt-2">Registration closes {{ $event->registration_closes_at->format('j M Y, g:i A') }}</div>
+                        <div class="small text-muted text-center mt-2">Registration closes {!! \Iquesters\Foundation\Support\LocalTime::html($event->localClose(), 'datetime', true) !!}</div>
                     @endif
                 @endif
             </div>

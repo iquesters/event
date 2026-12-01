@@ -8,7 +8,7 @@
 <div class="d-grid gap-3">
         <div class="card border-0 shadow-sm">
             <div class="card-body">
-                <div class="small text-muted">{{ $event->organisation?->name }} · {{ $event->starts_at->format('j M Y') }}</div>
+                <div class="small text-muted">{{ $event->organisation?->name }} · {{ $event->localStart()->format(\Iquesters\Foundation\Support\LocalTime::style('date')) }}</div>
                 <h5 class="fs-5 mb-0">{{ $event->title }}</h5>
             </div>
         </div>

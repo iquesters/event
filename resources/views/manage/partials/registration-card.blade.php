@@ -9,7 +9,7 @@
                 <div>
                     <h5 class="fs-6 mb-1">{{ $registration->displayName() }}</h5>
                     <div class="text-muted">{{ $registration->email ?: $registration->user?->email }}@if ($registration->phone) · {{ $registration->phone }}@endif</div>
-                    <div class="text-muted">Registered {{ $registration->created_at?->format('j M Y, g:i A') }}@if ($registration->source === 'admin') by an admin @endif</div>
+                    <div class="text-muted">Registered {{ \Iquesters\Foundation\Support\LocalTime::show($registration->created_at, 'datetime') }}@if ($registration->source === 'admin') by an admin @endif</div>
                 </div>
                 <div class="text-end">
                     <div class="fw-semibold">{{ $registration->statusLabel() }}</div>
@@ -52,7 +52,7 @@
                     <ul class="list-unstyled mb-0">
                         @foreach (array_reverse($registration->edit_history) as $edit)
                             <li class="mb-1">
-                                <span class="text-muted">{{ \Illuminate\Support\Carbon::parse($edit['at'])->format('j M, g:i A') }} · {{ $edit['by_name'] ?? 'Someone' }}{{ ! empty($edit['admin']) ? ' (admin)' : '' }}:</span>
+                                <span class="text-muted">{{ \Iquesters\Foundation\Support\LocalTime::show($edit['at'], 'shorttime') }} · {{ $edit['by_name'] ?? 'Someone' }}{{ ! empty($edit['admin']) ? ' (admin)' : '' }}:</span>
                                 {{ implode('; ', (array) ($edit['changes'] ?? [])) }}
                             </li>
                         @endforeach

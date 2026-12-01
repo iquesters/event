@@ -72,6 +72,7 @@ class Event extends Model
         'registration_open',
         'capacity',
         'registration_closes_at',
+        'times_utc',
         'feedback_enabled',
         'feedback_anonymous',
         'is_paid',
@@ -80,10 +81,14 @@ class Event extends Model
         'updated_by',
     ];
 
+    /** New events: times stored in UTC (see the times_utc migration). */
+    protected $attributes = ['times_utc' => true];
+
     protected $casts = [
         'starts_at' => 'datetime',
         'ends_at' => 'datetime',
         'registration_closes_at' => 'datetime',
+        'times_utc' => 'boolean',
         'registration_open' => 'boolean',
         'feedback_enabled' => 'boolean',
         'feedback_anonymous' => 'boolean',
@@ -315,6 +320,39 @@ class Event extends Model
         return $this->isOnline() ? EventRegistration::ATTEND_ONLINE : EventRegistration::ATTEND_IN_PERSON;
     }
 
+    /**
+     * Its times for showing, in the viewer's own time zone. Stored in UTC
+     * (times_utc); an event made before that and not yet converted
+     * (event:times-to-utc) still has them as typed, read in the app's display zone.
+     */
+    public function localStart(): \Carbon\Carbon
+    {
+        return $this->localTime($this->starts_at) ?? $this->starts_at;
+    }
+
+    public function localEnd(): ?\Carbon\Carbon
+    {
+        return $this->localTime($this->ends_at);
+    }
+
+    public function localClose(): ?\Carbon\Carbon
+    {
+        return $this->localTime($this->registration_closes_at);
+    }
+
+    /** One of its times as a form's value, in the viewer's own time zone ("2027-01-03T18:00"). */
+    public function inputTime(string $attribute): ?string
+    {
+        return $this->localTime($this->{$attribute})?->format('Y-m-d\TH:i');
+    }
+
+    private function localTime(?\DateTimeInterface $time): ?\Carbon\Carbon
+    {
+        return $this->times_utc === false
+            ? \Iquesters\Foundation\Support\LocalTime::wall($time)
+            : \Iquesters\Foundation\Support\LocalTime::at($time);
+    }
+
     public function hasStarted(): bool
     {
         return $this->starts_at->isPast();
@@ -370,7 +408,7 @@ class Event extends Model
             $this->status !== self::STATUS_PUBLISHED => 'This event is not published yet.',
             $this->isPast() => 'This event is over.',
             ! $this->registration_open => 'Registration is closed.',
-            $this->registration_closes_at !== null && $this->registration_closes_at->isPast() => 'Registration closed on '.$this->registration_closes_at->format('j M Y').'.',
+            $this->registration_closes_at !== null && $this->registration_closes_at->isPast() => 'Registration closed on '.$this->localClose()->format(\Iquesters\Foundation\Support\LocalTime::style('date')).'.',
             // In person and online: a full venue still leaves joining online.
             ! $ignoreFull && $this->seatsLeft() === 0 && ! $this->isHybrid() => 'This event is full.',
             default => null,
