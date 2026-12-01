@@ -16,9 +16,9 @@
         <dl class="row small mb-3">
             <dt class="col-sm-3 text-muted fw-normal"><i class="fas fa-fw fa-calendar"></i> When</dt>
             <dd class="col-sm-9">
-                {{ $event->starts_at->format('D, j M Y · g:i A') }}
+                {{ $event->localStart()->format(\Iquesters\Foundation\Support\LocalTime::style('daytime')) }}
                 @if ($event->ends_at)
-                    – {{ $event->ends_at->isSameDay($event->starts_at) ? $event->ends_at->format('g:i A') : $event->ends_at->format('D, j M Y · g:i A') }}
+                    – {{ $event->localEnd()->isSameDay($event->localStart()) ? $event->localEnd()->format(\Iquesters\Foundation\Support\LocalTime::style('time')) : $event->localEnd()->format(\Iquesters\Foundation\Support\LocalTime::style('daytime')) }}
                 @endif
             </dd>
             @if ($event->venue || $event->address)
@@ -35,7 +35,7 @@
             @endif
             @if ($event->registration_closes_at)
                 <dt class="col-sm-3 text-muted fw-normal"><i class="fas fa-fw fa-hourglass-end"></i> Register by</dt>
-                <dd class="col-sm-9">{{ $event->registration_closes_at->format('j M Y, g:i A') }}</dd>
+                <dd class="col-sm-9">{{ $event->localClose()->format(\Iquesters\Foundation\Support\LocalTime::style('datetime').' T') }}</dd>
             @endif
         </dl>
 

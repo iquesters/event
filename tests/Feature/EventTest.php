@@ -214,6 +214,61 @@ class EventTest extends TestCase
         $this->get('/e/'.$event->uid)->assertOk()->assertSee('4 going · 2 awaiting confirmation');
     }
 
+    public function test_a_visitor_sees_the_event_in_their_browsers_zone_from_the_first_page(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $event = $this->makeEvent($organisation, ['visibility' => Event::VISIBILITY_PUBLIC, 'starts_at' => '2027-01-03 12:30:00']);
+
+        // First page, nothing known yet: the exact moment is in the page, marked for the browser to show
+        // in its own zone and format (user-interface's local-time snippet, included on the page).
+        $this->get('/e/'.$event->uid)->assertOk()
+            ->assertSee('<time datetime="2027-01-03T12:30:00Z" data-local="time" data-zone>', false)
+            ->assertSee('js/local-time.js', false); // the snippet that rewrites it
+
+        // From the next page (the browser has said): the server shows it that way, nothing to rewrite.
+        $this->withUnencryptedCookie('iq_tz', 'Asia/Kolkata')->get('/e/'.$event->uid)->assertOk()
+            ->assertSee('<time datetime="2027-01-03T12:30:00Z">6:00 PM IST</time>', false)
+            ->assertDontSee('data-local=', false);
+    }
+
+    public function test_events_made_before_utc_are_converted_once(): void
+    {
+        $organisation = $this->makeOrganisation();
+        // Made before UTC storage: typed as 6:00 PM India time and stored like that.
+        $old = $this->makeEvent($organisation, ['times_utc' => false, 'starts_at' => '2027-01-03 18:00:00', 'registration_closes_at' => '2027-01-02 23:59:00']);
+        $new = $this->makeEvent($organisation, ['starts_at' => '2027-02-01 10:00:00']); // already UTC
+
+        $this->artisan('event:times-to-utc', ['zone' => 'Asia/Kolkata', '--dry-run' => true])->assertSuccessful();
+        $this->assertSame('2027-01-03 18:00:00', $old->fresh()->getRawOriginal('starts_at')); // dry run: unchanged
+
+        $this->artisan('event:times-to-utc', ['zone' => 'Asia/Kolkata'])->assertSuccessful();
+        $old->refresh();
+        $this->assertSame(['2027-01-03 12:30:00', '2027-01-02 18:29:00', true], [$old->getRawOriginal('starts_at'), $old->getRawOriginal('registration_closes_at'), $old->times_utc]);
+        $this->assertSame('2027-02-01 10:00:00', $new->fresh()->getRawOriginal('starts_at')); // untouched
+
+        // Again: nothing left to convert.
+        $this->artisan('event:times-to-utc', ['zone' => 'Asia/Kolkata'])->expectsOutputToContain('Nothing to convert')->assertSuccessful();
+        $this->assertSame('2027-01-03 12:30:00', $old->fresh()->getRawOriginal('starts_at'));
+        $this->artisan('event:times-to-utc', ['zone' => 'Mars/Base'])->assertFailed();
+    }
+
+    public function test_the_organiser_types_times_in_their_own_zone_and_they_are_stored_in_utc(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $admin = $this->memberOf($organisation, 'admin');
+        $event = $this->makeEvent($organisation);
+
+        // The edit form's endpoint: the organiser in India types 6:00 PM.
+        $this->actingAs($admin)->withCredentials()->withUnencryptedCookie('iq_tz', 'Asia/Kolkata')
+            ->putJson(route('events.manage.update', $event->uid, false), [
+                'organisation_id' => $organisation->id, 'title' => 'Annual Reunion', 'starts_at' => '2027-01-03T18:00',
+                'registration_closes_at' => '2027-01-02T23:59', 'venue' => 'School hall', 'visibility' => Event::VISIBILITY_MEMBERS,
+                'status' => Event::STATUS_PUBLISHED, 'registration_open' => true,
+            ])->assertOk();
+        $event->refresh();
+        $this->assertSame(['2027-01-03 12:30:00', '2027-01-02 18:29:00'], [$event->getRawOriginal('starts_at'), $event->getRawOriginal('registration_closes_at')]);
+    }
+
     public function test_attendees_and_csv_export(): void
     {
         $organisation = $this->makeOrganisation();
@@ -225,6 +280,18 @@ class EventTest extends TestCase
         $this->get("/events/manage/{$event->uid}/attendees")->assertOk()->assertSeeInOrder(['People', '2']);
         // The names: the Attendees table's rows.
         $this->getJson("/events/manage/{$event->uid}/attendees/data")->assertOk()->assertJsonPath('response_schema.data.0.name', $member->name);
+
+        // When they registered: stored in UTC, shown in the viewer's device time zone.
+        $event->registrations()->update(['created_at' => '2026-12-01 11:41:00']);
+        $this->withCredentials()->withUnencryptedCookie('iq_tz', 'Asia/Kolkata')->getJson("/events/manage/{$event->uid}/attendees/data")
+            ->assertJsonPath('response_schema.data.0.registered_at', '1 Dec, 5:11 PM');
+
+        // The event's start, stored in UTC (6:00 PM in India = 12:30 UTC), shown in each viewer's zone,
+        // and in the organiser's own zone in the edit form.
+        $event->update(['starts_at' => '2027-01-03 12:30:00']);
+        $this->withUnencryptedCookie('iq_tz', 'America/New_York')->get('/events/'.$event->uid)->assertOk()->assertSee('Sun, 3 Jan 2027 · 7:30 AM');
+        $this->withUnencryptedCookie('iq_tz', 'Asia/Kolkata')->get('/events/'.$event->uid)->assertOk()->assertSee('Sun, 3 Jan 2027 · 6:00 PM');
+        $this->assertSame('2027-01-03T18:00', \Iquesters\Foundation\Support\LocalTime::as(['timezone' => 'Asia/Kolkata'], fn () => $event->fresh()->inputTime('starts_at')));
 
         $csv = $this->get("/events/manage/{$event->uid}/attendees.csv")->assertOk()->streamedContent();
         $this->assertStringContainsString($member->email, $csv);

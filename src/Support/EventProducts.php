@@ -49,8 +49,9 @@ class EventProducts
                 'status' => Product::STATUS_ACTIVE, 'updated_by' => $by ?? 0,
                 'sale_until' => $event->registration_closes_at ?? $event->starts_at,
                 'validity' => Product::VALIDITY_FIXED,
-                'valid_from' => $event->starts_at->toDateString(),
-                'valid_until' => ($event->ends_at ?? $event->starts_at)->toDateString(),
+                // Its dates as the organiser sees them (times are stored in UTC).
+                'valid_from' => $event->localStart()->toDateString(),
+                'valid_until' => ($event->localEnd() ?? $event->localStart())->toDateString(),
             ];
 
             $tickets = [];
@@ -183,9 +184,9 @@ class EventProducts
         $from = $product->valid_from;
         $until = $product->valid_until;
         $text = match (true) {
-            $product->validity === Product::VALIDITY_FIXED && $from && $until => 'valid from '.$from->format('j F Y').' to '.$until->format('j F Y'),
-            $product->validity === Product::VALIDITY_FIXED && (bool) $until => 'valid until '.$until->format('j F Y'),
-            $product->validity === Product::VALIDITY_FIXED && (bool) $from => 'valid from '.$from->format('j F Y'),
+            $product->validity === Product::VALIDITY_FIXED && $from && $until => 'valid from '.\Iquesters\Foundation\Support\LocalTime::date($from, 'long').' to '.\Iquesters\Foundation\Support\LocalTime::date($until, 'long'),
+            $product->validity === Product::VALIDITY_FIXED && (bool) $until => 'valid until '.\Iquesters\Foundation\Support\LocalTime::date($until, 'long'),
+            $product->validity === Product::VALIDITY_FIXED && (bool) $from => 'valid from '.\Iquesters\Foundation\Support\LocalTime::date($from, 'long'),
             default => method_exists($product, 'validityText') ? $product->validityText() : null,
         };
         // The year it covers, when it is one calendar year (e.g. 2027).

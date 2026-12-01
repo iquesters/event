@@ -295,7 +295,7 @@ class EventManageController extends Controller
             'status_label' => $r->statusLabel(),
             'status_tone' => self::STATUS_TONES[$r->status] ?? 'secondary',
             'added_by_admin' => $r->source === 'admin' ? 'Added by admin' : null,
-            'registered_at' => $r->created_at?->format('j M, g:i A'),
+            'registered_at' => (\Iquesters\Foundation\Support\LocalTime::show($r->created_at, 'shorttime') ?: null),
             'can_cancel' => $r->isActive() && ! ($order?->isPaid() && (float) $order->total > 0) ? '1' : '0',
             // Gone on to pay but no payment details sent: an admin may unlock it for changes.
             'can_unlock' => $r->isActive() && $order && $order->status === \Iquesters\Commerce\Models\Order::STATUS_AWAITING_PAYMENT && $order->paymentStarted() ? '1' : '0',
@@ -399,7 +399,7 @@ class EventManageController extends Controller
                         $registration->guests,
                         $registration->note,
                         $registration->statusLabel(),
-                        $registration->created_at?->format('Y-m-d H:i'),
+                        \Iquesters\Foundation\Support\LocalTime::format($registration->created_at, 'Y-m-d H:i'),
                     ], ',', '"', '');
                 }
                 fclose($out);
@@ -428,7 +428,7 @@ class EventManageController extends Controller
                         $person['phone'] ?? '',
                         $registration->displayName(),
                         $registration->order?->total,
-                        $registration->created_at?->format('Y-m-d H:i'),
+                        \Iquesters\Foundation\Support\LocalTime::format($registration->created_at, 'Y-m-d H:i'),
                     ], ',', '"', '');
                 }
             }
@@ -481,9 +481,10 @@ class EventManageController extends Controller
             'title' => $event->title,
             'type' => $event->type,
             'description' => $event->description,
-            'starts_at' => $event->starts_at?->format('Y-m-d\TH:i'),
-            'ends_at' => $event->ends_at?->format('Y-m-d\TH:i'),
-            'when' => $event->starts_at?->format('j M Y, g:i A'),
+            // Stored in UTC; the form shows them in the organiser's own time zone.
+            'starts_at' => $event->inputTime('starts_at'),
+            'ends_at' => $event->inputTime('ends_at'),
+            'when' => $event->starts_at ? $event->localStart()->format(\Iquesters\Foundation\Support\LocalTime::style('datetime')) : null,
             'location_type' => $event->location_type ?: Event::LOCATION_IN_PERSON,
             'theme' => $event->color(),
             'maps_url' => $event->maps_url,
@@ -498,7 +499,7 @@ class EventManageController extends Controller
             'status_label' => $event->statusLabel(),
             'registration_open' => $event->registration_open,
             'capacity' => $event->capacity,
-            'registration_closes_at' => $event->registration_closes_at?->format('Y-m-d\TH:i'),
+            'registration_closes_at' => $event->inputTime('registration_closes_at'),
             'feedback_enabled' => $event->feedback_enabled,
             'feedback_anonymous' => $event->feedback_anonymous,
             'registered' => ($event->registered_count ?? 0).($event->capacity ? ' / '.$event->capacity : ''),
@@ -598,6 +599,14 @@ class EventManageController extends Controller
             $data['online_url'] = null;
         }
         // In person and online: the venue and the link both stay.
+
+        // Times are typed in the organiser's own time zone and stored in UTC.
+        foreach (['starts_at', 'ends_at', 'registration_closes_at'] as $field) {
+            if (array_key_exists($field, $data)) {
+                $data[$field] = \Iquesters\Foundation\Support\LocalTime::fromInput($data[$field]);
+            }
+        }
+        $data['times_utc'] = true;
 
         return $data;
     }

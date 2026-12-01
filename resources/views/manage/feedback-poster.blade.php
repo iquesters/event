@@ -23,7 +23,7 @@
         <div>
             <div class="text-muted">{{ $event->organisation?->name }}</div>
             <h1 class="display-6 fw-semibold mt-2">{{ $event->title }}</h1>
-            <div class="text-muted">{{ $event->starts_at->format('j F Y') }}</div>
+            <div class="text-muted">{{ $event->localStart()->format(\Iquesters\Foundation\Support\LocalTime::style('long')) }}</div>
         </div>
 
         <div>

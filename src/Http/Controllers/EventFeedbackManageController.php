@@ -109,7 +109,7 @@ class EventFeedbackManageController extends Controller
                 fputcsv($out, [
                     $response->anonymous ? 'Anonymous' : $response->user?->name,
                     $response->anonymous ? '' : $response->user?->email,
-                    $response->created_at?->format('Y-m-d H:i'),
+                    \Iquesters\Foundation\Support\LocalTime::format($response->created_at, 'Y-m-d H:i'),
                     ...$questions->map(function ($q) use ($answers) {
                         $a = $answers->get($q->id);
 
