@@ -192,6 +192,28 @@ class EventTest extends TestCase
         $this->actingAs($outsider)->postJson("/events/{$event->uid}/register")->assertOk();
     }
 
+    public function test_the_public_page_shows_going_and_interested(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $event = $this->makeEvent($organisation, ['visibility' => Event::VISIBILITY_PUBLIC]);
+        $add = fn (string $status, int $guests = 0) => $event->registrations()->create(['user_id' => $this->makeUser('user')->id, 'status' => $status, 'guests' => $guests]);
+
+        // Nobody yet: no line.
+        $this->get('/e/'.$event->uid)->assertOk()->assertDontSee('data-attendance', false);
+
+        // Approved (with guests) → going; paid, being checked → interested; not paid yet or cancelled → neither.
+        $add(EventRegistration::STATUS_REGISTERED, 2);
+        $add(EventRegistration::STATUS_REGISTERED);
+        $add(EventRegistration::STATUS_UNDER_REVIEW, 1);
+        $add(EventRegistration::STATUS_AWAITING_PAYMENT, 3);
+        $add(EventRegistration::STATUS_CANCELLED);
+        $this->get('/e/'.$event->uid)->assertOk()->assertSee('4 going · 2 interested');
+
+        // The word is a setting.
+        \Iquesters\Foundation\Support\ConfProvider::from(\Iquesters\Event\Enums\Module::EVENT)->update(['interested_word' => 'awaiting confirmation']);
+        $this->get('/e/'.$event->uid)->assertOk()->assertSee('4 going · 2 awaiting confirmation');
+    }
+
     public function test_attendees_and_csv_export(): void
     {
         $organisation = $this->makeOrganisation();

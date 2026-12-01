@@ -63,6 +63,18 @@ class EventWords
         return $schema;
     }
 
+    /** The public page's word for paid, payment being checked (setting interested_word): "7 interested". */
+    public static function interested(): string
+    {
+        try {
+            $word = trim((string) ConfProvider::from(Module::EVENT)->interested_word);
+        } catch (\Throwable $e) {
+            $word = '';
+        }
+
+        return $word !== '' ? $word : 'interested';
+    }
+
     /** For tests: read the settings again. */
     public static function flush(): void
     {

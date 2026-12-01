@@ -37,7 +37,11 @@ class PublicEventController extends Controller
             'event' => $event,
             'closedReason' => $event->registrationClosedReason(),
             'tickets' => $event->is_paid ? EventPaidRegistrar::prices($event) : [],
+            // People, guests included: approved ("going"), and paid but their payment still being
+            // checked ("interested"). Not yet paid, or cancelled: neither.
             'going' => (int) $event->registrations()->where('status', EventRegistration::STATUS_REGISTERED)->sum(\Illuminate\Support\Facades\DB::raw('1 + guests')),
+            'interested' => (int) $event->registrations()->where('status', EventRegistration::STATUS_UNDER_REVIEW)->sum(\Illuminate\Support\Facades\DB::raw('1 + guests')),
+            'interestedWord' => \Iquesters\Event\Support\EventWords::interested(),
             // The organiser: its logo, and its public page when switched on.
             'logoUrl' => $organisation && class_exists($profile) && $organisation->getMetaValue($profile::LOGO) && Route::has('organisations.logo')
                 ? route('organisations.logo', $organisation->uid) : null,

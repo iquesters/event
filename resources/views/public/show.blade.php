@@ -74,8 +74,8 @@
                         @if ($logoUrl)<img src="{{ $logoUrl }}" alt="" class="avatar">@else<span class="avatar small">{{ mb_substr((string) $event->organisation?->name, 0, 1) }}</span>@endif
                         <span class="fw-semibold">{{ $event->organisation?->name }}</span>
                     </a>
-                    @if ($going > 0)
-                        <div class="small text-muted mt-2"><i class="fas fa-user-group me-1"></i>{{ $going }} going</div>
+                    @if ($going > 0 || $interested > 0)
+                        <div class="small text-muted mt-2" data-attendance><i class="fas fa-user-group me-1"></i>{{ collect([$going > 0 ? $going.' going' : null, $interested > 0 ? $interested.' '.$interestedWord : null])->filter()->implode(' · ') }}</div>
                     @endif
                 </div>
             </div>

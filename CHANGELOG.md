@@ -5,6 +5,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **The public event page shows who is interested**: *19 going · 7 interested*. *Going*: approved registrations; *interested*: paid, payment still being checked (not yet approved). Guests included; not yet paid and cancelled are in neither. Only numbers, no names. New setting **`interested_word`** (default *interested*).
+
+## [1.7.0] – 2026-11-30
+
 ### Changed
 - **The selected pass on the registration form, in three lines**: *Selected Pass: Alumnus pass with membership — ₹600* / *This pass includes your membership, valid from 1 January 2027 to 31 December 2027.* / *Already paid for your 2027 membership? You will be issued the event pass at no additional membership charge.* (full dates from the membership product; the pass word from the setting).
 

@@ -21,12 +21,19 @@ class EventConf extends BaseConf
 
     protected string $ticket_word_plural;
 
+    /**
+     * The public page's word for people who paid but whose payment is still being
+     * checked (not yet approved): "19 going · 7 interested".
+     */
+    protected string $interested_word;
+
     protected function prepareDefault(BaseConf $default_values)
     {
         $default_values->event_types = 'Meet-up,Reunion,Seminar,Workshop,Sports,Cultural,Fundraiser,Other';
         $default_values->public_events = true;
         $default_values->ticket_word = 'ticket';
         $default_values->ticket_word_plural = 'tickets';
+        $default_values->interested_word = 'interested';
     }
 
     protected function rules(): array
@@ -36,6 +43,7 @@ class EventConf extends BaseConf
             'public_events' => 'boolean',
             'ticket_word' => 'string|min:2|max:30',
             'ticket_word_plural' => 'string|min:2|max:30',
+            'interested_word' => 'string|min:2|max:40',
         ];
     }
 
