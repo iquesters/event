@@ -5,6 +5,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- **Name is prefilled only when it's a real name**: an account made with a sign-in code gets a name guessed from its email (`pritam@…` → *Pritam*) or phone (*User 0001*); the registration form now leaves *Name* empty for such an account, so the person types their real name (a name they typed, or from Google, is still filled in). Needs foundation 2.4 (`PersonName`).
+- **The registration total follows every tap on an amount, on phones too**: tapping a suggested donation amount (e.g. ₹1,000) in the registration or change form sometimes left the total unchanged on a phone (a tap on the button's label didn't always count as a change, and coming back with the phone's back button kept the old picks without working the total out again). The total now updates on any tap on an amount and again when the page is shown again.
+
+## [1.9.0] – 2026-12-01
+
 ### Changed (event times in UTC)
 - **An event's start, end and registration closing are stored in UTC**, like every other time. The organiser types them in their own time zone (the form shows them back that way); everyone sees them in theirs (6:00 PM in India is 12:30 PM in London). Rules (registration closed, event over) now compare like with like, so they are exact.
 - **Events made before**: a new column `times_utc` marks them as not yet converted (they still show correctly meanwhile, read in `display_timezone`). Convert them once with **`php artisan event:times-to-utc Asia/Kolkata`** (the zone they were typed in; `--dry-run` first to see the list). It also moves their tickets' *on sale until*, and skips events already converted, so it is safe to run again.

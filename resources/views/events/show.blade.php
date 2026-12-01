@@ -237,7 +237,11 @@
             const later = () => { clearTimeout(timer); timer = setTimeout(refresh, 350); };
             form.addEventListener('input', later);
             form.addEventListener('change', later);
-            form.addEventListener('click', (e) => { if (e.target.closest('button')) later(); });
+            // Any tap on a button or a choice (an amount drawn as a button is a label over a radio):
+            // phones don't always send "change" for a tap on a label, or for one already shown picked.
+            form.addEventListener('click', (e) => { if (e.target.closest('button, label, input[type="radio"], input[type="checkbox"]')) later(); });
+            // Back on the page (a phone's back button keeps the page and its picks): work it out again.
+            window.addEventListener('pageshow', (e) => { if (e.persisted) later(); });
             setTimeout(refresh, 300);
         }
     </script>
