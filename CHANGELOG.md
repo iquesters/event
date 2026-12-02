@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Fixed
+- **Attendees: every column sorts** (name, order, people, total, status, when; Meals has no sort), and Shift-click sorts by several. Before, the list ignored the header click.
+- **Events: When, Organisation, Status and Registered sort too** (only the title did).
+- **Attendees page no longer wider than the screen**: the side panel's close button, search box and Download CSV are in view again.
+
+## [1.9.1] – 2026-12-01
+
+### Fixed
 - **Name is prefilled only when it's a real name**: an account made with a sign-in code gets a name guessed from its email (`pritam@…` → *Pritam*) or phone (*User 0001*); the registration form now leaves *Name* empty for such an account, so the person types their real name (a name they typed, or from Google, is still filled in). Needs foundation 2.4 (`PersonName`).
 - **The registration total follows every tap on an amount, on phones too**: tapping a suggested donation amount (e.g. ₹1,000) in the registration or change form sometimes left the total unchanged on a phone (a tap on the button's label didn't always count as a change, and coming back with the phone's back button kept the old picks without working the total out again). The total now updates on any tap on an amount and again when the page is shown again.
 
