@@ -9,7 +9,7 @@
 @endphp
 
 @section('content')
-<div class="d-grid gap-3">
+<div class="d-grid gap-3" style="grid-template-columns: minmax(0, 1fr);">
     @if (session('success'))<div class="alert alert-success small mb-0">{{ session('success') }}</div>@endif
 
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">

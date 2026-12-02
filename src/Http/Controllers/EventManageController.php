@@ -84,16 +84,23 @@ class EventManageController extends Controller
         $length = min(100, max(1, (int) $request->query('length', 25)));
         $total = (clone $query)->count();
 
+        // Column (as the table names it) → what it sorts by; Shift-click sorts by several.
+        $sorts = [
+            'title' => 'events.title',
+            'when' => 'events.starts_at', 'starts_at' => 'events.starts_at',
+            'organisation' => Organisation::query()->select('name')->whereColumn('organisations.id', 'events.organisation_id'),
+            'status_label' => 'events.status', 'status' => 'events.status',
+            'registered' => 'registered_count',
+            'created_at' => 'events.created_at',
+        ];
         $sorted = false;
         foreach (array_filter(explode(',', (string) $request->query('sort', ''))) as $sort) {
-            if (in_array(ltrim($sort, '-'), ['title', 'starts_at', 'status', 'created_at'], true)) {
-                $query->orderBy(ltrim($sort, '-'), str_starts_with($sort, '-') ? 'desc' : 'asc');
+            if ($column = $sorts[ltrim($sort, '-')] ?? null) {
+                $query->orderBy($column, str_starts_with($sort, '-') ? 'desc' : 'asc');
                 $sorted = true;
             }
         }
-        if (! $sorted) {
-            $query->orderByDesc('starts_at');
-        }
+        $sorted ? $query->orderByDesc('events.id') : $query->orderByDesc('starts_at');
 
         $rows = $query->skip($offset)->take($length)->get()->map(fn (Event $e) => $this->row($e))->all();
 
@@ -231,12 +238,34 @@ class EventManageController extends Controller
                 ->orWhereHas('order', fn ($o) => $o->where('reference', 'like', $like))
                 ->orWhereHas('user', fn ($u) => $u->where('name', 'like', $like)->orWhere('email', 'like', $like)));
         }
-        // Active first (waiting for payment, being checked, confirmed), then cancelled; newest first.
-        $query->orderByRaw('case when status = ? then 1 else 0 end', [EventRegistration::STATUS_CANCELLED])->latest('id');
-
         $offset = max(0, (int) $request->query('offset', 0));
         $length = min(100, max(1, (int) $request->query('length', 25)));
         $total = (clone $query)->count();
+
+        // A column header sorts by what the column shows (the real value, not its label).
+        $users = (new (\Iquesters\Foundation\Support\UserModel::name()))->getTable();
+        $order = fn (string $column) => \Iquesters\Commerce\Models\Order::query()->select($column)->whereColumn('orders.id', 'event_registrations.order_id');
+        $sorts = [
+            'name' => DB::raw("coalesce(nullif(event_registrations.name, ''), (select {$users}.name from {$users} where {$users}.id = event_registrations.user_id))"),
+            'reference' => $order('reference'),
+            'people_label' => DB::raw('1 + coalesce(event_registrations.guests, 0)'),
+            'total_label' => $order('total'),
+            'status_label' => 'event_registrations.status',
+            'registered_at' => 'event_registrations.created_at',
+        ];
+        $sorted = false;
+        foreach (array_filter(explode(',', (string) $request->query('sort', ''))) as $sort) {
+            if ($column = $sorts[ltrim($sort, '-')] ?? null) {
+                $query->orderBy($column, str_starts_with($sort, '-') ? 'desc' : 'asc');
+                $sorted = true;
+            }
+        }
+        if ($sorted) {
+            $query->orderByDesc('event_registrations.id');
+        } else {
+            // Active first (waiting for payment, being checked, confirmed), then cancelled; newest first.
+            $query->orderByRaw('case when event_registrations.status = ? then 1 else 0 end', [EventRegistration::STATUS_CANCELLED])->latest('event_registrations.id');
+        }
         $rows = $query->skip($offset)->take($length)->get()->map(fn (EventRegistration $r) => $this->attendeeRow($event, $r))->all();
 
         return ApiResponse::success($rows, 'OK', 200, ['pagination' => ['total' => $total, 'offset' => $offset, 'length' => $length]]);

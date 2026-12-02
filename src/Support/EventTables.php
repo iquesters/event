@@ -36,7 +36,7 @@ class EventTables
                     ['data' => 'name', 'title' => 'Name', 'visible' => true],
                     ['data' => 'reference', 'title' => 'Order', 'visible' => true],
                     ['data' => 'people_label', 'title' => 'People', 'visible' => true],
-                    ['data' => 'meals', 'title' => 'Meals', 'visible' => true],
+                    ['data' => 'meals', 'title' => 'Meals', 'visible' => true, 'orderable' => false],
                     ['data' => 'total_label', 'title' => 'Total', 'visible' => true],
                     ['data' => 'status_label', 'title' => 'Status', 'visible' => true],
                     ['data' => 'registered_at', 'title' => 'When', 'visible' => true],
