@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Fixed
+- **The registration form's mobile is prefilled right**: the country code and the number apart (it put the whole stored `+919800000001` in *Mobile* next to a fixed +91), and only when the number is the person's own: verified (they signed in with it by code) or saved by them in Settings (foundation `PersonPhone`); a number an admin typed is left for them to type. Needs foundation 2.5.
+
+## [1.9.2] – 2026-12-02
+
+### Fixed
 - **Attendees: every column sorts** (name, order, people, total, status, when; Meals has no sort), and Shift-click sorts by several. Before, the list ignored the header click.
 - **Events: When, Organisation, Status and Registered sort too** (only the title did).
 - **Attendees page no longer wider than the screen**: the side panel's close button, search box and Download CSV are in view again.

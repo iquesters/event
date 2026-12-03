@@ -79,8 +79,10 @@ class EventController extends Controller
             // Prefill: their account.
             // Prefill: their account, and their membership details (e.g. their school records) when the membership module knows them.
             // Their name only when it's a real one (not guessed from their email at sign-up); else their membership record's, else empty.
+            // Their mobile only when it is theirs (verified, or saved by them in Settings), as code + number.
             'paidFormData' => array_filter(['name' => \Iquesters\Foundation\Support\PersonName::real($user)])
-                + ['email' => $user->email ?? '', 'phone_code' => '+91', 'phone' => $user->phone ?? '', 'guests' => []]
+                + array_combine(['phone_code', 'phone'], \Iquesters\Foundation\Support\PersonPhone::real($user) ?? ['+91', ''])
+                + ['email' => $user->email ?? '', 'guests' => []]
                 + ($event->is_paid && app()->bound(\Iquesters\Event\Contracts\MembershipDetails::class)
                     ? app(\Iquesters\Event\Contracts\MembershipDetails::class)->prefill($event, $user)
                     : []),
