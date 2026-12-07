@@ -103,6 +103,14 @@
       "providers": [
         "Iquesters\\Event\\EventServiceProvider"
       ]
+    },
+    "platform": {
+      "api": {
+        "prefix": "event",
+        "versions": {
+          "v1": "routes/api.v1.php"
+        }
+      }
     }
   },
   "suggest": {

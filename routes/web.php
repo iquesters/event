@@ -5,6 +5,7 @@ use Iquesters\Event\Http\Controllers\EventController;
 use Iquesters\Event\Http\Controllers\EventFeedbackController;
 use Iquesters\Event\Http\Controllers\EventFeedbackManageController;
 use Iquesters\Event\Http\Controllers\EventManageController;
+use Iquesters\Event\Http\Controllers\ExploreEventController;
 use Iquesters\Event\Http\Controllers\PublicEventController;
 
 $ulid = '[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}';
@@ -12,6 +13,8 @@ $ulid = '[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}';
 Route::middleware('web')->group(function () use ($ulid) {
     // A public event's page (no sign-in): /e/{uid}. An old address by name (/e/{slug}) redirects to it.
     Route::get('e/{key}', [PublicEventController::class, 'show'])->where('key', '[A-Za-z0-9-]+')->name('events.public');
+    // The events anyone may find (public ones; signed in, also their organisations' members-only ones).
+    Route::get('explore/events', [ExploreEventController::class, 'index'])->name('events.explore');
 
     Route::middleware('auth')->group(function () use ($ulid) {
         // Super-admins and organisation admins; the controller limits them to their organisations.
