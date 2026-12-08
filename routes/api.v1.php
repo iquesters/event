@@ -15,11 +15,17 @@
 |
 | My events (Http\Controllers\Api\MyRegistrationsApiController): the signed-in person's
 | registrations, upcoming or past, and one with its pass. Sign-in needed.
+|
+| Registering from an app (Http\Controllers\Api\RegisterApiController): the event page's
+| registration form (a form schema) filled in from their account, the total so far for a paid
+| event, and registering (a paid one makes the order to pay). Sign-in needed.
 */
 
 use Illuminate\Support\Facades\Route;
 use Iquesters\Event\Http\Controllers\Api\MyRegistrationsApiController;
 use Iquesters\Event\Http\Controllers\Api\PublicEventApiController;
+use Iquesters\Event\Http\Controllers\Api\MyRegistrationActionsApiController;
+use Iquesters\Event\Http\Controllers\Api\RegisterApiController;
 
 Route::prefix('public')->name('public.')
     ->middleware('throttle:60,1')
@@ -31,4 +37,19 @@ Route::prefix('public')->name('public.')
 Route::middleware('auth:sanctum')->prefix('me')->name('me.')->group(function () {
     Route::get('registrations', [MyRegistrationsApiController::class, 'index'])->name('registrations.index');
     Route::get('registrations/{uid}', [MyRegistrationsApiController::class, 'show'])->where('uid', '[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}')->name('registrations.show');
+
+    Route::get('events/{uid}/registration', [RegisterApiController::class, 'form'])->where('uid', '[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}')->name('events.registration');
+    Route::post('events/{uid}/quote', [RegisterApiController::class, 'quote'])->where('uid', '[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}')->middleware('throttle:60,1')->name('events.quote');
+    Route::post('events/{uid}/register', [RegisterApiController::class, 'register'])->where('uid', '[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}')->middleware('throttle:10,1')->name('events.register');
+
+    // The registrant's own actions (the event page's buttons): cancel, change who comes, correct details, feedback.
+    Route::controller(MyRegistrationActionsApiController::class)->where(['uid' => '[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}'])->middleware('throttle:30,1')->group(function () {
+        Route::post('events/{uid}/cancel', 'cancel')->name('events.cancel');
+        Route::get('events/{uid}/change', 'changeForm')->name('events.change.form');
+        Route::post('events/{uid}/change', 'change')->name('events.change');
+        Route::get('events/{uid}/details', 'detailsForm')->name('events.details.form');
+        Route::put('events/{uid}/details', 'details')->name('events.details');
+        Route::get('events/{uid}/feedback', 'feedbackForm')->name('events.feedback.form');
+        Route::post('events/{uid}/feedback', 'sendFeedback')->name('events.feedback');
+    });
 });

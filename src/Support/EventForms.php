@@ -191,6 +191,24 @@ class EventForms
         ];
     }
 
+    /**
+     * The paid registration form filled in from their account (the website's form and the
+     * apps): their name only when it's really theirs (not guessed from their email at
+     * sign-up), their mobile only when it's theirs (verified, or saved by them) as code +
+     * number, their email, and their membership details when the membership module knows them.
+     *
+     * @return array<string, mixed>
+     */
+    public static function paidPrefill(Event $event, $user): array
+    {
+        return array_filter(['name' => \Iquesters\Foundation\Support\PersonName::real($user)])
+            + array_combine(['phone_code', 'phone'], \Iquesters\Foundation\Support\PersonPhone::real($user) ?? ['+91', ''])
+            + ['email' => $user->email ?? '', 'guests' => []]
+            + ($event->is_paid && app()->bound(MembershipDetails::class)
+                ? app(MembershipDetails::class)->prefill($event, $user)
+                : []);
+    }
+
     /** A paid event's registration and add-attendee forms (rebuilt when the event is saved). */
     public static function syncPaid(Event $event): void
     {
@@ -428,6 +446,12 @@ class EventForms
     /** The attendee feedback form of an event, from its questions (rebuilt when they change). */
     public static function syncFeedback(Event $event): void
     {
+        self::upsert(self::feedbackSlug($event), 'Feedback: '.Str::limit($event->title, 80), self::feedback($event));
+    }
+
+    /** The feedback form (form schema) from the event's questions: q{question id} each, then "anonymous" if allowed. */
+    public static function feedback(Event $event): array
+    {
         $fields = [];
         foreach ($event->feedbackQuestions()->get() as $question) {
             $field = ['id' => 'q'.$question->id, 'label' => $question->title, 'required' => $question->required];
@@ -444,7 +468,7 @@ class EventForms
             $fields[] = ['id' => 'anonymous', 'label' => "Don't show my name with my answers", 'type' => 'checkbox'];
         }
 
-        self::upsert(self::feedbackSlug($event), 'Feedback: '.Str::limit($event->title, 80), [
+        return [
             'endpoint' => '/events/{uid}/feedback',
             'method' => 'POST',
             'submitButtonLabel' => 'Send feedback',
@@ -453,7 +477,7 @@ class EventForms
             'defaultFieldSize' => 12,
             'disableSnackbar' => true,
             'fields' => $fields,
-        ]);
+        ];
     }
 
     private static function upsert(string $slug, string $name, array $schema): void

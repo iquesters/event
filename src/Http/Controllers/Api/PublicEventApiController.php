@@ -56,7 +56,7 @@ class PublicEventApiController extends Controller
             ->whereIn('status', EventRegistration::ACTIVE_STATUSES)
             ->first() : null;
 
-        return ApiResponse::success(PublicEvents::card($event, $registration ? [(int) $event->id] : []) + [
+        return ApiResponse::success(PublicEvents::card($event, $registration ? [(int) $event->id => $registration->status] : []) + [
             'description' => $event->description,
             'type' => $event->type,
             'maps_url' => $event->isOnline() ? null : $event->maps_url,
@@ -73,6 +73,8 @@ class PublicEventApiController extends Controller
             'interested' => (int) $event->registrations()->where('status', EventRegistration::STATUS_UNDER_REVIEW)->sum(DB::raw('1 + guests')),
             'interested_word' => EventWords::interested(),
             'registration_status' => $registration?->status,
+            // The viewer's registration (the app opens its pass, or Pay now, from it).
+            'my_registration_uid' => $registration?->uid,
             // Registering happens on the website for now (members' page, with ?register=1).
             'register_url' => route('events.show', ['uid' => $event->uid, 'register' => 1]),
         ], 'Event.');

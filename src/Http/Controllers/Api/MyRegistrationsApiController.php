@@ -9,6 +9,7 @@ use Illuminate\Routing\Controller;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Support\PublicEvents;
+use Iquesters\Event\Support\RegistrationActions;
 use Iquesters\Foundation\System\Http\ApiResponse;
 
 /**
@@ -70,6 +71,8 @@ class MyRegistrationsApiController extends Controller
             'join_url' => $confirmed && $event->online_url && ($event->isOnline() || $registration->anyOnline()) ? $event->online_url : null,
             'maps_url' => $event->isOnline() ? null : $event->maps_url,
             'registered_at' => $registration->created_at?->copy()->utc()->format('Y-m-d\TH:i:s\Z'),
+            // What they may still do (the event page's buttons): /me/events/{event uid}/cancel|change|details|feedback.
+            'actions' => RegistrationActions::for($request->user(), $registration->load('order')),
         ], 'Registration.');
     }
 
@@ -99,7 +102,7 @@ class MyRegistrationsApiController extends Controller
             // A paid registration: its order, to pay or see (payment API).
             'order_uid' => $registration->order?->uid,
             'to_pay' => $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT,
-            'event' => PublicEvents::card($event, $active ? [(int) $event->id] : []),
+            'event' => PublicEvents::card($event, $active ? [(int) $event->id => $registration->status] : []),
         ];
     }
 

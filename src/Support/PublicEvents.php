@@ -70,7 +70,7 @@ class PublicEvents
     public static function page(?Authenticatable $viewer, array $filters, int $page = 1, int $perPage = self::PER_PAGE): LengthAwarePaginator
     {
         $events = self::query($viewer, $filters)->paginate(min(max($perPage, 1), 50), ['*'], 'page', max($page, 1));
-        $registered = self::registeredEventIds($viewer, $events->getCollection()->pluck('id')->all());
+        $registered = self::registrationStatuses($viewer, $events->getCollection()->pluck('id')->all());
         $events->setCollection($events->getCollection()->map(fn (Event $event) => self::card($event, $registered)));
 
         return $events;
@@ -100,11 +100,17 @@ class PublicEvents
      * An event as a card: what a list shows. Times are UTC (ISO 8601); each viewer's page or
      * app shows them in their own zone and format.
      *
-     * @param  array<int, int>  $registeredIds  the viewer's events (registered, or waiting to pay)
+     * @param  array<int, int>|array<int, string>  $registeredIds  the viewer's events (registered, or
+     *         waiting to pay): a list of event ids, or event id => registration status
      * @return array<string, mixed>
      */
     public static function card(Event $event, array $registeredIds = []): array
     {
+        $statuses = array_is_list($registeredIds)
+            ? array_fill_keys(array_map('intval', $registeredIds), EventRegistration::STATUS_REGISTERED)
+            : $registeredIds;
+        $myStatus = $statuses[(int) $event->id] ?? null;
+
         [, $from, $to] = $event->themeColors();
         $organisation = $event->organisation;
         $closed = $event->registrationClosedReason();
@@ -139,7 +145,12 @@ class PublicEvents
             },
             'registration_open' => $closed === null,
             'registration_closed_reason' => $closed,
-            'registered' => in_array((int) $event->id, $registeredIds, true),
+            // Any active registration (confirmed, waiting to pay, payment being checked).
+            'registered' => $myStatus !== null,
+            // Which one: registered (confirmed) | awaiting_payment | payment_under_review | null.
+            // "You're going" only for a confirmed one; "Pay now" while it waits to pay.
+            'registration_status' => $myStatus,
+            'to_pay' => $myStatus === EventRegistration::STATUS_AWAITING_PAYMENT,
             'organisation' => $organisation ? [
                 'uid' => $organisation->uid,
                 'name' => $organisation->name,
@@ -187,6 +198,20 @@ class PublicEvents
         }
 
         return array_values(array_filter($prices, fn (float $p) => $p > 0));
+    }
+
+    /** @return array<int, string> event id => the viewer's active registration's status */
+    public static function registrationStatuses(?Authenticatable $viewer, array $eventIds): array
+    {
+        if (! $viewer || $eventIds === []) {
+            return [];
+        }
+
+        return EventRegistration::query()
+            ->where('user_id', $viewer->getAuthIdentifier())
+            ->whereIn('status', EventRegistration::ACTIVE_STATUSES)
+            ->whereIn('event_id', $eventIds)
+            ->pluck('status', 'event_id')->mapWithKeys(fn ($status, $id) => [(int) $id => (string) $status])->all();
     }
 
     /** @return array<int, int> */

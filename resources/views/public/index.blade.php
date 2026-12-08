@@ -23,6 +23,8 @@
     $knowsViewer = \Iquesters\Foundation\Support\LocalTime::knowsViewer();
     // The words on a banner's button.
     $cta = fn (array $c) => match (true) {
+        $c['to_pay'] ?? false => 'Pay now',
+        ($c['registration_status'] ?? null) === 'payment_under_review' => 'Payment being checked',
         $c['registered'] => "You're going",
         $c['cancelled'] => 'Cancelled',
         ! $c['registration_open'] => 'See details',
@@ -522,7 +524,8 @@
         set(node, 'month', (el) => { el.textContent = c.month_label; });
         set(node, 'day', (el) => { el.textContent = c.day_label; });
         set(node, 'cancelled', (el) => show(el, !!c.cancelled));
-        set(node, 'registered', (el) => show(el, !!c.registered));
+        set(node, 'registered', (el) => show(el, !!c.registered && !c.to_pay));
+        set(node, 'to-pay', (el) => show(el, !!c.to_pay));
         set(node, 'members', (el) => show(el, c.visibility === 'members'));
         set(node, 'when', (el) => { el.setAttribute('datetime', c.starts_at); el.textContent = c.when_label; });
         set(node, 'title', (el) => { el.textContent = c.title; });

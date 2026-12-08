@@ -142,4 +142,27 @@ class ExploreEventsTest extends TestCase
             ->assertJsonPath('response_schema.data.registration_status', EventRegistration::STATUS_REGISTERED)
             ->assertJsonPath('response_schema.data.going', 1);
     }
+
+    public function test_a_registration_waiting_for_payment_says_pay_now_not_going(): void
+    {
+        $org = $this->makeOrganisation();
+        $meet = $this->makeEvent($org, ['title' => 'Meet', 'visibility' => Event::VISIBILITY_PUBLIC, 'starts_at' => now()->addDays(3)]);
+        $talk = $this->makeEvent($org, ['title' => 'Talk', 'visibility' => Event::VISIBILITY_PUBLIC, 'starts_at' => now()->addDays(4)]);
+        $user = $this->makeUser();
+        $waiting = EventRegistration::create(['event_id' => $meet->id, 'user_id' => $user->id, 'status' => EventRegistration::STATUS_AWAITING_PAYMENT, 'guests' => 0]);
+        EventRegistration::create(['event_id' => $talk->id, 'user_id' => $user->id, 'status' => EventRegistration::STATUS_REGISTERED, 'guests' => 0]);
+
+        $this->actingAs($user)->getJson(self::API)
+            ->assertJsonPath('response_schema.data.0.title', 'Meet')
+            ->assertJsonPath('response_schema.data.0.registered', true)
+            ->assertJsonPath('response_schema.data.0.registration_status', EventRegistration::STATUS_AWAITING_PAYMENT)
+            ->assertJsonPath('response_schema.data.0.to_pay', true)
+            ->assertJsonPath('response_schema.data.1.registration_status', EventRegistration::STATUS_REGISTERED)
+            ->assertJsonPath('response_schema.data.1.to_pay', false);
+        $this->getJson(self::API.'/'.$meet->uid)->assertOk()
+            ->assertJsonPath('response_schema.data.to_pay', true)
+            ->assertJsonPath('response_schema.data.my_registration_uid', $waiting->uid);
+        // The website's card shows its Pay now tag (not hidden) for that event.
+        $this->assertMatchesRegularExpression('/data-f="to-pay"\s*>/', $this->get('/explore/events')->assertOk()->getContent());
+    }
 }

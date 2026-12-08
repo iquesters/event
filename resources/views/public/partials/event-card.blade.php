@@ -22,7 +22,8 @@
         </span>
         <span class="pc-tags">
             <span class="pc-tag pc-tag-dark" data-f="cancelled" @unless ($c['cancelled'] ?? false) hidden @endunless>Cancelled</span>
-            <span class="pc-tag pc-tag-ok" data-f="registered" @unless ($c['registered'] ?? false) hidden @endunless><i class="fas fa-check"></i> Going</span>
+            <span class="pc-tag pc-tag-ok" data-f="registered" @unless (($c['registered'] ?? false) && ! ($c['to_pay'] ?? false)) hidden @endunless><i class="fas fa-check"></i> Going</span>
+            <span class="pc-tag" data-f="to-pay" @unless ($c['to_pay'] ?? false) hidden @endunless><i class="fas fa-indian-rupee-sign"></i> Pay now</span>
             <span class="pc-tag" data-f="members" @unless (($c['visibility'] ?? null) === 'members') hidden @endunless><i class="fas fa-lock"></i> Members</span>
         </span>
     </div>
