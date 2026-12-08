@@ -2,6 +2,7 @@
 
 namespace Iquesters\Event;
 
+use Iquesters\Foundation\Support\PublicSite;
 use Illuminate\Support\Facades\Event as Events;
 use Iquesters\Commerce\Events\OrderStatusChanged;
 use Iquesters\Event\Support\EventPaidRegistrar;
@@ -36,7 +37,7 @@ class EventServiceProvider extends BaseServiceProvider
             \Iquesters\Payment\Support\OrderChangeLinks::register('event_registration', function ($order) {
                 $registration = \Iquesters\Event\Models\EventRegistration::query()->with('event:id,uid')->find($order->ref_id);
 
-                return $registration?->event ? route('events.show', ['uid' => $registration->event->uid, 'change' => 1]).'#change-registration' : null;
+                return $registration?->event ? PublicSite::route('events.show', ['uid' => $registration->event->uid, 'change' => 1]).'#change-registration' : null;
             }, 'Change registration');
         }
 

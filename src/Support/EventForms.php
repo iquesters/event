@@ -333,7 +333,8 @@ class EventForms
         // A donation: when the event asks for one (the organisation's donation product, in commerce).
         if ($donation = EventProducts::donationOffered($event)) {
             // The ask: the product's "Why give" message (set in commerce), else a plain line.
-            $fields[] = ['id' => 'giving', 'type' => 'section', 'label' => 'Support '.$organisation,
+            // Stands out (a tinted panel), so people notice they can give.
+            $fields[] = ['id' => 'giving', 'type' => 'section', 'label' => 'Support '.$organisation, 'highlight' => true,
                 'description' => $donation->donationMessage() ?? 'Would you like to add a donation? Every gift helps '.$organisation.'. It is optional.'];
             // The donation product's limits (its minimum, else ₹1; its maximum if set).
             $limits = $donation->amountLimits();

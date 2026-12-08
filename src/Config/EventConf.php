@@ -16,6 +16,13 @@ class EventConf extends BaseConf
     /** Whether events can be public (a page anyone can open). */
     protected bool $public_events;
 
+    /**
+     * The attendee pages served here: /e/{uid}, /explore/events and the
+     * /events pages (register, change, feedback). Off: they go to the public
+     * site (foundation public_site_url) at the same path; managing stays.
+     */
+    protected bool $public_pages;
+
     /** What people get for an event, as the pages and emails call it (e.g. "pass"): one, and several. */
     protected string $ticket_word;
 
@@ -31,6 +38,7 @@ class EventConf extends BaseConf
     {
         $default_values->event_types = 'Meet-up,Reunion,Seminar,Workshop,Sports,Cultural,Fundraiser,Other';
         $default_values->public_events = true;
+        $default_values->public_pages = true;
         $default_values->ticket_word = 'ticket';
         $default_values->ticket_word_plural = 'tickets';
         $default_values->interested_word = 'interested';
@@ -41,6 +49,7 @@ class EventConf extends BaseConf
         return [
             'event_types' => 'string|max:1000',
             'public_events' => 'boolean',
+            'public_pages' => 'boolean',
             'ticket_word' => 'string|min:2|max:30',
             'ticket_word_plural' => 'string|min:2|max:30',
             'interested_word' => 'string|min:2|max:40',

@@ -2,6 +2,7 @@
 
 namespace Iquesters\Event\Support;
 
+use Iquesters\Foundation\Support\PublicSite;
 use Illuminate\Support\Facades\Route;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
@@ -142,7 +143,7 @@ After paying, send the UTR and a screenshot on the same page; we'll confirm by e
             'date' => self::eventDate($event, $registration),
             'people' => $people === 1 ? '1 person' : $people.' people',
             'online_url' => (string) $event->online_url,
-            'event_url' => Route::has('events.show') ? route('events.show', $event->uid) : '',
+            'event_url' => Route::has('events.show') ? PublicSite::route('events.show', $event->uid) : '',
         ], $registration);
     }
 
@@ -229,7 +230,7 @@ After paying, send the UTR and a screenshot on the same page; we'll confirm by e
             'people' => $people === 1 ? '1 person' : $people.' people',
             'reference' => $order->reference,
             'amount' => $money,
-            'event_url' => Route::has('events.show') ? route('events.show', $event->uid) : '',
+            'event_url' => Route::has('events.show') ? PublicSite::route('events.show', $event->uid) : '',
             'pay_url' => Route::has('payment.pay') ? route('payment.pay', $order->uid) : '',
         ];
     }

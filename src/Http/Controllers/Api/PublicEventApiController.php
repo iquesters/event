@@ -2,6 +2,7 @@
 
 namespace Iquesters\Event\Http\Controllers\Api;
 
+use Iquesters\Foundation\Support\PublicSite;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -76,7 +77,7 @@ class PublicEventApiController extends Controller
             // The viewer's registration (the app opens its pass, or Pay now, from it).
             'my_registration_uid' => $registration?->uid,
             // Registering happens on the website for now (members' page, with ?register=1).
-            'register_url' => route('events.show', ['uid' => $event->uid, 'register' => 1]),
+            'register_url' => PublicSite::route('events.show', ['uid' => $event->uid, 'register' => 1]),
         ], 'Event.');
     }
 

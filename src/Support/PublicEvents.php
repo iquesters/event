@@ -2,6 +2,7 @@
 
 namespace Iquesters\Event\Support;
 
+use Iquesters\Foundation\Support\PublicSite;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -158,8 +159,8 @@ class PublicEvents
             ] : null,
             // The web page: public events have their own page; members-only ones the members' page.
             'url' => $event->visibility === Event::VISIBILITY_PUBLIC
-                ? route('events.public', $event->uid)
-                : route('events.show', $event->uid),
+                ? PublicSite::route('events.public', $event->uid)
+                : PublicSite::route('events.show', $event->uid),
         ];
     }
 
