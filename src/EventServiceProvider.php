@@ -20,6 +20,10 @@ class EventServiceProvider extends BaseServiceProvider
         // Uids are UUIDv7 now (foundation Support\Uid): old links with their ULIDs still work.
         \Iquesters\Foundation\Support\Uid::acceptLegacyFor('Iquesters\\Event\\Http\\Controllers');
 
+        // Deleting or merging accounts (foundation AccountLifecycle): paid upcoming registrations
+        // wait, registrations kept as "Deleted user", or moved (both kept when in one event).
+        \Iquesters\Event\Support\AccountData::register();
+
         // Once after updating: older events' times (typed in local time) to UTC.
         if ($this->app->runningInConsole()) {
             $this->commands([\Iquesters\Event\Console\TimesToUtc::class]);
