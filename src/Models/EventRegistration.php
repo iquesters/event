@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Str;
 use Iquesters\Commerce\Models\Order;
 use Iquesters\Foundation\Support\UserModel;
+use Iquesters\Foundation\Support\Uid;
 
 /** A person's registration for an event (one per person per event). */
 class EventRegistration extends Model
@@ -110,7 +111,7 @@ class EventRegistration extends Model
     protected static function booted(): void
     {
         static::creating(function (self $registration) {
-            $registration->uid ??= (string) Str::ulid();
+            $registration->uid ??= Uid::make();
         });
     }
 

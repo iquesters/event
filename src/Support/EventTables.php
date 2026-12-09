@@ -4,7 +4,7 @@ namespace Iquesters\Event\Support;
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Illuminate\Support\Str;
+use Iquesters\Foundation\Support\Uid;
 
 /**
  * The module's generic tables (user-interface table schemas). The Attendees
@@ -58,7 +58,7 @@ class EventTables
         $row = DB::table('table_schemas')->where('slug', self::ATTENDEES)->first();
         if (! $row) {
             DB::table('table_schemas')->insert([
-                'uid' => (string) Str::ulid(),
+                'uid' => Uid::make(),
                 'slug' => self::ATTENDEES,
                 'name' => 'Attendees',
                 'description' => 'Who registered for the event',

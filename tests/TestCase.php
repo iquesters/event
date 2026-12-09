@@ -22,6 +22,7 @@ use Orchestra\Testbench\Attributes\WithMigration;
 use Orchestra\Testbench\TestCase as Orchestra;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionServiceProvider;
+use Iquesters\Foundation\Support\Uid;
 
 #[WithMigration]
 abstract class TestCase extends Orchestra
@@ -86,7 +87,7 @@ abstract class TestCase extends Orchestra
     protected function makeOrganisation(string $name = 'TTVians'): Organisation
     {
         return Organisation::create([
-            'uid' => (string) Str::ulid(),
+            'uid' => Uid::make(),
             'name' => $name,
             'description' => "{$name} organisation",
             'status' => 'active',

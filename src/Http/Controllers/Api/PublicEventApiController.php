@@ -1,0 +1,128 @@
+<?php
+
+namespace Iquesters\Event\Http\Controllers\Api;
+
+use Iquesters\Foundation\Support\PublicSite;
+use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Support\EventPaidRegistrar;
+use Iquesters\Event\Support\EventWords;
+use Iquesters\Event\Support\PublicEvents;
+use Iquesters\Foundation\System\Http\ApiResponse;
+
+/**
+ * The events anyone may find, for the website's list page and the apps:
+ * /api/event/v1/public/events (list) and /api/event/v1/public/events/{uid} (one).
+ *
+ * No sign-in needed. Signed in (the website's session, or an app's Bearer token), the
+ * viewer also finds their organisations' members-only events, and sees which they
+ * registered for. Who sees what: Support\PublicEvents.
+ */
+class PublicEventApiController extends Controller
+{
+    public function index(Request $request): JsonResponse
+    {
+        $filters = $this->filters($request);
+        $page = PublicEvents::page($this->viewer($request), $filters, (int) ($filters['page'] ?? 1), (int) ($filters['per_page'] ?? PublicEvents::PER_PAGE));
+
+        return ApiResponse::paginated($page->items(), $page->total(), $page->perPage(), $page->currentPage(), 'Events.');
+    }
+
+    /**
+     * The filter sheet: GET /api/event/v1/public/events/facets with the same filters as the
+     * list. Each section (when, price, how, type, city, organiser, availability) with its
+     * options and how many events each would show, and the total.
+     */
+    public function facets(Request $request): JsonResponse
+    {
+        return ApiResponse::success(PublicEvents::facets($this->viewer($request), $this->filters($request)), 'Filters.');
+    }
+
+    /** The list's filters (see PublicEvents::query()); type, city and organisation take a list or "a,b". */
+    private function filters(Request $request): array
+    {
+        $list = fn (string $key) => [$key => ['nullable', function ($attribute, $value, $fail) {
+            if (! is_string($value) && ! (is_array($value) && array_is_list($value) && count($value) <= 30)) {
+                $fail('Give one value, a list, or values separated by commas.');
+            }
+        }]];
+
+        return $request->validate([
+            'q' => ['nullable', 'string', 'max:100'],
+            'when' => ['nullable', Rule::in(PublicEvents::WHEN)],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'tz' => ['nullable', 'string', 'max:64'],
+            'mode' => ['nullable', Rule::in(PublicEvents::MODES)],
+            'price' => ['nullable', Rule::in(PublicEvents::PRICES)],
+            ...$list('type'),
+            ...$list('city'),
+            ...$list('organisation'),
+            'available' => ['nullable', 'boolean'],
+            'mine' => ['nullable', 'boolean'],
+            'sort' => ['nullable', Rule::in(PublicEvents::SORTS)],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:50'],
+        ]);
+    }
+
+    public function show(Request $request, string $uid): JsonResponse
+    {
+        $viewer = $this->viewer($request);
+        $event = PublicEvents::find($viewer, $uid);
+        if (! $event) {
+            return ApiResponse::notFound('Event not found.');
+        }
+
+        $registration = $viewer ? EventRegistration::query()
+            ->where('event_id', $event->id)
+            ->where('user_id', $viewer->getAuthIdentifier())
+            ->whereIn('status', EventRegistration::ACTIVE_STATUSES)
+            ->first() : null;
+
+        return ApiResponse::success(PublicEvents::card($event, $registration ? [(int) $event->id => $registration->status] : []) + [
+            'description' => $event->description,
+            'type' => $event->type,
+            'maps_url' => $event->isOnline() ? null : $event->maps_url,
+            'capacity' => $event->capacity,
+            'seats_left' => $event->seatsLeft(),
+            'registration_closes_at' => $event->registration_closes_at?->copy()->utc()->format('Y-m-d\TH:i:s\Z'),
+            'tickets' => $event->is_paid ? array_values(array_map(fn (array $t) => [
+                'name' => $t['name'],
+                'price' => (float) $t['price'],
+                'left' => $t['left'],
+            ], $this->prices($event))) : [],
+            // Approved ("going"), and paid but the payment still being checked ("interested"), guests included.
+            'going' => (int) $event->registrations()->where('status', EventRegistration::STATUS_REGISTERED)->sum(DB::raw('1 + guests')),
+            'interested' => (int) $event->registrations()->where('status', EventRegistration::STATUS_UNDER_REVIEW)->sum(DB::raw('1 + guests')),
+            'interested_word' => EventWords::interested(),
+            'registration_status' => $registration?->status,
+            // The viewer's registration (the app opens its pass, or Pay now, from it).
+            'my_registration_uid' => $registration?->uid,
+            // Registering happens on the website for now (members' page, with ?register=1).
+            'register_url' => PublicSite::route('events.show', ['uid' => $event->uid, 'register' => 1]),
+        ], 'Event.');
+    }
+
+    /** The website's session, else an app's Bearer token, else no one. */
+    private function viewer(Request $request): ?Authenticatable
+    {
+        return $request->user() ?? (config('auth.guards.sanctum') ? $request->user('sanctum') : null);
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    private function prices(Event $event): array
+    {
+        try {
+            return EventPaidRegistrar::prices($event);
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+}

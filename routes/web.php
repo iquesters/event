@@ -5,13 +5,19 @@ use Iquesters\Event\Http\Controllers\EventController;
 use Iquesters\Event\Http\Controllers\EventFeedbackController;
 use Iquesters\Event\Http\Controllers\EventFeedbackManageController;
 use Iquesters\Event\Http\Controllers\EventManageController;
+use Iquesters\Event\Http\Controllers\EventCheckInController;
+use Iquesters\Event\Http\Controllers\ExploreEventController;
 use Iquesters\Event\Http\Controllers\PublicEventController;
+use Iquesters\Foundation\Support\Uid;
 
-$ulid = '[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}';
+$ulid = Uid::PATTERN;
 
 Route::middleware('web')->group(function () use ($ulid) {
     // A public event's page (no sign-in): /e/{uid}. An old address by name (/e/{slug}) redirects to it.
-    Route::get('e/{key}', [PublicEventController::class, 'show'])->where('key', '[A-Za-z0-9-]+')->name('events.public');
+    // Attendee pages: off with the event setting public_pages (then they go to the public site).
+    Route::get('e/{key}', [PublicEventController::class, 'show'])->where('key', '[A-Za-z0-9-]+')->middleware('public.pages:event')->name('events.public');
+    // The events anyone may find (public ones; signed in, also their organisations' members-only ones).
+    Route::get('explore/events', [ExploreEventController::class, 'index'])->middleware('public.pages:event')->name('events.explore');
 
     Route::middleware('auth')->group(function () use ($ulid) {
         // Super-admins and organisation admins; the controller limits them to their organisations.
@@ -34,6 +40,10 @@ Route::middleware('web')->group(function () use ($ulid) {
             Route::get('/{uid}/attendees/data/{registration}', [EventManageController::class, 'attendeeRecord'])->where(['uid' => $ulid, 'registration' => $ulid])->name('attendees.record');
             Route::get('/registrations/{uid}/summary', [EventManageController::class, 'registrationSummary'])->where('uid', $ulid)->name('registrations.summary');
             Route::get('/{uid}/attendees.csv', [EventManageController::class, 'export'])->where('uid', $ulid)->name('export');
+            // Check-in at the entrance: the scanner page (phone camera, or the code typed in), check in, undo.
+            Route::get('/{uid}/check-in', [EventCheckInController::class, 'show'])->where('uid', $ulid)->name('check-in');
+            Route::post('/{uid}/check-in', [EventCheckInController::class, 'checkIn'])->where('uid', $ulid)->middleware('throttle:120,1')->name('check-in.store');
+            Route::post('/{uid}/check-in/undo', [EventCheckInController::class, 'undo'])->where('uid', $ulid)->name('check-in.undo');
             // Paid events: admins add attendees (crew, invited guests, desk payments) and cancel unpaid ones.
             Route::post('/{uid}/attendees', [EventManageController::class, 'addAttendee'])->where('uid', $ulid)->name('attendees.add');
             Route::get('/registrations/{uid}', [EventManageController::class, 'registration'])->where('uid', $ulid)->name('registrations.show');
@@ -53,7 +63,7 @@ Route::middleware('web')->group(function () use ($ulid) {
         });
 
         // Members: their organisations' events (checked in the controller).
-        Route::prefix('events')->name('events.')->group(function () use ($ulid) {
+        Route::prefix('events')->name('events.')->middleware('public.pages:event')->group(function () use ($ulid) {
             Route::get('/', [EventController::class, 'index'])->name('index');
             Route::get('/{uid}', [EventController::class, 'show'])->where('uid', $ulid)->name('show');
             Route::post('/{uid}/register', [EventController::class, 'register'])->where('uid', $ulid)->name('register');

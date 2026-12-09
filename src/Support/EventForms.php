@@ -11,6 +11,7 @@ use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventFeedbackQuestion;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Organisation\Support\OrganisationPolicies;
+use Iquesters\Foundation\Support\Uid;
 
 /**
  * The event module's form schemas (user-interface form engine). The module owns
@@ -127,6 +128,7 @@ class EventForms
                 // In person: the venue and address; online: the link; both: all of them.
                 ['id' => 'venue', 'showWhen' => ['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], 'label' => 'Venue', 'type' => 'text', 'maxLength' => 255, 'placeholder' => 'e.g. School auditorium'],
                 ['id' => 'address', 'showWhen' => ['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], 'label' => 'Address', 'type' => 'textarea', 'rows' => 2, 'maxLength' => 1000],
+                ['id' => 'city', 'showWhen' => ['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], 'label' => 'City', 'type' => 'text', 'maxLength' => 100, 'placeholder' => 'e.g. Kolkata', 'helperText' => 'People can find the event by its city.'],
                 ['id' => 'maps_url', 'showWhen' => ['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], 'label' => 'Google Maps link', 'type' => 'url', 'maxLength' => 500, 'placeholder' => 'https://maps.app.goo.gl/…', 'helperText' => 'Optional: in Google Maps, Share → Copy link. The event page then shows the map and "Open in Maps".'],
                 ['id' => 'online_url', 'showWhen' => ['field' => 'location_type', 'equals' => ['online', 'hybrid']], 'label' => 'Online link', 'type' => 'url', 'maxLength' => 255, 'placeholder' => 'https://', 'helperText' => 'Sent only to people joining online once they are registered (and shown to them on the event page); never on the public page.'],
                 ['id' => 'description', 'label' => 'Description', 'type' => 'textarea', 'rows' => 5, 'maxLength' => 10000],
@@ -189,6 +191,24 @@ class EventForms
                 ['id' => 'note', 'label' => 'Note', 'type' => 'text', 'maxLength' => 500, 'placeholder' => 'e.g. dietary needs'],
             ],
         ];
+    }
+
+    /**
+     * The paid registration form filled in from their account (the website's form and the
+     * apps): their name only when it's really theirs (not guessed from their email at
+     * sign-up), their mobile only when it's theirs (verified, or saved by them) as code +
+     * number, their email, and their membership details when the membership module knows them.
+     *
+     * @return array<string, mixed>
+     */
+    public static function paidPrefill(Event $event, $user): array
+    {
+        return array_filter(['name' => \Iquesters\Foundation\Support\PersonName::real($user)])
+            + array_combine(['phone_code', 'phone'], \Iquesters\Foundation\Support\PersonPhone::real($user) ?? ['+91', ''])
+            + ['email' => $user->email ?? '', 'guests' => []]
+            + ($event->is_paid && app()->bound(MembershipDetails::class)
+                ? app(MembershipDetails::class)->prefill($event, $user)
+                : []);
     }
 
     /** A paid event's registration and add-attendee forms (rebuilt when the event is saved). */
@@ -315,7 +335,8 @@ class EventForms
         // A donation: when the event asks for one (the organisation's donation product, in commerce).
         if ($donation = EventProducts::donationOffered($event)) {
             // The ask: the product's "Why give" message (set in commerce), else a plain line.
-            $fields[] = ['id' => 'giving', 'type' => 'section', 'label' => 'Support '.$organisation,
+            // Stands out (a tinted panel), so people notice they can give.
+            $fields[] = ['id' => 'giving', 'type' => 'section', 'label' => 'Support '.$organisation, 'highlight' => true,
                 'description' => $donation->donationMessage() ?? 'Would you like to add a donation? Every gift helps '.$organisation.'. It is optional.'];
             // The donation product's limits (its minimum, else ₹1; its maximum if set).
             $limits = $donation->amountLimits();
@@ -428,6 +449,12 @@ class EventForms
     /** The attendee feedback form of an event, from its questions (rebuilt when they change). */
     public static function syncFeedback(Event $event): void
     {
+        self::upsert(self::feedbackSlug($event), 'Feedback: '.Str::limit($event->title, 80), self::feedback($event));
+    }
+
+    /** The feedback form (form schema) from the event's questions: q{question id} each, then "anonymous" if allowed. */
+    public static function feedback(Event $event): array
+    {
         $fields = [];
         foreach ($event->feedbackQuestions()->get() as $question) {
             $field = ['id' => 'q'.$question->id, 'label' => $question->title, 'required' => $question->required];
@@ -444,7 +471,7 @@ class EventForms
             $fields[] = ['id' => 'anonymous', 'label' => "Don't show my name with my answers", 'type' => 'checkbox'];
         }
 
-        self::upsert(self::feedbackSlug($event), 'Feedback: '.Str::limit($event->title, 80), [
+        return [
             'endpoint' => '/events/{uid}/feedback',
             'method' => 'POST',
             'submitButtonLabel' => 'Send feedback',
@@ -453,7 +480,7 @@ class EventForms
             'defaultFieldSize' => 12,
             'disableSnackbar' => true,
             'fields' => $fields,
-        ]);
+        ];
     }
 
     private static function upsert(string $slug, string $name, array $schema): void
@@ -471,7 +498,7 @@ class EventForms
             return;
         }
         DB::table('form_schemas')->updateOrInsert(['slug' => $slug], [
-            'uid' => $existing->uid ?? (string) Str::ulid(),
+            'uid' => $existing->uid ?? Uid::make(),
             'name' => $name,
             'description' => "Event module form ({$slug}); rebuilt by the module",
             'schema' => $json,

@@ -1,0 +1,139 @@
+<?php
+
+namespace Iquesters\Event\Http\Controllers\Api;
+
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\Validator;
+use Iquesters\Commerce\Support\OrderException;
+use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Support\EventAccess;
+use Iquesters\Event\Support\EventForms;
+use Iquesters\Event\Support\EventPaidRegistrar;
+use Iquesters\Event\Support\EventRegistrar;
+use Iquesters\Foundation\System\Http\ApiResponse;
+
+/**
+ * Registering for an event from an app (Bearer token): the same form, rules and code as
+ * the website's event page, so both ask the same questions and check them the same way.
+ *
+ *   GET  /api/event/v1/me/events/{uid}/registration  the form (a form schema), filled in from
+ *                                                    their account, and where they stand
+ *   POST /api/event/v1/me/events/{uid}/quote         a paid event: the total as filled in so far
+ *   POST /api/event/v1/me/events/{uid}/register      register (free), or register and make the
+ *                                                    order to pay (paid)
+ */
+class RegisterApiController extends Controller
+{
+    public function __construct(
+        private EventRegistrar $registrar,
+        private EventPaidRegistrar $paid,
+    ) {}
+
+    public function form(Request $request, string $uid): JsonResponse
+    {
+        $user = $request->user();
+        $event = $this->find($request, $uid);
+        if (! $event) {
+            return ApiResponse::notFound('Event not found.');
+        }
+
+        $registration = $this->registrar->registrationOf($user, $event);
+        $form = $event->is_paid ? EventForms::paidRegistration($event, false) : EventForms::registration();
+        $closed = $event->registrationClosedReason();
+
+        return ApiResponse::success([
+            'kind' => $event->is_paid ? 'paid' : 'free',
+            'may_register' => ! $registration && $closed === null && EventAccess::mayRegister($user, $event),
+            // Why not: already registered, registration closed, or members only.
+            'reason' => match (true) {
+                $registration !== null => "You're already registered.",
+                $closed !== null => $closed,
+                ! EventAccess::mayRegister($user, $event) => 'Only members of '.($event->organisation?->name ?? 'the organisation').' can register.',
+                default => null,
+            },
+            'registration' => $registration ? $this->registrationCard($registration) : null,
+            // The form schema the website's event page draws (fields, sections, showWhen…).
+            'form' => [
+                'fields' => $form['fields'],
+                'submit_label' => $event->is_paid ? 'Continue' : ($form['submitButtonLabel'] ?? 'Register'),
+            ],
+            // Filled in from their account.
+            'values' => $event->is_paid ? EventForms::paidPrefill($event, $user) : ['guests' => 0],
+        ], 'Registration form.');
+    }
+
+    public function quote(Request $request, string $uid): JsonResponse
+    {
+        $event = $this->find($request, $uid);
+        if (! $event || ! $event->is_paid) {
+            return ApiResponse::notFound('Event not found.');
+        }
+
+        return ApiResponse::success($this->paid->quote($event, $request->all(), $request->user()), 'Total.');
+    }
+
+    public function register(Request $request, string $uid): JsonResponse
+    {
+        $user = $request->user();
+        $event = $this->find($request, $uid);
+        if (! $event) {
+            return ApiResponse::notFound('Event not found.');
+        }
+        if ($existing = $this->registrar->registrationOf($user, $event)) {
+            return ApiResponse::success($this->registrationCard($existing) + ['message' => "You're already registered."], "You're already registered.");
+        }
+        if (! EventAccess::mayRegister($user, $event)) {
+            return ApiResponse::validationError([], 'Only members of '.($event->organisation?->name ?? 'the organisation').' can register.');
+        }
+
+        try {
+            if ($event->is_paid) {
+                $validator = Validator::make($request->all(), EventPaidRegistrar::rules($event), EventPaidRegistrar::messages($event));
+                if ($validator->fails()) {
+                    return ApiResponse::validationError($validator->errors()->toArray(), $validator->errors()->first());
+                }
+                $registration = $this->paid->register($event, $validator->validated(), $user);
+                $message = $registration->order?->isPaid() ? "You're registered." : 'Registered: now pay '.$registration->order?->reference.' to confirm.';
+            } else {
+                $validator = Validator::make($request->all(), [
+                    'guests' => ['nullable', 'integer', 'min:0', 'max:'.EventRegistration::MAX_GUESTS],
+                    'note' => ['nullable', 'string', 'max:500'],
+                ]);
+                if ($validator->fails()) {
+                    return ApiResponse::validationError($validator->errors()->toArray(), $validator->errors()->first());
+                }
+                $registration = $this->registrar->register($user, $event, (int) ($request->input('guests') ?? 0), $request->input('note'));
+                $message = "You're registered.";
+            }
+        } catch (OrderException $e) {
+            return ApiResponse::validationError($e->errors ?? [], $e->getMessage());
+        } catch (\DomainException $e) {
+            return ApiResponse::validationError([], $e->getMessage());
+        }
+
+        return ApiResponse::success($this->registrationCard($registration->fresh(['order'])) + ['message' => $message], $message);
+    }
+
+    /** @return array<string, mixed> */
+    private function registrationCard(EventRegistration $registration): array
+    {
+        return [
+            'uid' => $registration->uid,
+            'status' => $registration->status,
+            'status_label' => $registration->statusLabel(),
+            'order_uid' => $registration->order?->uid,
+            'to_pay' => $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT,
+        ];
+    }
+
+    /** An event they may not see looks like a missing one. */
+    private function find(Request $request, string $uid): ?Event
+    {
+        $event = Event::query()->with('organisation')->where('uid', $uid)->first();
+
+        return $event && EventAccess::canSee($request->user(), $event) ? $event : null;
+    }
+}

@@ -14,6 +14,8 @@ Open **Events → Manage events** and press **New event**.
 
 **Attendees** lists who registered, with their guests and notes. **Download CSV** gives the same list for Excel.
 
+**Check-in** (on the Attendees page) is for the entrance. Open it on a phone, press **Scan passes with the camera** and hold each pass's QR code in view; or type the code printed under the QR. Green means checked in, with the name and how many people the pass is for; scanning it again says when it was checked in. **Undo** puts back the last one. A pass that isn't paid yet, or is for another event, is turned away with the reason. The top shows how many people are in so far.
+
 You only see and edit the events of the organisations you manage. If you manage several, pick one in the header to see only its events.
 
 ## For members

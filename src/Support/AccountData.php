@@ -1,0 +1,154 @@
+<?php
+
+namespace Iquesters\Event\Support;
+
+use Illuminate\Support\Facades\Log;
+use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventFeedbackResponse;
+use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Foundation\Support\AccountLifecycle;
+use Iquesters\Foundation\Support\LocalTime;
+
+/**
+ * This module's part when someone deletes their account or merges two (foundation
+ * AccountLifecycle, run by user-management):
+ *   - blocker: a registration for an event not over yet that is paid, waiting for payment
+ *     or whose payment is being checked ("finish or cancel it first");
+ *   - eraser:  their registrations stay as "Deleted user" (no email, mobile, note or
+ *     history; their guests' names blanked, counts and tickets kept); one for an event
+ *     still to come is cancelled, so the organiser's numbers are right; their feedback
+ *     becomes anonymous;
+ *   - mover:   registrations and feedback move to the kept account. Both registered for
+ *     the same event: both are kept and marked for the organiser as one person.
+ */
+final class AccountData
+{
+    public const DELETED_NAME = 'Deleted user';
+
+    public static function register(): void
+    {
+        if (! class_exists(AccountLifecycle::class)) {
+            return;
+        }
+        AccountLifecycle::blocker('event', fn (int $userId) => self::blockers($userId));
+        AccountLifecycle::eraser('event', fn (int $userId) => self::erase($userId));
+        AccountLifecycle::mover('event', fn (int $from, int $to) => self::move($from, $to));
+    }
+
+    /** @return array<int, string> */
+    public static function blockers(int $userId): array
+    {
+        $messages = [];
+        foreach (self::upcoming($userId)->where('status', '!=', EventRegistration::STATUS_CANCELLED)->with('event')->get() as $registration) {
+            $event = $registration->event;
+            $what = '"'.$event->title.'" on '.LocalTime::show($event->starts_at, 'date');
+            $message = match ($registration->status) {
+                EventRegistration::STATUS_AWAITING_PAYMENT => "Your registration for {$what} is waiting for payment. Pay for it or cancel it first.",
+                EventRegistration::STATUS_UNDER_REVIEW => "Your payment for {$what} is being checked. Try again once it is.",
+                default => self::isPaid($registration) ? "Your paid registration for {$what}. Cancel it first, or wait until the event is over." : null,
+            };
+            if ($message) {
+                $messages[] = $message;
+            }
+        }
+
+        return $messages;
+    }
+
+    public static function erase(int $userId): void
+    {
+        // Still to come: cancelled (the person is gone), so the organiser's numbers are right.
+        self::upcoming($userId)->where('status', '!=', EventRegistration::STATUS_CANCELLED)
+            ->update(['status' => EventRegistration::STATUS_CANCELLED]);
+
+        foreach (EventRegistration::query()->where('user_id', $userId)->get() as $registration) {
+            $people = array_map(function ($person) {
+                if (! is_array($person)) {
+                    return $person;
+                }
+                $registrant = ($person['role'] ?? null) === 'registrant';
+
+                return array_merge($person, [
+                    'name' => $registrant ? self::DELETED_NAME : 'Guest',
+                    'email' => null,
+                    'phone' => null,
+                    'member_details' => [],
+                    'member_input' => [],
+                ]);
+            }, (array) ($registration->people ?? []));
+
+            $registration->forceFill([
+                'name' => self::DELETED_NAME,
+                'email' => null,
+                'phone' => null,
+                'note' => null,
+                'edit_history' => null,
+                'people' => $people ?: null,
+            ])->saveQuietly();
+        }
+
+        EventFeedbackResponse::query()->where('user_id', $userId)->update(['anonymous' => true]);
+    }
+
+    /** @return array<int, string> */
+    public static function move(int $from, int $to): array
+    {
+        $notes = [];
+        $keptEvents = EventRegistration::query()->where('user_id', $to)->pluck('id', 'event_id');
+        $when = now()->toDateString();
+
+        foreach (EventRegistration::query()->where('user_id', $from)->with('event')->get() as $registration) {
+            $keptId = $keptEvents[$registration->event_id] ?? null;
+            if (! $keptId) {
+                $registration->forceFill(['user_id' => $to])->saveQuietly();
+
+                continue;
+            }
+            // One person per event (unique): this one stays with the merged account, both marked.
+            $kept = EventRegistration::query()->find($keptId);
+            $registration->forceFill(['note' => self::withNote($registration->note, "Same person as registration {$kept->uid} (accounts merged {$when}).")])->saveQuietly();
+            $kept->forceFill(['note' => self::withNote($kept->note, "Same person as registration {$registration->uid} (accounts merged {$when}).")])->saveQuietly();
+            $title = $registration->event?->title ?? 'an event';
+            $notes[] = "Both accounts were registered for \"{$title}\": both registrations are kept, and the organiser can see they are the same person.";
+            Log::info('Merged accounts were both registered for an event', ['event_id' => $registration->event_id, 'kept' => $kept->id, 'other' => $registration->id]);
+        }
+        EventRegistration::query()->where('added_by', $from)->update(['added_by' => $to]);
+
+        $keptFeedback = EventFeedbackResponse::query()->where('user_id', $to)->pluck('event_id')->all();
+        EventFeedbackResponse::query()->where('user_id', $from)->whereNotIn('event_id', $keptFeedback)->update(['user_id' => $to]);
+
+        return $notes;
+    }
+
+    /** Their registrations for events not over yet. */
+    private static function upcoming(int $userId)
+    {
+        $now = now();
+
+        return EventRegistration::query()
+            ->where('user_id', $userId)
+            ->whereHas('event', fn ($q) => $q->where(fn ($w) => $w
+                ->where('ends_at', '>=', $now)
+                ->orWhere(fn ($x) => $x->whereNull('ends_at')->where('starts_at', '>=', $now->copy()->startOfDay()))));
+    }
+
+    /** Paid for: its order has something to pay (a free ticket's order does not count). */
+    private static function isPaid(EventRegistration $registration): bool
+    {
+        if (! $registration->order_id) {
+            return false;
+        }
+        $order = class_exists(\Iquesters\Commerce\Models\Order::class)
+            ? \Iquesters\Commerce\Models\Order::query()->find($registration->order_id)
+            : null;
+
+        return $order ? (float) $order->total > 0 : true;
+    }
+
+    private static function withNote(?string $note, string $add): string
+    {
+        $note = trim((string) $note);
+
+        return mb_substr($note === '' ? $add : $note.' '.$add, 0, 500);
+    }
+}

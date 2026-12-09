@@ -522,6 +522,7 @@ class EventManageController extends Controller
             'remove_cover' => false,
             'venue' => $event->venue,
             'address' => $event->address,
+            'city' => $event->city,
             'online_url' => $event->online_url,
             'visibility' => $event->visibility,
             'status' => $event->status,
@@ -566,6 +567,7 @@ class EventManageController extends Controller
             // In person needs the venue; online needs the link.
             'venue' => ['nullable', 'string', 'max:255', 'required_unless:location_type,online'],
             'address' => ['nullable', 'string', 'max:1000'],
+            'city' => ['nullable', 'string', 'max:100'],
             'online_url' => ['nullable', 'url:http,https', 'max:255', 'required_if:location_type,online,hybrid'],
             'visibility' => ['required', Rule::in($publicAllowed ? [Event::VISIBILITY_MEMBERS, Event::VISIBILITY_PUBLIC] : [Event::VISIBILITY_MEMBERS])],
             'status' => ['required', Rule::in(Event::STATUSES)],
@@ -623,6 +625,7 @@ class EventManageController extends Controller
         if ($data['location_type'] === Event::LOCATION_ONLINE) {
             $data['venue'] = null;
             $data['address'] = null;
+            $data['city'] = null;
             $data['maps_url'] = null;
         } elseif ($data['location_type'] === Event::LOCATION_IN_PERSON) {
             $data['online_url'] = null;

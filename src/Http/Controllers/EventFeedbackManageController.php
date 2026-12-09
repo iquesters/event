@@ -2,6 +2,7 @@
 
 namespace Iquesters\Event\Http\Controllers;
 
+use Iquesters\Foundation\Support\PublicSite;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -131,7 +132,7 @@ class EventFeedbackManageController extends Controller
     {
         $event = $this->find($request, $uid);
 
-        return view('event::manage.feedback-poster', ['event' => $event, 'url' => route('events.feedback.show', $event->uid)]);
+        return view('event::manage.feedback-poster', ['event' => $event, 'url' => PublicSite::route('events.feedback.show', $event->uid)]);
     }
 
     private function find(Request $request, string $uid): Event
