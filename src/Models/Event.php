@@ -66,6 +66,7 @@ class Event extends Model
         'ends_at',
         'venue',
         'address',
+        'city',
         'online_url',
         'visibility',
         'status',

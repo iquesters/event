@@ -28,19 +28,48 @@ class PublicEventApiController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $filters = $request->validate([
-            'q' => ['nullable', 'string', 'max:100'],
-            'when' => ['nullable', Rule::in(PublicEvents::WHEN)],
-            'mode' => ['nullable', Rule::in(PublicEvents::MODES)],
-            'price' => ['nullable', Rule::in(PublicEvents::PRICES)],
-            'organisation' => ['nullable', 'string', 'max:40'],
-            'mine' => ['nullable', 'boolean'],
-            'page' => ['nullable', 'integer', 'min:1'],
-            'per_page' => ['nullable', 'integer', 'min:1', 'max:50'],
-        ]);
+        $filters = $this->filters($request);
         $page = PublicEvents::page($this->viewer($request), $filters, (int) ($filters['page'] ?? 1), (int) ($filters['per_page'] ?? PublicEvents::PER_PAGE));
 
         return ApiResponse::paginated($page->items(), $page->total(), $page->perPage(), $page->currentPage(), 'Events.');
+    }
+
+    /**
+     * The filter sheet: GET /api/event/v1/public/events/facets with the same filters as the
+     * list. Each section (when, price, how, type, city, organiser, availability) with its
+     * options and how many events each would show, and the total.
+     */
+    public function facets(Request $request): JsonResponse
+    {
+        return ApiResponse::success(PublicEvents::facets($this->viewer($request), $this->filters($request)), 'Filters.');
+    }
+
+    /** The list's filters (see PublicEvents::query()); type, city and organisation take a list or "a,b". */
+    private function filters(Request $request): array
+    {
+        $list = fn (string $key) => [$key => ['nullable', function ($attribute, $value, $fail) {
+            if (! is_string($value) && ! (is_array($value) && array_is_list($value) && count($value) <= 30)) {
+                $fail('Give one value, a list, or values separated by commas.');
+            }
+        }]];
+
+        return $request->validate([
+            'q' => ['nullable', 'string', 'max:100'],
+            'when' => ['nullable', Rule::in(PublicEvents::WHEN)],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'tz' => ['nullable', 'string', 'max:64'],
+            'mode' => ['nullable', Rule::in(PublicEvents::MODES)],
+            'price' => ['nullable', Rule::in(PublicEvents::PRICES)],
+            ...$list('type'),
+            ...$list('city'),
+            ...$list('organisation'),
+            'available' => ['nullable', 'boolean'],
+            'mine' => ['nullable', 'boolean'],
+            'sort' => ['nullable', Rule::in(PublicEvents::SORTS)],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:50'],
+        ]);
     }
 
     public function show(Request $request, string $uid): JsonResponse

@@ -23,48 +23,238 @@ class PublicEvents
 {
     public const PER_PAGE = 12;
 
-    /** upcoming: not over yet; week: upcoming and starting in the next 7 days; past: over. */
-    public const WHEN = ['upcoming', 'week', 'past'];
+    /**
+     * upcoming: not over yet. today / tomorrow / weekend (the coming Saturday and Sunday) /
+     * month (the rest of this calendar month): on during that time, in the viewer's own time
+     * zone. week: starting in the next 7 days. past: over.
+     */
+    public const WHEN = ['upcoming', 'today', 'tomorrow', 'weekend', 'week', 'month', 'past'];
 
     /** in_person: can come in person (in person, or both); online: can join online (online, or both). */
     public const MODES = ['in_person', 'online'];
 
     public const PRICES = ['free', 'paid'];
 
+    /** soonest: starting first (past: the most recent first); popular: most going; newest: added last. */
+    public const SORTS = ['soonest', 'popular', 'newest'];
+
+    /** The words the filter sheet shows for each "when". */
+    public const WHEN_LABELS = [
+        'upcoming' => 'Any upcoming', 'today' => 'Today', 'tomorrow' => 'Tomorrow', 'weekend' => 'This weekend',
+        'week' => 'Next 7 days', 'month' => 'This month', 'past' => 'Past',
+    ];
+
     /**
-     * The events this viewer may find, with the filters applied.
+     * The events this viewer may find, with the filters applied, in the chosen order.
      *
-     * mine: only the events of the viewer's own organisations (nothing when signed out).
+     * Filters (all optional): q (words in the title, place or organiser); when (WHEN) or a
+     * from / to date (Y-m-d) in the viewer's zone (tz, else theirs); mode; price; type, city,
+     * organisation (one, or several as a list or "a,b"); available (only events one can still
+     * register for); mine (only the viewer's own organisations' events; nothing when signed out).
+     * sort: SORTS.
      *
-     * @param  array{q?: ?string, when?: ?string, mode?: ?string, price?: ?string, organisation?: ?string, mine?: mixed}  $filters
+     * @param  array<string, mixed>  $filters
      */
     public static function query(?Authenticatable $viewer, array $filters = []): Builder
     {
         $past = ($filters['when'] ?? null) === 'past';
-        $search = trim((string) ($filters['q'] ?? ''));
+        $query = self::filtered($viewer, $filters);
 
-        return self::visibleTo($viewer)
-            // Upcoming: not over yet, soonest first. Past: most recent first.
-            ->when($past,
-                fn (Builder $q) => $q->where(fn (Builder $q) => $q->where('ends_at', '<', now())
-                    ->orWhere(fn (Builder $q) => $q->whereNull('ends_at')->where('starts_at', '<', now()->startOfDay())))
-                    ->orderByDesc('starts_at'),
-                fn (Builder $q) => $q->where(fn (Builder $q) => $q->where('ends_at', '>=', now())
-                    ->orWhere(fn (Builder $q) => $q->whereNull('ends_at')->where('starts_at', '>=', now()->startOfDay())))
-                    ->orderBy('starts_at'))
-            ->when(($filters['when'] ?? null) === 'week', fn (Builder $q) => $q->where('starts_at', '<', now()->addDays(7)))
-            ->when(! empty($filters['mine']), fn (Builder $q) => $q->whereIn('organisation_id', self::memberOrganisationIds($viewer) ?: [0]))
-            ->when(($filters['mode'] ?? null) === 'in_person', fn (Builder $q) => $q->whereIn('location_type', [Event::LOCATION_IN_PERSON, Event::LOCATION_HYBRID]))
-            ->when(($filters['mode'] ?? null) === 'online', fn (Builder $q) => $q->whereIn('location_type', [Event::LOCATION_ONLINE, Event::LOCATION_HYBRID]))
-            ->when(($filters['price'] ?? null) === 'free', fn (Builder $q) => $q->where('is_paid', false))
-            ->when(($filters['price'] ?? null) === 'paid', fn (Builder $q) => $q->where('is_paid', true))
-            ->when(! empty($filters['organisation']), fn (Builder $q) => $q->whereHas('organisation', fn (Builder $q) => $q->where('uid', $filters['organisation'])))
+        return match ($filters['sort'] ?? 'soonest') {
+            'popular' => $query->select('events.*')->selectSub(self::goingSql(), 'going_count')
+                ->orderByDesc('going_count')->orderBy('starts_at')->orderBy('id'),
+            'newest' => $query->orderByDesc('created_at')->orderByDesc('id'),
+            // Upcoming: soonest first. Past: most recent first.
+            default => $past ? $query->orderByDesc('starts_at')->orderBy('id') : $query->orderBy('starts_at')->orderBy('id'),
+        };
+    }
+
+    /**
+     * The visible events with the filters applied (no order). $except leaves one filter out:
+     * the filter sheet's counts for a section are with every other filter applied.
+     *
+     * @param  array<string, mixed>  $filters
+     */
+    public static function filtered(?Authenticatable $viewer, array $filters = [], ?string $except = null): Builder
+    {
+        $f = fn (string $key) => $key === $except ? null : ($filters[$key] ?? null);
+        $search = trim((string) $f('q'));
+        $types = self::list($f('type'));
+        $cities = self::list($f('city'));
+        $organisations = self::list($f('organisation'));
+        $query = self::visibleTo($viewer);
+        self::applyWhen($query, $except === 'when' ? [] : $filters);
+
+        return $query
+            ->when(! empty($f('mine')), fn (Builder $q) => $q->whereIn('organisation_id', self::memberOrganisationIds($viewer) ?: [0]))
+            ->when($f('mode') === 'in_person', fn (Builder $q) => $q->whereIn('location_type', [Event::LOCATION_IN_PERSON, Event::LOCATION_HYBRID]))
+            ->when($f('mode') === 'online', fn (Builder $q) => $q->whereIn('location_type', [Event::LOCATION_ONLINE, Event::LOCATION_HYBRID]))
+            ->when($f('price') === 'free', fn (Builder $q) => $q->where('is_paid', false))
+            ->when($f('price') === 'paid', fn (Builder $q) => $q->where('is_paid', true))
+            ->when($types !== [], fn (Builder $q) => $q->whereIn('type', $types))
+            ->when($cities !== [], fn (Builder $q) => $q->whereIn('city', $cities))
+            ->when($organisations !== [], fn (Builder $q) => $q->whereHas('organisation', fn (Builder $q) => $q->whereIn('uid', $organisations)))
+            ->when(! empty($f('available')), fn (Builder $q) => self::whereOpen($q))
             ->when($search !== '', fn (Builder $q) => $q->where(fn (Builder $q) => $q
                 ->where('title', 'like', '%'.self::escapeLike($search).'%')
                 ->orWhere('venue', 'like', '%'.self::escapeLike($search).'%')
                 ->orWhere('address', 'like', '%'.self::escapeLike($search).'%')
-                ->orWhereHas('organisation', fn (Builder $q) => $q->where('name', 'like', '%'.self::escapeLike($search).'%'))))
-            ->orderBy('id');
+                ->orWhere('city', 'like', '%'.self::escapeLike($search).'%')
+                ->orWhereHas('organisation', fn (Builder $q) => $q->where('name', 'like', '%'.self::escapeLike($search).'%'))));
+    }
+
+    /**
+     * The filter sheet: each section's options with how many events each would show (with
+     * every other filter applied), and the total with all of them.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array{total: int, sections: array<int, array{key: string, label: string, multiple: bool, options: array<int, array{value: string, label: string, count: int}>}>}
+     */
+    public static function facets(?Authenticatable $viewer, array $filters = []): array
+    {
+        // Counted per value of a column, with every filter but its own ($key).
+        $grouped = function (string $column, string $key) use ($viewer, $filters) {
+            return self::filtered($viewer, $filters, $key)->toBase()
+                ->whereNotNull($column)->where($column, '!=', '')
+                ->select($column)->selectRaw('COUNT(*) AS n')->groupBy($column)->orderBy($column)
+                ->pluck('n', $column)->all();
+        };
+        $option = fn (string $value, string $label, int $n) => ['value' => $value, 'label' => $label, 'count' => $n];
+
+        // When: past is its own list, so not offered as a choice among upcoming times.
+        $when = [];
+        foreach (array_diff(self::WHEN, ['upcoming', 'past']) as $value) {
+            $when[] = $option($value, self::WHEN_LABELS[$value], self::filtered($viewer, array_merge($filters, ['when' => $value, 'from' => null, 'to' => null]))->count());
+        }
+        $price = [];
+        foreach (self::PRICES as $value) {
+            $price[] = $option($value, $value === 'free' ? 'Free' : 'Paid', self::filtered($viewer, array_merge($filters, ['price' => $value]))->count());
+        }
+        $mode = [];
+        foreach (self::MODES as $value) {
+            $mode[] = $option($value, $value === 'in_person' ? 'In person' : 'Online', self::filtered($viewer, array_merge($filters, ['mode' => $value]))->count());
+        }
+        $types = [];
+        foreach ($grouped('type', 'type') as $type => $n) {
+            $types[] = $option((string) $type, (string) $type, (int) $n);
+        }
+        $cities = [];
+        foreach ($grouped('city', 'city') as $city => $n) {
+            $cities[] = $option((string) $city, (string) $city, (int) $n);
+        }
+        // By organiser: counted per organisation, then named (sorted by name).
+        $byOrganisation = $grouped('organisation_id', 'organisation');
+        $organisations = [];
+        if ($byOrganisation !== []) {
+            $model = (new Event)->organisation()->getRelated();
+            foreach ($model->newQuery()->whereIn('id', array_keys($byOrganisation))->orderBy('name')->get(['id', 'uid', 'name']) as $org) {
+                $organisations[] = $option((string) $org->uid, (string) $org->name, (int) $byOrganisation[$org->id]);
+            }
+        }
+
+        $sections = array_values(array_filter([
+            ['key' => 'when', 'label' => 'When', 'multiple' => false, 'options' => $when],
+            ['key' => 'price', 'label' => 'Price', 'multiple' => false, 'options' => $price],
+            ['key' => 'mode', 'label' => 'How', 'multiple' => false, 'options' => $mode],
+            ['key' => 'type', 'label' => 'Type', 'multiple' => true, 'options' => $types],
+            ['key' => 'city', 'label' => 'City', 'multiple' => true, 'options' => $cities],
+            ['key' => 'organisation', 'label' => 'Organiser', 'multiple' => true, 'options' => $organisations],
+            ['key' => 'available', 'label' => 'Availability', 'multiple' => false, 'options' => [
+                $option('1', 'Can still register', self::filtered($viewer, array_merge($filters, ['available' => true]))->count()),
+            ]],
+        ], fn (array $section) => $section['options'] !== []));
+
+        return ['total' => self::filtered($viewer, $filters)->count(), 'sections' => $sections];
+    }
+
+    /** "when" (or a from / to date) as a time window, in the viewer's zone. */
+    private static function applyWhen(Builder $query, array $filters): void
+    {
+        $when = $filters['when'] ?? null;
+        $zone = self::zone($filters['tz'] ?? null);
+        $now = now();
+        $over = fn (Builder $q) => $q->where(fn (Builder $q) => $q->where('ends_at', '<', $now)
+            ->orWhere(fn (Builder $q) => $q->whereNull('ends_at')->where('starts_at', '<', $now->copy()->setTimezone($zone)->startOfDay()->utc())));
+
+        if ($when === 'past') {
+            $over($query);
+
+            return;
+        }
+        // Not over yet (an event without an end counts until the end of its day).
+        $query->where(fn (Builder $q) => $q->where('ends_at', '>=', $now)
+            ->orWhere(fn (Builder $q) => $q->whereNull('ends_at')->where('starts_at', '>=', $now->copy()->setTimezone($zone)->startOfDay()->utc())));
+
+        $local = $now->copy()->setTimezone($zone);
+        [$from, $to] = match ($when) {
+            'today' => [$local->copy()->startOfDay(), $local->copy()->endOfDay()],
+            'tomorrow' => [$local->copy()->addDay()->startOfDay(), $local->copy()->addDay()->endOfDay()],
+            // The coming weekend; on a Saturday or Sunday, this one.
+            'weekend' => match (true) {
+                $local->isSaturday() => [$local->copy()->startOfDay(), $local->copy()->addDay()->endOfDay()],
+                $local->isSunday() => [$local->copy()->startOfDay(), $local->copy()->endOfDay()],
+                default => [$saturday = $local->copy()->next(\Carbon\CarbonInterface::SATURDAY)->startOfDay(), $saturday->copy()->addDay()->endOfDay()],
+            },
+            'week' => [$local->copy(), $local->copy()->addDays(7)],
+            'month' => [$local->copy(), $local->copy()->endOfMonth()],
+            default => [self::date($filters['from'] ?? null, $zone)?->startOfDay(), self::date($filters['to'] ?? null, $zone)?->endOfDay()],
+        };
+        // On during the window: starts before it ends, and ends (or starts) after it starts.
+        if ($to) {
+            $query->where('starts_at', '<=', $to->copy()->utc());
+        }
+        if ($from) {
+            $query->whereRaw('COALESCE(ends_at, starts_at) >= ?', [$from->copy()->utc()]);
+        }
+    }
+
+    /** Can still register: as Event::registrationClosedReason(), in the database. */
+    private static function whereOpen(Builder $query): void
+    {
+        $now = now();
+        $query->where('status', Event::STATUS_PUBLISHED)
+            ->where('registration_open', true)
+            ->where(fn (Builder $q) => $q->whereNull('registration_closes_at')->orWhere('registration_closes_at', '>', $now))
+            ->where(fn (Builder $q) => $q->where('ends_at', '>=', $now)->orWhere(fn (Builder $q) => $q->whereNull('ends_at')->where('starts_at', '>=', $now)))
+            // Not full; in person and online always has room online.
+            ->where(fn (Builder $q) => $q->whereNull('capacity')
+                ->orWhere('location_type', Event::LOCATION_HYBRID)
+                ->orWhereRaw('capacity > ('.self::goingSql().')'));
+    }
+
+    /** The places taken (people, guests included) of the active registrations, as SQL. */
+    private static function goingSql(): string
+    {
+        $table = (new EventRegistration)->getTable();
+        $statuses = implode(',', array_map(fn ($s) => "'".$s."'", EventRegistration::ACTIVE_STATUSES));
+
+        return "SELECT COALESCE(SUM(1 + {$table}.guests), 0) FROM {$table} WHERE {$table}.event_id = events.id AND {$table}.status IN ({$statuses})";
+    }
+
+    /** A filter given as one value, a list, or "a,b". @return array<int, string> */
+    private static function list(mixed $value): array
+    {
+        $values = is_array($value) ? $value : explode(',', (string) $value);
+
+        return array_values(array_unique(array_filter(array_map(fn ($v) => mb_substr(trim((string) $v), 0, 100), $values), fn ($v) => $v !== '')));
+    }
+
+    /** The zone for day windows: the one given (tz), if real, else the viewer's. */
+    private static function zone(?string $tz): string
+    {
+        return $tz && in_array($tz, \DateTimeZone::listIdentifiers(\DateTimeZone::ALL_WITH_BC), true) ? $tz : LocalTime::zone();
+    }
+
+    private static function date(?string $value, string $zone): ?\Carbon\Carbon
+    {
+        if (! is_string($value) || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $value)) {
+            return null;
+        }
+        try {
+            return \Carbon\Carbon::createFromFormat('Y-m-d', $value, $zone);
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /** A page of cards, for the list page and the API. */
@@ -129,6 +319,8 @@ class PublicEvents
             // Where: the venue for in person (and both); online events have no place.
             'place' => $event->isOnline() ? null : ($event->venue ?: null),
             'address' => $event->isOnline() ? null : ($event->address ?: null),
+            'city' => $event->isOnline() ? null : ($event->city ?: null),
+            'type' => $event->type ?: null,
             'cover_url' => $event->coverUrl() ? url($event->coverUrl()) : null,
             'colors' => ['from' => $from, 'to' => $to],
             'visibility' => $event->visibility,

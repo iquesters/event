@@ -31,6 +31,7 @@ Route::prefix('public')->name('public.')
     ->middleware('throttle:60,1')
     ->group(function () {
         Route::get('events', [PublicEventApiController::class, 'index'])->name('events.index');
+        Route::get('events/facets', [PublicEventApiController::class, 'facets'])->name('events.facets');
         Route::get('events/{uid}', [PublicEventApiController::class, 'show'])->where('uid', '[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}')->name('events.show');
     });
 
