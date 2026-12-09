@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Iquesters\Organisation\Models\Organisation;
+use Iquesters\Foundation\Support\Uid;
 
 /**
  * An event of an organisation.
@@ -263,7 +264,7 @@ class Event extends Model
     protected static function booted(): void
     {
         static::creating(function (self $event) {
-            $event->uid ??= (string) Str::ulid();
+            $event->uid ??= Uid::make();
             $event->slug ??= self::uniqueSlug($event->title);
         });
     }

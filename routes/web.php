@@ -8,8 +8,9 @@ use Iquesters\Event\Http\Controllers\EventManageController;
 use Iquesters\Event\Http\Controllers\EventCheckInController;
 use Iquesters\Event\Http\Controllers\ExploreEventController;
 use Iquesters\Event\Http\Controllers\PublicEventController;
+use Iquesters\Foundation\Support\Uid;
 
-$ulid = '[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}';
+$ulid = Uid::PATTERN;
 
 Route::middleware('web')->group(function () use ($ulid) {
     // A public event's page (no sign-in): /e/{uid}. An old address by name (/e/{slug}) redirects to it.

@@ -11,6 +11,7 @@ use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventFeedbackQuestion;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Organisation\Support\OrganisationPolicies;
+use Iquesters\Foundation\Support\Uid;
 
 /**
  * The event module's form schemas (user-interface form engine). The module owns
@@ -497,7 +498,7 @@ class EventForms
             return;
         }
         DB::table('form_schemas')->updateOrInsert(['slug' => $slug], [
-            'uid' => $existing->uid ?? (string) Str::ulid(),
+            'uid' => $existing->uid ?? Uid::make(),
             'name' => $name,
             'description' => "Event module form ({$slug}); rebuilt by the module",
             'schema' => $json,

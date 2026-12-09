@@ -11,6 +11,7 @@ use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Support\EventAccess;
 use Iquesters\Foundation\Support\LocalTime;
+use Iquesters\Foundation\Support\Uid;
 
 /**
  * Check-in at the entrance, for the organisers (website only; the app is for attendees).
@@ -63,12 +64,13 @@ class EventCheckInController extends Controller
     /** The registration a pass code belongs to, or why not: not_found | other_event. */
     private function registration(Event $event, string $code): EventRegistration|string
     {
-        // The QR holds the code; a link to it (or spaces) is accepted too: its last part.
-        $code = strtoupper(trim(basename(trim($code))));
-        if (! preg_match('/^[0-9A-HJKMNP-TV-Z]{26}$/', $code)) {
+        // The QR holds the code; a link to it (or spaces) is accepted too: its last part. A pass
+        // from before the move to UUIDs (an old ULID, e.g. one saved on a phone) still works.
+        $code = Uid::normalize(trim(basename(trim($code))));
+        if (! Uid::isUuid($code)) {
             return 'not_found';
         }
-        $registration = EventRegistration::query()->whereRaw('UPPER(uid) = ?', [$code])->first();
+        $registration = EventRegistration::query()->where('uid', $code)->first();
         if (! $registration) {
             return 'not_found';
         }

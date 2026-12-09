@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
+- **Event, registration and feedback uids are UUIDv7.** New rows get a UUIDv7 (`Uid::make()`, needs foundation with `Support\Uid`). The migration `2026_12_09_000002_…_uids_to_uuid7` converts the rows there are: each old ULID becomes its UUIDv7 by a fixed rule (the same 128 bits with the version and variant set, so the time order is kept) and is kept in a new `legacy_uid` column; `uid` becomes 36 characters wide. Nothing is deleted and it can run again. Old links and API calls with ULIDs keep working: the routes take both (`Uid::PATTERN`) and foundation's `ConvertLegacyUids` sends a page to its new address (301) or converts the call in place. The event and registration uids in paid orders' lines (commerce `order_lines.meta`) are converted with them. **Check-in takes old passes**: a QR code with an old ULID (e.g. a pass saved on a phone before the update) is found by its new uid.
 - **The donation on the registration form stands out**: its section ("Support {organisation}") is marked `highlight`, drawn as a tinted panel with a heart (user-interface, the apps).
 
 ### Added

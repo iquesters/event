@@ -5,8 +5,8 @@ namespace Iquesters\Event\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Support\Str;
 use Iquesters\Foundation\Support\UserModel;
+use Iquesters\Foundation\Support\Uid;
 
 /** One attendee's feedback on an event (one per person). */
 class EventFeedbackResponse extends Model
@@ -20,7 +20,7 @@ class EventFeedbackResponse extends Model
     protected static function booted(): void
     {
         static::creating(function (self $response) {
-            $response->uid ??= (string) Str::ulid();
+            $response->uid ??= Uid::make();
         });
     }
 

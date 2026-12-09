@@ -17,6 +17,9 @@ class EventServiceProvider extends BaseServiceProvider
     {
         parent::boot();
 
+        // Uids are UUIDv7 now (foundation Support\Uid): old links with their ULIDs still work.
+        \Iquesters\Foundation\Support\Uid::acceptLegacyFor('Iquesters\\Event\\Http\\Controllers');
+
         // Once after updating: older events' times (typed in local time) to UTC.
         if ($this->app->runningInConsole()) {
             $this->commands([\Iquesters\Event\Console\TimesToUtc::class]);
