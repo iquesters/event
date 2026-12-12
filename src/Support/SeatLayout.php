@@ -1,0 +1,128 @@
+<?php
+
+namespace Iquesters\Event\Support;
+
+use InvalidArgumentException;
+
+/**
+ * The numbered seats of a zone, as an organiser types them:
+ *
+ *   rows     "A-C: 10" (rows A, B and C have 10 seats each), one line for each
+ *            group of rows; "AA: 12", "1-5: 8" and "D, F: 20" work too
+ *   aisles   "5, 15": an aisle after seats 5 and 15
+ *   blocked  "A1, B3-B5, F": seats (or a whole row) nobody can choose
+ */
+final class SeatLayout
+{
+    public const MAX_SEATS = 10000;
+
+    private const MAX_PER_ROW = 200;
+
+    /**
+     * @param  array<string, int>  $rows  row label => how many seats, front to back
+     * @param  int[]  $aisles
+     * @param  array<string, array<int, true>>  $blocked  row label => seat number => true
+     */
+    private function __construct(public readonly array $rows, public readonly array $aisles, private readonly array $blocked) {}
+
+    /** @throws InvalidArgumentException with a message for the organiser */
+    public static function parse(?string $rows, ?string $aisles = null, ?string $blocked = null): self
+    {
+        $counts = [];
+        foreach (preg_split('/[\r\n;]+/', (string) $rows, -1, PREG_SPLIT_NO_EMPTY) as $line) {
+            $line = trim($line);
+            if ($line === '') {
+                continue;
+            }
+            if (! preg_match('/^([A-Za-z0-9 ,-]+?)\s*[:=]\s*(\d{1,3})$/', $line, $m) || (int) $m[2] < 1 || (int) $m[2] > self::MAX_PER_ROW) {
+                throw new InvalidArgumentException("\"{$line}\": write the rows, a colon and the seats in each, e.g. A-C: 10 (up to ".self::MAX_PER_ROW.' seats in a row).');
+            }
+            foreach (explode(',', $m[1]) as $part) {
+                foreach (self::labels(trim($part), $line) as $label) {
+                    if (isset($counts[$label])) {
+                        throw new InvalidArgumentException("Row {$label} is there twice.");
+                    }
+                    $counts[$label] = (int) $m[2];
+                }
+            }
+        }
+        if ($counts === []) {
+            throw new InvalidArgumentException('Write the rows and how many seats each has, e.g. A-C: 10.');
+        }
+        if (array_sum($counts) > self::MAX_SEATS) {
+            throw new InvalidArgumentException('A zone has at most '.number_format(self::MAX_SEATS).' seats: split it into zones.');
+        }
+
+        preg_match_all('/\d+/', (string) $aisles, $found);
+        $aisles = array_values(array_unique(array_map('intval', $found[0])));
+        sort($aisles);
+
+        return new self($counts, $aisles, self::blockedSeats($counts, (string) $blocked));
+    }
+
+    public function has(string $row, int $number): bool
+    {
+        return $number >= 1 && $number <= ($this->rows[$row] ?? 0);
+    }
+
+    public function isBlocked(string $row, int $number): bool
+    {
+        return isset($this->blocked[$row][$number]);
+    }
+
+    /** @return int[] the seats of a row nobody can choose */
+    public function blockedIn(string $row): array
+    {
+        return array_keys($this->blocked[$row] ?? []);
+    }
+
+    /** The seats people can have. */
+    public function capacity(): int
+    {
+        return array_sum($this->rows) - array_sum(array_map('count', $this->blocked));
+    }
+
+    /** "A-C" as A, B, C; "7" as 7. @return string[] */
+    private static function labels(string $part, string $line): array
+    {
+        $part = strtoupper(str_replace(' ', '', $part));
+        if (preg_match('/^([A-Z]{1,2}|\d{1,3})$/', $part)) {
+            return [$part];
+        }
+        if (preg_match('/^(\d{1,3})-(\d{1,3})$/', $part, $m) && (int) $m[1] <= (int) $m[2]) {
+            return array_map('strval', range((int) $m[1], (int) $m[2]));
+        }
+        if (preg_match('/^([A-Z]{1,2})-([A-Z]{1,2})$/', $part, $m) && [strlen($m[1]), $m[1]] <= [strlen($m[2]), $m[2]]) {
+            for ($out = [$m[1]]; end($out) !== $m[2];) {
+                $out[] = str_increment(end($out));
+            }
+
+            return $out;
+        }
+        throw new InvalidArgumentException("\"{$line}\": name the rows with letters or numbers, e.g. A-C: 10 or 1-5: 8.");
+    }
+
+    /** @return array<string, array<int, true>> */
+    private static function blockedSeats(array $rows, string $text): array
+    {
+        $out = [];
+        foreach (preg_split('/[\s,;]+/', strtoupper($text), -1, PREG_SPLIT_NO_EMPTY) as $token) {
+            if (isset($rows[$token])) {
+                $out[$token] = array_fill_keys(range(1, $rows[$token]), true);
+
+                continue;
+            }
+            // A5, A5-A8, A5-8; a numbered row: 3-12 (row 3, seat 12).
+            if (! preg_match('/^([A-Z]{1,2})(\d{1,3})(?:-\1?(\d{1,3}))?$/', $token, $m) && ! preg_match('/^(\d{1,3})-(\d{1,3})$/', $token, $m)) {
+                throw new InvalidArgumentException("\"{$token}\" isn't a seat: write seats like A1, or A5-A8.");
+            }
+            [$row, $from, $to] = [$m[1], (int) $m[2], (int) ($m[3] ?? $m[2])];
+            if ($from < 1 || $to < $from || $to > ($rows[$row] ?? 0)) {
+                throw new InvalidArgumentException("There is no seat {$token}.");
+            }
+            $out[$row] = ($out[$row] ?? []) + array_fill_keys(range($from, $to), true);
+        }
+
+        return $out;
+    }
+}

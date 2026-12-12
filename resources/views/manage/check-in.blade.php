@@ -74,6 +74,7 @@
         if (r) {
             if (r.people > 1) parts.push(r.people + ' people' + (r.names && r.names.length ? ': ' + r.names.join(', ') : ''));
             parts.push(r.status_label);
+            if (r.seats && r.seats.length) parts.push('Seats: ' + r.seats.join(', '));
         }
         $('detail').textContent = parts.join(' · ');
         lastUid = r ? r.uid : null;

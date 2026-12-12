@@ -10,6 +10,7 @@ use Illuminate\View\View;
 use Iquesters\Commerce\Support\OrderException;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Support\EventAccess;
 use Iquesters\Event\Support\EventFeedback;
 use Iquesters\Event\Support\EventForms;
@@ -72,6 +73,8 @@ class EventController extends Controller
             'event' => $event,
             'registration' => $registration,
             'paidFormId' => $event->is_paid ? EventForms::paidRegistrationSlug($event) : null,
+            // Venue and seating: where each of them sits ("Stalls A12 (Gate 2)").
+            'seats' => $registration ? app(EventSeating::class)->labels($registration) : [],
             'prices' => $event->is_paid ? EventPaidRegistrar::prices($event) : [],
             'payUrl' => $registration?->order && ! $registration->order->isPaid() && Route::has('payment.pay')
                 ? route('payment.pay', ['uid' => $registration->order->uid, 'return' => '/events/'.$event->uid])
@@ -135,10 +138,10 @@ class EventController extends Controller
 
         try {
             $registration = $this->paid->register($event, $data, $request->user());
-        } catch (\DomainException $e) {
-            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         } catch (OrderException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage(), 'errors' => $e->errors], 422);
+        } catch (\DomainException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
 
         return $this->toPayment($event, $registration, $registration->order?->isPaid() ? "You're registered." : 'Registered: now pay '.$registration->order?->reference.' to confirm.');
@@ -159,10 +162,10 @@ class EventController extends Controller
 
         try {
             $registration = $this->paid->change($registration->setRelation('event', $event), $data, $request->user());
-        } catch (\DomainException $e) {
-            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         } catch (OrderException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage(), 'errors' => $e->errors], 422);
+        } catch (\DomainException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
 
         return $this->toPayment($event, $registration, $registration->order?->isPaid() ? "You're registered." : 'Changes saved: the total is now ₹'.number_format((float) $registration->order?->total, 2).'.');

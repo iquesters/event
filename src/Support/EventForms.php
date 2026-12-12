@@ -6,10 +6,15 @@ use Iquesters\Foundation\Support\Phone;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Iquesters\Commerce\Support\EarlyBird;
 use Iquesters\Event\Contracts\MembershipDetails;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventFeedbackQuestion;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Models\EventVenue;
+use Iquesters\Event\Models\EventVenueZone;
+use Iquesters\Event\Services\EventSeating;
+use Iquesters\Event\Services\EventCodes;
 use Iquesters\Organisation\Support\OrganisationPolicies;
 use Iquesters\Foundation\Support\Uid;
 
@@ -35,6 +40,21 @@ class EventForms
 
     /** Admins: let a registrant who went on to pay (no payment details sent) change who comes again. */
     public const UNLOCK_REGISTRATION = 'event-registration-admin-unlock';
+
+    /** Admins: a new code (free pass, money off) of a paid event ({uid} = the event). */
+    public const CODE_ADD = 'event-code-add';
+
+    /** Admins: change a code ({uid} = the code). */
+    public const CODE = 'event-code';
+
+    /** Admins: a saved venue with its zones and seats (create, and {uid} = the venue). */
+    public const VENUE = 'event-venue';
+
+    /** Admins: an event's screen (slides, the live feedback wall) ({uid} = the event). */
+    public const SCREEN = 'event-screen';
+
+    /** Admins: show or hide one feedback on the wall ({uid} = the feedback). */
+    public const WALL_POST = 'event-wall-post';
 
     /** The paid registration form of one event: event-paid-registration-{uid}. */
     public static function paidRegistrationSlug(Event $event): string
@@ -67,6 +87,11 @@ class EventForms
         self::upsert(self::CANCEL_REGISTRATION, 'Cancel event registration', self::cancelRegistration());
         self::upsert(self::QUESTIONS, 'Event feedback questions', self::questions());
         self::upsert(self::QUESTIONS_PRESET, 'Event feedback preset', self::questionsPreset());
+        self::upsert(self::CODE_ADD, 'Add a code', self::code(true));
+        self::upsert(self::CODE, 'Code', self::code(false));
+        self::upsert(self::VENUE, 'Venue', self::venue());
+        self::upsert(self::SCREEN, 'Event screen', EventScreens::form());
+        self::upsert(self::WALL_POST, 'Feedback on the wall', EventScreens::postForm());
         self::upsert(self::ADMIN_CANCEL_REGISTRATION, 'Cancel a registration (admin)', [
             'endpoint' => '/events/manage/registrations/{uid}/cancel',
             'method' => 'POST',
@@ -98,9 +123,14 @@ class EventForms
         $paid = ['field' => 'is_paid', 'equals' => true];
         $statuses = [['value' => 'draft', 'label' => 'Draft (only admins see it)'], ['value' => 'published', 'label' => 'Published'], ['value' => 'cancelled', 'label' => 'Cancelled']];
 
+        // Event setup in steps (create and edit; a record in view mode reads as one page):
+        // Basics (event, when and where, page look) · Features (only once a pack is built,
+        // EventFeatures) · Tickets (registration, tickets, feedback) · Review and publish.
+        // Packs add their own steps.
         return [
             'defaultFieldSize' => 'auto',
             'submitButtonLabel' => 'Save',
+            'layout' => 'steps',
             'modes' => [
                 'create' => ['endpoint' => '/events/manage', 'method' => 'POST'],
                 'edit' => ['endpoint' => '/events/manage/{uid}', 'method' => 'PUT', 'allowDelete' => false],
@@ -108,16 +138,11 @@ class EventForms
                 'view' => ['allowDelete' => false],
             ],
             'fields' => [
-                ['id' => 'basics', 'type' => 'section', 'label' => 'Event', 'description' => 'The basics people see first.'],
+                ['id' => 'basics', 'type' => 'section', 'label' => 'Event', 'description' => 'The basics people see first.', 'step' => 'basics', 'stepLabel' => 'Basics'],
                 ['id' => 'title', 'label' => 'Title', 'type' => 'text', 'required' => true, 'maxLength' => 255],
                 ['id' => 'organisation_id', 'label' => 'Organisation', 'type' => 'select', 'required' => true, 'optionsFrom' => ['url' => '/events/manage/options/organisations']],
                 ['id' => 'type', 'label' => 'Type', 'type' => 'select', 'optionsFrom' => ['url' => '/events/manage/options/types']],
-                ['id' => 'status', 'label' => 'Status', 'type' => 'select', 'required' => true, 'options' => $statuses],
-                ['id' => 'visibility', 'label' => 'Who can see it', 'type' => 'select', 'required' => true, 'options' => [
-                    ['value' => 'members', 'label' => 'Members'],
-                    ['value' => 'public', 'label' => 'Everyone (public page)'],
-                ]],
-                ['id' => 'when', 'type' => 'section', 'label' => 'When and where', 'description' => 'Date and time, and where: in person or online.'],
+                ['id' => 'when', 'type' => 'section', 'label' => 'When and where', 'description' => 'Date and time, and where: in person or online.', 'step' => 'basics'],
                 ['id' => 'starts_at', 'label' => 'Starts', 'type' => 'datetime-local', 'required' => true],
                 ['id' => 'ends_at', 'label' => 'Ends', 'type' => 'datetime-local'],
                 ['id' => 'location_type', 'label' => 'Where', 'type' => 'radio', 'required' => true, 'default' => 'in_person', 'options' => [
@@ -132,16 +157,17 @@ class EventForms
                 ['id' => 'maps_url', 'showWhen' => ['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], 'label' => 'Google Maps link', 'type' => 'url', 'maxLength' => 500, 'placeholder' => 'https://maps.app.goo.gl/…', 'helperText' => 'Optional: in Google Maps, Share → Copy link. The event page then shows the map and "Open in Maps".'],
                 ['id' => 'online_url', 'showWhen' => ['field' => 'location_type', 'equals' => ['online', 'hybrid']], 'label' => 'Online link', 'type' => 'url', 'maxLength' => 255, 'placeholder' => 'https://', 'helperText' => 'Sent only to people joining online once they are registered (and shown to them on the event page); never on the public page.'],
                 ['id' => 'description', 'label' => 'Description', 'type' => 'textarea', 'rows' => 5, 'maxLength' => 10000],
-                ['id' => 'look', 'type' => 'section', 'label' => 'Page look', 'description' => 'How the event page looks to people.'],
+                ['id' => 'look', 'type' => 'section', 'label' => 'Page look', 'description' => 'How the event page looks to people.', 'step' => 'basics'],
                 ['id' => 'cover_image', 'label' => 'Cover image', 'type' => 'file', 'accept' => 'image/jpeg,image/png,image/webp', 'helperText' => 'Square works best (e.g. 1000 × 1000). JPG, PNG or WEBP, up to 5 MB. Without one, a cover is made from the title in the colour below.'],
                 ['id' => 'remove_cover', 'showWhen' => ['field' => 'has_cover', 'equals' => true], 'label' => 'Remove the current cover image', 'type' => 'checkbox'],
                 ['id' => 'theme', 'label' => 'Colour', 'type' => 'color', 'default' => Event::DEFAULT_COLOR, 'helperText' => 'Any colour: the page, its cover and buttons use it.'],
-                ['id' => 'registration', 'type' => 'section', 'label' => 'Registration', 'description' => 'Who can come, and until when.'],
-                ['id' => 'registration_open', 'label' => 'Registration open', 'type' => 'checkbox'],
+                ...self::featuresStep(),
+                ['id' => 'registration', 'type' => 'section', 'label' => 'Registration', 'description' => 'Who can come, and until when.', 'step' => 'tickets', 'stepLabel' => 'Tickets'],
+                ['id' => 'registration_open', 'label' => 'Registration open', 'type' => 'checkbox', 'default' => true, 'helperText' => 'Untick to stop new registrations.'],
                 ['id' => 'limit_places', 'label' => 'Limit the number of places', 'type' => 'checkbox'],
                 ['id' => 'capacity', 'showWhen' => ['field' => 'limit_places', 'equals' => true], 'label' => 'How many places', 'type' => 'number', 'min' => 1, 'helperText' => 'Everyone counts: the person registering and each guest. In person and online: only those coming in person.'],
                 ['id' => 'registration_closes_at', 'label' => 'Register by', 'type' => 'datetime-local'],
-                ['id' => 'paid', 'type' => 'section', 'label' => 'Tickets', 'description' => 'A free event needs nothing here. For a paid one, tick the box and add each ticket with its price.'],
+                ['id' => 'paid', 'type' => 'section', 'label' => 'Tickets', 'description' => 'A free event needs nothing here. For a paid one, tick the box and add each ticket with its price.', 'step' => 'tickets'],
                 ['id' => 'is_paid', 'label' => 'Registration is paid', 'type' => 'checkbox'],
                 [
                     'id' => 'tickets',
@@ -149,6 +175,7 @@ class EventForms
                     'label' => 'Tickets',
                     'type' => 'repeater',
                     'addLabel' => 'Add ticket',
+                    'rowLabel' => 'Ticket',
                     'helperText' => 'Each person registering picks one, e.g. Pass ₹600, Child ₹0, Crew ₹0 (admins only). Combinations (e.g. the pass with a membership) are bundles made in Commerce → Products: they are offered here automatically.',
                     'fields' => [
                         ['id' => 'product_id', 'type' => 'hidden'],
@@ -163,15 +190,96 @@ class EventForms
                         ]],
                         // Only for "In person and online" events: tickets for one way of attending (e.g. a cheaper online pass).
                         ['id' => 'attend', 'label' => 'For (in person and online events)', 'type' => 'select', 'default' => 'both', 'options' => array_map(fn ($v, $l) => ['value' => $v, 'label' => $l], array_keys(EventProducts::ATTEND_LABELS), EventProducts::ATTEND_LABELS)],
+                        ...EarlyBird::fields(),
+                        ...self::zoneField(),
                         ['id' => 'admin_only', 'label' => 'Only admins can give it (crew, invited guests)', 'type' => 'checkbox'],
                     ],
                 ],
                 ['id' => 'with_membership', 'showWhen' => $paid, 'label' => 'Registration includes membership of the organisation', 'type' => 'checkbox', 'helperText' => "People registering join: their ticket includes the membership (a bundle in Commerce with a ticket and a membership), and they're asked the membership details (e.g. what they completed at the school and when). Guests may join too."],
                 ['id' => 'ask_donation', 'showWhen' => $paid, 'label' => 'Ask for a donation', 'type' => 'checkbox', 'helperText' => "An optional amount, paid together with the tickets. It uses the organisation's donation product in Commerce; saving makes one if there is none."],
                 ['id' => 'child_age', 'showWhen' => $paid, 'label' => 'Children are up to age (included)', 'type' => 'number', 'min' => 0, 'max' => 17, 'default' => 5, 'helperText' => 'Someone registering a child picks "Child": they get the ticket for children (e.g. free).'],
-                ['id' => 'feedback', 'type' => 'section', 'label' => 'Feedback and ratings', 'description' => 'Ask attendees how it went, once the event starts.'],
+                ['id' => 'feedback', 'type' => 'section', 'label' => 'Feedback and ratings', 'description' => 'Ask attendees how it went, once the event starts.', 'step' => 'tickets'],
                 ['id' => 'feedback_enabled', 'label' => 'Ask attendees for feedback', 'type' => 'checkbox', 'helperText' => 'Opens when the event starts; questions start from the event type\'s set.'],
                 ['id' => 'feedback_anonymous', 'label' => 'Attendees may stay anonymous', 'type' => 'checkbox'],
+                // Review and publish: a summary of the steps above (each with Edit), then who sees it and its status.
+                ['id' => 'publish', 'type' => 'section', 'label' => 'Review and publish', 'description' => 'Check what you entered (Edit goes back to that step), then choose who sees it and save it as a draft or publish it.', 'step' => 'publish', 'stepLabel' => 'Review', 'review' => true],
+                ['id' => 'visibility', 'label' => 'Who can see it', 'type' => 'select', 'required' => true, 'default' => 'members', 'options' => [
+                    ['value' => 'members', 'label' => 'Members'],
+                    ['value' => 'public', 'label' => 'Everyone (public page)'],
+                ]],
+                ['id' => 'status', 'label' => 'Status', 'type' => 'select', 'required' => true, 'default' => 'draft', 'options' => $statuses],
+            ],
+        ];
+    }
+
+    /**
+     * Choose features: the packs this event uses (Core is always on). No step at all while
+     * no pack is built, so organisers don't walk through a list they can't choose from.
+     */
+    private static function featuresStep(): array
+    {
+        if (EventFeatures::available() === []) {
+            return [];
+        }
+
+        return [
+            ['id' => 'features_section', 'type' => 'section', 'label' => 'Choose features', 'description' => 'Switch on what this event needs. Always included: tickets and early bird, registration, the pay page, passes with QR, check-in, emails, feedback and the event page.', 'step' => 'features', 'stepLabel' => 'Features'],
+            ['id' => 'features', 'label' => 'Feature packs', 'type' => 'checkbox', 'options' => EventFeatures::options(), 'helperText' => 'Packs marked "coming soon" are on their way.'],
+            // Venue and seating: the saved venue people choose seats at.
+            ...(in_array(EventFeatures::VENUE, EventFeatures::available(), true) ? [
+                ['id' => 'venue_id', 'label' => 'Seating: the venue', 'type' => 'select', 'optionsFrom' => ['url' => '/events/manage/options/venues'], 'helperText' => 'With "Venue and seating" ticked: people choose their seats at this saved venue (Manage events → Venues). Give each ticket its zone under Tickets: choosing a seat there is choosing that ticket.'],
+            ] : []),
+        ];
+    }
+
+    /** A ticket's zone (Venue and seating): a seat there is this ticket. */
+    private static function zoneField(): array
+    {
+        return in_array(EventFeatures::VENUE, EventFeatures::available(), true)
+            ? [['id' => 'zone', 'label' => 'Zone (seating)', 'type' => 'select', 'optionsFrom' => ['url' => '/events/manage/options/zones'], 'placeholder' => 'Any zone']]
+            : [];
+    }
+
+    /** A saved venue: where it is, and its zones (numbered seats, or open). */
+    public static function venue(): array
+    {
+        $numbered = ['field' => 'kind', 'equals' => EventVenueZone::KIND_NUMBERED];
+
+        return [
+            'submitButtonLabel' => 'Save',
+            'modes' => [
+                'create' => ['endpoint' => '/events/manage/venues', 'method' => 'POST'],
+                'edit' => ['endpoint' => '/events/manage/venues/{uid}', 'method' => 'PUT', 'allowDelete' => false],
+                'view' => ['allowDelete' => false],
+            ],
+            'fields' => [
+                ['id' => 'place', 'type' => 'section', 'label' => 'Venue', 'description' => 'A place you hold events at. Draw its zones and seats once; each event then chooses it, and people choose their seats.'],
+                ['id' => 'organisation_id', 'label' => 'Organisation', 'type' => 'select', 'required' => true, 'optionsFrom' => ['url' => '/events/manage/options/organisations']],
+                ['id' => 'name', 'label' => 'Name', 'type' => 'text', 'required' => true, 'maxLength' => 255, 'placeholder' => 'e.g. Rabindra Sadan'],
+                ['id' => 'address', 'label' => 'Address', 'type' => 'textarea', 'rows' => 2, 'maxLength' => 1000],
+                ['id' => 'city', 'label' => 'City', 'type' => 'text', 'maxLength' => 100],
+                ['id' => 'maps_url', 'label' => 'Google Maps link', 'type' => 'url', 'maxLength' => 500, 'placeholder' => 'https://maps.app.goo.gl/…'],
+                ['id' => 'status', 'label' => 'Status', 'type' => 'select', 'required' => true, 'default' => EventVenue::STATUS_ACTIVE, 'options' => [
+                    ['value' => EventVenue::STATUS_ACTIVE, 'label' => 'In use: events can choose it'],
+                    ['value' => EventVenue::STATUS_INACTIVE, 'label' => 'Not in use'],
+                ]],
+                ['id' => 'zones_section', 'type' => 'section', 'label' => 'Zones', 'description' => 'Each part of the venue, front first. Numbered: rows and seats, e.g. "A-C: 10" (rows A, B and C with 10 seats each), one line per group of rows. Open: so many people, no seat numbers (a lawn, standing). A zone can have its own entrance.'],
+                [
+                    'id' => 'zones',
+                    'label' => 'Zones',
+                    'type' => 'repeater',
+                    'rowLabel' => 'Zone',
+                    'addLabel' => 'Add zone',
+                    'fields' => [
+                        ['id' => 'name', 'label' => 'Name', 'type' => 'text', 'required' => true, 'maxLength' => 80, 'placeholder' => 'e.g. Stalls'],
+                        ['id' => 'gate', 'label' => 'Entrance', 'type' => 'text', 'maxLength' => 80, 'placeholder' => 'e.g. Gate 2'],
+                        ['id' => 'kind', 'label' => 'Seats', 'type' => 'select', 'required' => true, 'default' => EventVenueZone::KIND_NUMBERED, 'options' => array_map(fn ($v, $l) => ['value' => $v, 'label' => $l], array_keys(EventVenueZone::KINDS), EventVenueZone::KINDS)],
+                        ['id' => 'capacity', 'showWhen' => ['field' => 'kind', 'equals' => EventVenueZone::KIND_OPEN], 'label' => 'How many people', 'type' => 'number', 'required' => true, 'min' => 1],
+                        ['id' => 'rows', 'showWhen' => $numbered, 'label' => 'Rows and seats', 'type' => 'textarea', 'required' => true, 'maxLength' => 2000, 'placeholder' => "A-C: 10\nD-J: 20"],
+                        ['id' => 'aisles', 'showWhen' => $numbered, 'label' => 'Aisle after seat', 'type' => 'text', 'maxLength' => 100, 'placeholder' => 'e.g. 5, 15'],
+                        ['id' => 'blocked', 'showWhen' => $numbered, 'label' => 'Seats nobody can choose', 'type' => 'text', 'maxLength' => 1000, 'placeholder' => 'e.g. A1, B3-B5'],
+                    ],
+                ],
             ],
         ];
     }
@@ -249,7 +357,9 @@ class EventForms
 
         // A ticket to choose only when there is a choice (else it's picked from age and membership).
         $hybrid = $event->isHybrid();
-        $label = fn ($t) => $t['name'].' · '.((float) $t['product']->price > 0 ? '₹'.rtrim(rtrim(number_format((float) $t['product']->price, 2), '0'), '.') : 'Free')
+        $label = fn ($t) => $t['name'].' · '.($t['product']->priceNow() > 0 ? '₹'.rtrim(rtrim(number_format($t['product']->priceNow(), 2), '0'), '.') : 'Free')
+            // At a price for now (e.g. early bird): says so.
+            .(($phase = $t['product']->phaseNow()) ? ' ('.lcfirst($phase->label).')' : '')
             // In person and online: a ticket for one way only says so.
             .($hybrid && ($t['attend'] ?? 'both') !== 'both' ? ' · '.strtolower(EventProducts::ATTEND_LABELS[$t['attend']]) : '')
             .(! empty($t['admin_only']) ? ' · admins only' : '');
@@ -356,12 +466,22 @@ class EventForms
                 $fields[] = $amount + ['label' => 'Donation, ₹', 'placeholder' => 'No donation', 'helperText' => $donation->amountLimitsText().'; leave empty for none.'];
             }
         }
+        // Free passes and money off: asked when the event has a code.
+        $code = app(EventCodes::class)->askedFor($event, $admin)
+            ? [['id' => 'code', 'label' => 'Discount or free pass code', 'type' => 'text', 'maxLength' => 40, 'placeholder' => 'If you have one']]
+            : [];
         if ($admin) {
+            array_push($fields, ...$code);
             $fields[] = ['id' => 'note', 'label' => 'Note', 'type' => 'text', 'maxLength' => 500];
         } else {
             $links = $event->organisation && class_exists(OrganisationPolicies::class) ? OrganisationPolicies::links($event->organisation) : [];
+            // Seating: an app draws the seat map in this section (GET public/events/{uid}/seats); without one chosen, the best seats left are given.
+            if (app(EventSeating::class)->isOn($event)) {
+                $fields[] = ['id' => 'seats', 'type' => 'section', 'label' => 'Seats', 'description' => 'Everyone coming gets the best seats left, side by side where possible, in the part of the venue their ticket is for.'];
+            }
             // The total, worked out as the form is filled in (events/show.blade.php fills it).
             $fields[] = ['id' => 'summary', 'type' => 'section', 'label' => 'Total', 'description' => 'What you pay for everyone above.'];
+            array_push($fields, ...$code);
             $fields[] = ['id' => 'agree', 'type' => 'section', 'label' => 'Agreement'];
             $fields[] = ['id' => 'accept_terms', 'label' => 'I agree to the Terms and the Privacy policy', 'type' => 'checkbox', 'required' => true, 'links' => $links];
         }
@@ -388,6 +508,38 @@ class EventForms
         $form['fields'] = array_values(array_filter($form['fields'], fn ($f) => ! in_array($f['id'] ?? null, ['agree', 'accept_terms'], true)));
 
         return $form;
+    }
+
+    /** A code of a paid event: a new one, or changing one (the code itself and its ticket stay). */
+    public static function code(bool $new): array
+    {
+        return [
+            'defaultFieldSize' => 'auto',
+            'submitButtonLabel' => $new ? 'Make the code' : 'Save',
+            ...($new ? ['endpoint' => '/events/manage/{uid}/codes', 'method' => 'POST', 'allowCancel' => false, 'disableSnackbar' => true] : []),
+            'modes' => $new
+                ? ['edit' => ['allowCancel' => false, 'allowDelete' => false]]
+                // Switched off, not deleted: the orders that used it point at it.
+                : ['edit' => ['endpoint' => '/events/manage/codes/{uid}', 'method' => 'PUT', 'allowDelete' => false], 'view' => ['allowDelete' => false]],
+            'fields' => [
+                ['id' => 'name', 'label' => 'Who or what it is for', 'type' => 'text', 'required' => true, 'maxLength' => 120, 'placeholder' => 'e.g. Speakers'],
+                ...($new ? [
+                    ['id' => 'code', 'label' => 'Code', 'type' => 'text', 'required' => true, 'maxLength' => 40, 'placeholder' => 'e.g. SPEAKER2027', 'helperText' => 'What people type. Letters, numbers, - and _; capitals don\'t matter.'],
+                ] : []),
+                ['id' => 'what', 'label' => 'It gives', 'type' => 'radio', 'required' => true, 'default' => EventCodes::FREE, 'options' => array_map(fn ($v, $l) => ['value' => $v, 'label' => $l], array_keys(EventCodes::WHAT), EventCodes::WHAT)],
+                ['id' => 'percent', 'label' => 'Percent off', 'type' => 'number', 'required' => true, 'min' => 1, 'max' => 100, 'step' => '0.01', 'showWhen' => ['field' => 'what', 'equals' => EventCodes::PERCENT]],
+                ['id' => 'amount', 'label' => 'Amount off each ticket, ₹', 'type' => 'number', 'required' => true, 'min' => 1, 'step' => '0.01', 'showWhen' => ['field' => 'what', 'equals' => EventCodes::FIXED]],
+                ...($new ? [
+                    ['id' => 'ticket', 'label' => 'For', 'type' => 'select', 'optionsFrom' => ['url' => '/events/manage/{uid}/codes/tickets']],
+                ] : []),
+                ['id' => 'max_uses', 'label' => 'How many tickets in all', 'type' => 'number', 'min' => 1, 'placeholder' => 'No limit'],
+                ['id' => 'max_uses_per_user', 'label' => 'How many for one account', 'type' => 'number', 'min' => 1, 'placeholder' => 'No limit', 'helperText' => '1: the person registering, not their guests.'],
+                ['id' => 'valid_until', 'label' => 'Until', 'type' => 'datetime-local'],
+                ...($new ? [] : [
+                    ['id' => 'status', 'label' => 'On or off', 'type' => 'select', 'required' => true, 'options' => [['value' => 'active', 'label' => 'On'], ['value' => 'inactive', 'label' => 'Off']]],
+                ]),
+            ],
+        ];
     }
 
     public static function cancelRegistration(): array
@@ -469,6 +621,10 @@ class EventForms
         }
         if ($event->feedback_anonymous) {
             $fields[] = ['id' => 'anonymous', 'label' => "Don't show my name with my answers", 'type' => 'checkbox'];
+        }
+        // Screens: the live feedback wall shows comments only with the person's yes.
+        if (app(EventScreens::class)->asksForWall($event) && collect($fields)->contains('type', 'textarea')) {
+            $fields[] = ['id' => 'wall', 'label' => 'Show my comment on the screen at the event', 'type' => 'checkbox', 'helperText' => 'With your name, unless you chose not to show it.'];
         }
 
         return [

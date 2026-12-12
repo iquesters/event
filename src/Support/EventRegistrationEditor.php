@@ -13,6 +13,7 @@ use Illuminate\Validation\ValidationException;
 use Iquesters\Event\Contracts\MembershipDetails;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Services\EventSeating;
 
 /**
  * Correcting a paid registration's details: names, mobiles, gender, meals and
@@ -160,6 +161,7 @@ class EventRegistrationEditor
         $data['donation'] = (float) $registration->donation > 0 ? (float) $registration->donation : '';
         // The donation as chosen: one of the suggested amounts, another amount, or none.
         $data['donation_choice'] = EventPaidRegistrar::donationChoiceOf($registration->event, (float) $registration->donation);
+        $data['code'] = $registration->order?->discount_code;
 
         return $data;
     }
@@ -348,6 +350,12 @@ class EventRegistrationEditor
                         }
                     }
                 }
+            }
+            // Seating: someone now joining online gives up their seat; someone now coming gets one.
+            try {
+                app(EventSeating::class)->sync($registration->setRelation('event', $event));
+            } catch (\DomainException $e) {
+                throw ValidationException::withMessages(['attend_mode' => $e->getMessage()]);
             }
         });
 

@@ -5,6 +5,7 @@ namespace Iquesters\Event;
 use Iquesters\Foundation\Support\PublicSite;
 use Illuminate\Support\Facades\Event as Events;
 use Iquesters\Commerce\Events\OrderStatusChanged;
+use Iquesters\Event\Support\EventMoneyHold;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Foundation\System\Providers\BaseServiceProvider;
 
@@ -41,7 +42,7 @@ class EventServiceProvider extends BaseServiceProvider
 
         // The pay page's "Change registration" (before going on to pay): back to the event page, the change form open.
         if (class_exists(\Iquesters\Payment\Support\OrderChangeLinks::class)) {
-            \Iquesters\Payment\Support\OrderChangeLinks::register('event_registration', function ($order) {
+            \Iquesters\Payment\Support\OrderChangeLinks::register(\Iquesters\Event\Models\EventRegistration::ORDER_REF, function ($order) {
                 $registration = \Iquesters\Event\Models\EventRegistration::query()->with('event:id,uid')->find($order->ref_id);
 
                 return $registration?->event ? PublicSite::route('events.show', ['uid' => $registration->event->uid, 'change' => 1]).'#change-registration' : null;
@@ -51,6 +52,12 @@ class EventServiceProvider extends BaseServiceProvider
         // A paid registration follows its order: under review, confirmed (paid), back to awaiting payment (rejected), cancelled.
         if (class_exists(OrderStatusChanged::class)) {
             Events::listen(OrderStatusChanged::class, fn (OrderStatusChanged $e) => EventPaidRegistrar::syncFromOrder($e->order));
+        }
+
+        // Its orders' online money is held until the event is over (payment module, if installed).
+        // Looked for here: without that module the class itself can't be loaded.
+        if (interface_exists(\Iquesters\Payment\Contracts\MoneyHold::class)) {
+            EventMoneyHold::register($this->app);
         }
 
         // The organisation's public page (/o/{uid}): its public events: Upcoming and Past tabs (up to 6 each).
@@ -86,6 +93,9 @@ class EventServiceProvider extends BaseServiceProvider
             };
             \Iquesters\Commerce\Models\Product::saved($resync);
             \Iquesters\Commerce\Models\Product::deleted($resync);
+            // A code for its tickets (free pass, money off): the form asks for one, or no more.
+            \Iquesters\Commerce\Models\ProductDiscount::saved($resync);
+            \Iquesters\Commerce\Models\ProductDiscount::deleted($resync);
             // A bundle's items are saved after the bundle (e.g. a ticket + a membership): rebuild then too.
             if (class_exists(\Iquesters\Commerce\Models\ProductBundleItem::class)) {
                 $byItem = fn ($item) => ($bundle = \Iquesters\Commerce\Models\Product::query()->find($item->bundle_id)) ? $resync($bundle) : null;

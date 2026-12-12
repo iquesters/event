@@ -14,9 +14,12 @@
 
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
         <a href="{{ route('events.manage.edit', $event->uid) }}" class="small text-decoration-none"><i class="fas fa-fw fa-arrow-left"></i> {{ $event->title }}</a>
-        <div class="d-flex gap-2">
+        <div class="d-flex flex-wrap gap-2">
             @if ($addFormId)
                 <a href="#add-attendee" class="btn btn-sm btn-outline-primary" data-bs-toggle="collapse" role="button" aria-expanded="false" aria-controls="add-attendee"><i class="fas fa-fw fa-user-plus"></i> Add attendee</a>
+            @endif
+            @if ($event->is_paid)
+                <a href="{{ route('events.manage.codes', $event->uid) }}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-ticket"></i> Free passes and codes</a>
             @endif
             <a href="{{ route('events.manage.check-in', $event->uid) }}" class="btn btn-sm btn-primary"><i class="fas fa-fw fa-qrcode"></i> Check-in</a>
             <a href="{{ route('events.manage.export', $event->uid) }}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-download"></i> Download CSV</a>

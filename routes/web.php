@@ -6,6 +6,9 @@ use Iquesters\Event\Http\Controllers\EventFeedbackController;
 use Iquesters\Event\Http\Controllers\EventFeedbackManageController;
 use Iquesters\Event\Http\Controllers\EventManageController;
 use Iquesters\Event\Http\Controllers\EventCheckInController;
+use Iquesters\Event\Http\Controllers\EventCodeController;
+use Iquesters\Event\Http\Controllers\EventScreenController;
+use Iquesters\Event\Http\Controllers\EventVenueController;
 use Iquesters\Event\Http\Controllers\ExploreEventController;
 use Iquesters\Event\Http\Controllers\PublicEventController;
 use Iquesters\Foundation\Support\Uid;
@@ -18,6 +21,9 @@ Route::middleware('web')->group(function () use ($ulid) {
     Route::get('e/{key}', [PublicEventController::class, 'show'])->where('key', '[A-Za-z0-9-]+')->middleware('public.pages:event')->name('events.public');
     // The events anyone may find (public ones; signed in, also their organisations' members-only ones).
     Route::get('explore/events', [ExploreEventController::class, 'index'])->middleware('public.pages:event')->name('events.explore');
+    // An event's screen for the hall (Screens): no sign-in, its address is its key.
+    Route::get('screen/{key}', [EventScreenController::class, 'show'])->where('key', '[A-Za-z0-9]{32}')->name('events.screen');
+    Route::get('screen/{key}/data', [EventScreenController::class, 'data'])->where('key', '[A-Za-z0-9]{32}')->middleware('throttle:30,1')->name('events.screen.data');
 
     Route::middleware('auth')->group(function () use ($ulid) {
         // Super-admins and organisation admins; the controller limits them to their organisations.
@@ -52,6 +58,31 @@ Route::middleware('web')->group(function () use ($ulid) {
             Route::post('/registrations/{uid}/unlock', [EventManageController::class, 'unlockRegistration'])->where('uid', $ulid)->name('registrations.unlock');
             // Correct a registration's details (names, mobiles, meals, a member's details): any time.
             Route::put('/registrations/{uid}', [EventManageController::class, 'updateRegistration'])->where('uid', $ulid)->name('registrations.update');
+
+            // Paid events: free passes and discount codes (generic table event-codes; forms event-code-add, event-code).
+            Route::get('/{uid}/codes', [EventCodeController::class, 'index'])->where('uid', $ulid)->name('codes');
+            Route::get('/{uid}/codes/tickets', [EventCodeController::class, 'tickets'])->where('uid', $ulid)->name('codes.tickets');
+            Route::get('/{uid}/codes/data', [EventCodeController::class, 'data'])->where('uid', $ulid)->name('codes.data');
+            Route::get('/{uid}/codes/data/{code}', [EventCodeController::class, 'record'])->where(['uid' => $ulid, 'code' => $ulid])->name('codes.record');
+            Route::post('/{uid}/codes', [EventCodeController::class, 'store'])->where('uid', $ulid)->name('codes.store');
+            Route::put('/codes/{uid}', [EventCodeController::class, 'update'])->where('uid', $ulid)->name('codes.update');
+
+            // Venue and seating: saved venues (generic table event-venues; form event-venue), the event form's options, an event's seats.
+            Route::get('/venues', [EventVenueController::class, 'index'])->name('venues');
+            Route::get('/venues/data', [EventVenueController::class, 'data'])->name('venues.data');
+            Route::get('/venues/data/{uid}', [EventVenueController::class, 'record'])->where('uid', $ulid)->name('venues.record');
+            Route::post('/venues', [EventVenueController::class, 'store'])->name('venues.store');
+            Route::put('/venues/{uid}', [EventVenueController::class, 'update'])->where('uid', $ulid)->name('venues.update');
+            Route::get('/options/venues', [EventVenueController::class, 'venueOptions'])->name('options.venues');
+            Route::get('/options/zones', [EventVenueController::class, 'zoneOptions'])->name('options.zones');
+            Route::get('/{uid}/seats', [EventVenueController::class, 'seats'])->where('uid', $ulid)->name('seats');
+
+            // Screens: the screen's settings, the feedback wall (generic table event-wall; form event-wall-post).
+            Route::get('/{uid}/screen', [EventScreenController::class, 'manage'])->where('uid', $ulid)->name('screen');
+            Route::put('/{uid}/screen', [EventScreenController::class, 'save'])->where('uid', $ulid)->name('screen.save');
+            Route::get('/{uid}/screen/wall', [EventScreenController::class, 'wall'])->where('uid', $ulid)->name('screen.wall');
+            Route::get('/{uid}/screen/wall/{post}', [EventScreenController::class, 'wallRecord'])->where(['uid' => $ulid, 'post' => $ulid])->name('screen.wall.record');
+            Route::put('/screen/posts/{uid}', [EventScreenController::class, 'savePost'])->where('uid', $ulid)->name('screen.post');
 
             // Feedback: the questions, the results (and CSV), the QR poster.
             Route::get('/{uid}/feedback', [EventFeedbackManageController::class, 'results'])->where('uid', $ulid)->name('feedback.results');

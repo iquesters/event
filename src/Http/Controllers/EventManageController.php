@@ -12,11 +12,16 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
+use Iquesters\Commerce\Support\EarlyBird;
 use Iquesters\Commerce\Support\OrderException;
+use Iquesters\Commerce\Support\PricePhase;
 use Iquesters\Event\Enums\Module;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventPlace;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Models\EventVenue;
 use Iquesters\Event\Support\EventAccess;
+use Iquesters\Event\Support\EventFeatures;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventTables;
 use Iquesters\Event\Support\EventRegistrationEditor;
@@ -124,6 +129,8 @@ class EventManageController extends Controller
     {
         $validated = $this->validated($request);
         [$data, $paid] = $this->splitPaid($validated, null);
+        $data['features'] = EventFeatures::fromInput($request->input('features', []));
+        [$data['venue_id'], $validated['tickets']] = $this->seating($data, $validated['tickets'] ?? [], null);
         $event = Event::create($data + ['paid_settings' => $paid, 'created_by' => $request->user()->id, 'updated_by' => $request->user()->id]);
         $this->saveCover($event, $request);
         $this->afterSave($event, (int) $request->user()->id, $validated['tickets'] ?? []);
@@ -137,6 +144,8 @@ class EventManageController extends Controller
         $event = $this->find($request, $uid);
         $validated = $this->validated($request);
         [$data, $paid] = $this->splitPaid($validated, $event);
+        $data['features'] = EventFeatures::fromInput($request->input('features', []), $event);
+        [$data['venue_id'], $validated['tickets']] = $this->seating($data, $validated['tickets'] ?? [], $event);
         $event->update($data + ['paid_settings' => $paid, 'updated_by' => $request->user()->id]);
         $this->saveCover($event, $request);
         $this->afterSave($event, (int) $request->user()->id, $validated['tickets'] ?? []);
@@ -170,7 +179,7 @@ class EventManageController extends Controller
         if ($event->is_paid) {
             EventForms::syncPaid($event->loadMissing('organisation'));
         }
-        $registrations = $event->registrations()->with(['user:id,name,email', 'order:id,uid,reference,total,currency,status,payment_started_at'])->orderBy('created_at')->get();
+        $registrations = $event->registrations()->with(['user:id,name,email', 'order:id,uid,reference,total,discount_total,discount_code,currency,status,payment_started_at'])->orderBy('created_at')->get();
         $active = $registrations->filter->isActive();
         $confirmed = $registrations->where('status', EventRegistration::STATUS_REGISTERED);
         $count = fn ($rows, string $field) => $event->is_paid ? (int) $rows->sum($field) : null;
@@ -211,10 +220,10 @@ class EventManageController extends Controller
 
         try {
             $registration = $this->paid->register($event, $data, $request->user(), ['admin' => true, 'by' => (int) $request->user()->id]);
-        } catch (\DomainException $e) {
-            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         } catch (OrderException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage(), 'errors' => $e->errors], 422);
+        } catch (\DomainException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
 
         $order = $registration->order;
@@ -231,7 +240,7 @@ class EventManageController extends Controller
     public function attendeesData(Request $request, string $uid): JsonResponse
     {
         $event = $this->find($request, $uid);
-        $query = $event->registrations()->with(['user:id,name,email', 'order:id,uid,reference,total,currency,status,payment_started_at']);
+        $query = $event->registrations()->with(['user:id,name,email', 'order:id,uid,reference,total,discount_total,discount_code,currency,status,payment_started_at']);
         if ($search = trim((string) $request->query('search', ''))) {
             $like = '%'.addcslashes($search, '%_\\').'%';
             $query->where(fn ($q) => $q->where('name', 'like', $like)->orWhere('email', 'like', $like)->orWhere('phone', 'like', $like)
@@ -275,7 +284,7 @@ class EventManageController extends Controller
     public function attendeeRecord(Request $request, string $uid, string $registration): JsonResponse
     {
         $event = $this->find($request, $uid);
-        $row = $event->registrations()->with(['user:id,name,email', 'order:id,uid,reference,total,currency,status,payment_started_at'])->where('uid', $registration)->firstOrFail();
+        $row = $event->registrations()->with(['user:id,name,email', 'order:id,uid,reference,total,discount_total,discount_code,currency,status,payment_started_at'])->where('uid', $registration)->firstOrFail();
 
         return ApiResponse::success($this->attendeeRow($event, $row));
     }
@@ -320,6 +329,8 @@ class EventManageController extends Controller
             'attend_label' => $r->attendLabel(),
             'total_label' => $order ? $money($order->total) : null,
             'donation_label' => (float) $r->donation > 0 ? 'Donation '.$money($r->donation) : null,
+            // A free pass, or money off.
+            'code_label' => $order?->discount_code ? ($order->isComplimentary() ? 'Free pass' : 'Code').' '.$order->discount_code : null,
             'status' => $r->status,
             'status_label' => $r->statusLabel(),
             'status_tone' => self::STATUS_TONES[$r->status] ?? 'secondary',
@@ -413,7 +424,7 @@ class EventManageController extends Controller
     public function export(Request $request, string $uid): StreamedResponse
     {
         $event = $this->find($request, $uid);
-        $registrations = $event->registrations()->with(['user:id,name,email', 'order:id,reference,total,status'])
+        $registrations = $event->registrations()->with(['user:id,name,email', 'order:id,reference,total,discount_code,status'])
             ->whereIn('status', EventRegistration::ACTIVE_STATUSES)->orderBy('created_at')->get();
 
         return response()->streamDownload(function () use ($event, $registrations) {
@@ -437,7 +448,7 @@ class EventManageController extends Controller
             }
 
             // Paid: one row per person (the caterer's and the desk's list).
-            fputcsv($out, ['Reference', 'Status', 'Person', 'Registrant / guest', 'Relation', 'Attending', 'Gender', 'Age', EventWords::t('Ticket'), 'Meal', 'With membership', 'Email', 'Mobile', 'Registered by', 'Order total', 'Registered at'], ',', '"', '');
+            fputcsv($out, ['Reference', 'Status', 'Person', 'Registrant / guest', 'Relation', 'Attending', 'Gender', 'Age', EventWords::t('Ticket'), 'Meal', 'With membership', 'Email', 'Mobile', 'Registered by', 'Order total', 'Registered at', 'Code'], ',', '"', '');
             foreach ($registrations as $registration) {
                 foreach ((array) $registration->people as $person) {
                     fputcsv($out, [
@@ -458,6 +469,7 @@ class EventManageController extends Controller
                         $registration->displayName(),
                         $registration->order?->total,
                         \Iquesters\Foundation\Support\LocalTime::format($registration->created_at, 'Y-m-d H:i'),
+                        $registration->order?->discount_code,
                     ], ',', '"', '');
                 }
             }
@@ -527,6 +539,8 @@ class EventManageController extends Controller
             'visibility' => $event->visibility,
             'status' => $event->status,
             'status_label' => $event->statusLabel(),
+            'features' => EventFeatures::of($event),
+            'venue_id' => $event->venue_id,
             'registration_open' => $event->registration_open,
             'capacity' => $event->capacity,
             'registration_closes_at' => $event->inputTime('registration_closes_at'),
@@ -548,6 +562,8 @@ class EventManageController extends Controller
                 'for' => $t['for'] ?? 'everyone',
                 'attend' => $t['attend'] ?? 'both',
                 'admin_only' => (bool) ($t['admin_only'] ?? false),
+                ...EarlyBird::toInput(PricePhase::fromArray($t['early'] ?? null)),
+                'zone' => $t['zone'] ?? null,
             ])->values()->all(),
         ];
     }
@@ -596,6 +612,13 @@ class EventManageController extends Controller
             'ask_donation' => ['nullable', 'boolean'],
             'with_membership' => ['nullable', 'boolean'],
             'tickets.*.admin_only' => ['nullable', 'boolean'],
+            ...EarlyBird::rules('tickets.*.'),
+            // Venue and seating: the saved venue, and the zone each ticket is for.
+            'venue_id' => ['nullable', 'integer'],
+            'tickets.*.zone' => ['nullable', 'string', 'max:40'],
+            // The feature packs (Choose features); only built packs are kept (EventFeatures::fromInput).
+            'features' => ['nullable', 'array', 'max:20'],
+            'features.*' => ['string', 'max:40'],
         ], [
             'tickets.required_if_accepted' => EventWords::t('Add at least one ticket with its price.'),
             'tickets.*.name.required' => EventWords::t('Name the ticket (e.g. Standard).'),
@@ -609,6 +632,12 @@ class EventManageController extends Controller
             'organisation_id.in' => "You don't manage that organisation.",
             'visibility.in' => 'Public events are switched off for this app.',
         ]);
+
+        $problems = collect($data['tickets'] ?? [])->flatMap(fn (array $t, int $i) => collect(EarlyBird::problems($t, (float) $t['price']))
+            ->mapWithKeys(fn (string $message, string $field) => ["tickets.{$i}.{$field}" => $message]));
+        if ($problems->isNotEmpty()) {
+            throw ValidationException::withMessages($problems->all());
+        }
 
         foreach (['registration_open', 'feedback_enabled', 'feedback_anonymous', 'is_paid'] as $flag) {
             $data[$flag] = $request->boolean($flag);
@@ -660,9 +689,47 @@ class EventManageController extends Controller
         if (array_key_exists('with_membership', $data)) {
             $settings['with_membership'] = filter_var($data['with_membership'], FILTER_VALIDATE_BOOLEAN);
         }
-        unset($data['tickets'], $data['child_age'], $data['ask_donation'], $data['with_membership']);
+        unset($data['tickets'], $data['child_age'], $data['ask_donation'], $data['with_membership'], $data['features']);
 
         return [$data, $settings];
+    }
+
+    /**
+     * Venue and seating: the venue (only with the pack ticked, at an in-person
+     * event; one of the organisation's), and each ticket's zone (of that venue).
+     * Once people have seats, the venue stays.
+     *
+     * @return array{0: ?int, 1: array} [venue id, the tickets]
+     */
+    private function seating(array $data, array $tickets, ?Event $event): array
+    {
+        $on = in_array(EventFeatures::VENUE, $data['features'] ?? [], true) && ($data['location_type'] ?? null) !== Event::LOCATION_ONLINE;
+        $id = $on && ! empty($data['venue_id']) ? (int) $data['venue_id'] : null;
+        $venue = $id ? EventVenue::query()->with('zones')->whereKey($id)->where('organisation_id', $data['organisation_id'])->first() : null;
+        if ($id && ! $venue) {
+            throw ValidationException::withMessages(['venue_id' => 'Choose a venue of this organisation.']);
+        }
+        if ($event && $event->venue_id && (int) $event->venue_id !== $id
+            && EventPlace::query()->where('event_id', $event->id)->whereNotNull('registration_id')->exists()) {
+            throw ValidationException::withMessages(['venue_id' => 'People have seats at '.($event->seatingVenue?->name ?? 'the venue').': it can\'t change now.']);
+        }
+        $zones = $venue ? $venue->zones->pluck('uid')->all() : [];
+        $errors = [];
+        foreach ($tickets as $i => &$ticket) {
+            $zone = $ticket['zone'] ?? null;
+            if ($zone && ! in_array($zone, $zones, true)) {
+                if ($venue) {
+                    $errors["tickets.{$i}.zone"] = "That zone isn't in {$venue->name}.";
+                }
+                $ticket['zone'] = null; // no seating: no zones
+            }
+        }
+        unset($ticket);
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        return [$venue?->id, $tickets];
     }
 
     /** @return int[] the organisations shown: the one worked in, if any, else all managed */

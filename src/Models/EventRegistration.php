@@ -23,6 +23,9 @@ class EventRegistration extends Model
 
     public const STATUS_CANCELLED = 'cancelled';
 
+    /** What its order's ref_type says (ref_id: the registration). */
+    public const ORDER_REF = 'event_registration';
+
     /** Holding places. */
     public const ACTIVE_STATUSES = [self::STATUS_REGISTERED, self::STATUS_AWAITING_PAYMENT, self::STATUS_UNDER_REVIEW];
 
@@ -112,6 +115,12 @@ class EventRegistration extends Model
     {
         static::creating(function (self $registration) {
             $registration->uid ??= Uid::make();
+        });
+        // Cancelled: its seats are free for others.
+        static::updated(function (self $registration) {
+            if ($registration->wasChanged('status') && $registration->status === self::STATUS_CANCELLED) {
+                \Iquesters\Event\Services\EventSeating::releaseAll([(int) $registration->id]);
+            }
         });
     }
 

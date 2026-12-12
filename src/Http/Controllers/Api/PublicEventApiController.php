@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventWords;
 use Iquesters\Event\Support\PublicEvents;
@@ -93,9 +94,15 @@ class PublicEventApiController extends Controller
             'capacity' => $event->capacity,
             'seats_left' => $event->seatsLeft(),
             'registration_closes_at' => $event->registration_closes_at?->copy()->utc()->format('Y-m-d\TH:i:s\Z'),
+            // Venue and seating: people choose their seats (GET .../seats is the map).
+            'seating' => $seating = app(EventSeating::class)->isOn($event),
+            'venue' => $seating ? ['name' => $event->seatingVenue?->name, 'address' => $event->seatingVenue?->address, 'city' => $event->seatingVenue?->city] : null,
             'tickets' => $event->is_paid ? array_values(array_map(fn (array $t) => [
                 'name' => $t['name'],
                 'price' => (float) $t['price'],
+                // Early bird: its price later, and until when ("Early bird until …, then ₹600").
+                'regular_price' => (float) $t['regular_price'],
+                'price_note' => $t['price_note'],
                 'left' => $t['left'],
             ], $this->prices($event))) : [],
             // Approved ("going"), and paid but the payment still being checked ("interested"), guests included.
@@ -108,6 +115,23 @@ class PublicEventApiController extends Controller
             // Registering happens on the website for now (members' page, with ?register=1).
             'register_url' => PublicSite::route('events.show', ['uid' => $event->uid, 'register' => 1]),
         ], 'Event.');
+    }
+
+    /**
+     * Venue and seating: the seat map, GET /api/event/v1/public/events/{uid}/seats.
+     * Each zone (its gate, tickets, places left) and, numbered, its rows with the
+     * seats taken or kept back; signed in, the viewer's own are under "mine".
+     */
+    public function seats(Request $request, string $uid): JsonResponse
+    {
+        $viewer = $this->viewer($request);
+        $event = PublicEvents::find($viewer, $uid);
+        $seating = app(EventSeating::class);
+        if (! $event || ! $seating->isOn($event)) {
+            return ApiResponse::notFound('This event has no seat map.');
+        }
+
+        return ApiResponse::success($seating->map($event, $viewer ? (int) $viewer->getAuthIdentifier() : null), 'Seats.');
     }
 
     /** The website's session, else an app's Bearer token, else no one. */

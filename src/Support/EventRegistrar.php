@@ -6,6 +6,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\DB;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Services\EventSeating;
 
 /**
  * Registering and cancelling, with the capacity checked under a lock so two
@@ -13,6 +14,8 @@ use Iquesters\Event\Models\EventRegistration;
  */
 class EventRegistrar
 {
+    public function __construct(private EventSeating $seating) {}
+
     /**
      * @throws \DomainException with a message for the person
      */
@@ -50,19 +53,24 @@ class EventRegistrar
 
             $values = ['status' => EventRegistration::STATUS_REGISTERED, 'guests' => $guests, 'note' => $note ? mb_substr(trim($note), 0, 500) : null];
 
-            return $existing
+            $registration = $existing
                 ? tap($existing)->update($values)
                 : EventRegistration::create($values + ['event_id' => $event->id, 'user_id' => $user->getAuthIdentifier()]);
+            // Seating: the best seats left, together (no seats left: not registered).
+            $this->seating->sync($registration->setRelation('event', $event));
+
+            return $registration;
         });
     }
 
     public function cancel(Authenticatable $user, Event $event): void
     {
-        EventRegistration::query()
+        $registrations = EventRegistration::query()
             ->where('event_id', $event->id)
             ->where('user_id', $user->getAuthIdentifier())
-            ->where('status', EventRegistration::STATUS_REGISTERED)
-            ->update(['status' => EventRegistration::STATUS_CANCELLED]);
+            ->where('status', EventRegistration::STATUS_REGISTERED);
+        EventSeating::releaseAll((clone $registrations)->pluck('id')->all());
+        $registrations->update(['status' => EventRegistration::STATUS_CANCELLED]);
     }
 
     /** Their registration holding places (confirmed, or a paid one waiting for payment). */

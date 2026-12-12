@@ -168,7 +168,7 @@ class MyRegistrationActionsApiController extends Controller
         }
 
         try {
-            $this->feedback->submit($request->user(), $event, $answers, $request->boolean('anonymous'));
+            $this->feedback->submit($request->user(), $event, $answers, $request->boolean('anonymous'), $request->boolean('wall'));
         } catch (\DomainException $e) {
             return ApiResponse::validationError([], $e->getMessage());
         } catch (ValidationException $e) {

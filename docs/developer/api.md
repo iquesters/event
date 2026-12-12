@@ -42,12 +42,22 @@ A registration:
 - Someone else's registration answers 404.
 - `pass_code` is the registration's uid. The organisers scan it on the website's check-in page (*Attendees → Check-in*); then `checked_in_at` is set.
 
+## Seats (Venue and seating)
+
+When an event has seating, `GET /public/events/{uid}` says `seating: true` and gives `venue` (name, address, city).
+
+- `GET /public/events/{uid}/seats`: the seat map. `hold_minutes`, and `zones` front first: `uid`, `name`, `gate`, `color`, `numbered`, `capacity`, `left`, `tickets` (name, price: a seat here is that ticket). Numbered zones add `aisles` (an aisle after these seat numbers) and `rows` (`label`, `count`, `taken`, `blocked`, `mine`); open zones add `mine` (places the viewer keeps). Signed in, the viewer's own seats are under `mine`, not `taken`.
+- `POST /me/events/{uid}/seats/hold` `{ seats: [keys] }`: keeps those seats for `hold_minutes` (the viewer's earlier ones go back; `[]` lets them all go). Answers `held`, `taken` (someone else has them) and `until`.
+- A seat's key is `{zone uid}/{row}/{number}` (`…/A/12`); an open zone's place is the zone's uid, once per place.
+- `quote` and `register` take `seats: [keys]`, one for each person coming in person, in order (the registrant, then the guests); each person's ticket comes from their seat's zone. Without `seats`, the best seats left are given. A seat taken meanwhile is refused with a message.
+- `GET /me/registrations/{uid}`: each person has `seat` ("Stalls A12") and `gate`.
+
 ## Registering from the app (sign-in needed)
 
 | | |
 |---|---|
 | `GET /me/events/{uid}/registration` | `{kind: free\|paid, may_register, reason, registration, form: {fields, submit_label}, values}`. `form.fields` is the website's form schema (sections, text, select, radio, checkbox, repeater; `showWhen` / `requiredWhen`); `values` its prefill. When `may_register` is false, `reason` says why and `registration` is the one they have. |
-| `POST /me/events/{uid}/quote` | Paid only: the filled form in, `{total, lines}` out. 60 a minute. |
+| `POST /me/events/{uid}/quote` | Paid only: the filled form in, `{lines, donation, discount, code, total}` out. A line: `who`, `ticket`, `price`, `discount` (what a code takes off it). `code`: null, or `{code, ok, message}` for the code typed in. 60 a minute. |
 | `POST /me/events/{uid}/register` | The filled form (only the fields shown). Answers `registration` (`uid`, `status`, `status_label`, `order_uid`, `to_pay`); for a paid event, pay `order_uid` through the payment API. A 422 has `errors` keyed by field (`guests.0.relation`). 10 a minute. |
 
 ## The viewer on event cards

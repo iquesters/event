@@ -34,7 +34,8 @@
                             {{-- The tickets people pick (made on the event, priced in commerce). --}}
                             @foreach ($prices as $ticket)
                                 <li class="py-1">
-                                    <div class="d-flex justify-content-between gap-2"><span>{{ $ticket['name'] }}</span><span class="fw-semibold text-nowrap">{{ $ticket['price'] > 0 ? $money($ticket['price']) : 'Free' }}</span></div>
+                                    <div class="d-flex justify-content-between gap-2"><span>{{ $ticket['name'] }}</span><span class="fw-semibold text-nowrap">@if ($ticket['price'] < $ticket['regular_price'])<s class="fw-normal text-muted">{{ $money($ticket['regular_price']) }}</s> @endif{{ $ticket['price'] > 0 ? $money($ticket['price']) : 'Free' }}</span></div>
+                                    @if ($ticket['price_note'])<div class="text-success-emphasis"><i class="fas fa-fw fa-tag"></i> {{ $ticket['price_note'] }}</div>@endif
                                     @if ($ticket['left'] !== null)<div class="fw-semibold {{ $ticket['left'] === 0 ? 'text-danger' : 'text-muted' }}">{{ $ticket['left'] === 0 ? 'Sold out' : $ticket['left'].' left' }}</div>@endif
                                     @if ($ticket['includes'])<div class="text-muted">Includes {{ $ticket['includes'] }}</div>@endif
                                     @include('event::partials.ticket-membership', ['ticket' => $ticket, 'event' => $event, 'money' => $money])
@@ -55,6 +56,8 @@
                             @endif
                             @if ($registration->guests) · {{ 1 + $registration->guests }} people @endif
                             @if ($registration->attendLabel()) · {{ $registration->attendLabel() }} @endif
+                            {{-- Venue and seating: their seats and entrance. --}}
+                            @if (! empty($seats))<div class="mt-1"><i class="fas fa-fw fa-chair"></i> {{ count($seats) > 1 ? 'Your seats' : 'Your seat' }}: {{ implode(', ', $seats) }}</div>@endif
                             {{-- Joining online and confirmed: their link. --}}
                             @if ($registration->status === $R::STATUS_REGISTERED && $event->isHybrid() && $registration->anyOnline() && $event->online_url)
                                 <div class="mt-1"><i class="fas fa-fw fa-video"></i> <a href="{{ $event->online_url }}" target="_blank" rel="noopener nofollow">Join online</a></div>
@@ -223,6 +226,14 @@
                     if (mine !== seq || !json?.data) return;
                     const q = json.data;
                     linesEl.replaceChildren(...q.lines.map(l => row(l.who + (l.ticket ? ' · ' + l.ticket : ''), l.price === null ? @json(\Iquesters\Event\Support\EventWords::t('Choose a ticket')) : (l.price > 0 ? money(l.price) : 'Free'), l.price === null)));
+                    if (q.code) {
+                        // A free pass or discount code: what it takes off, or why it can't be used.
+                        if (q.discount > 0) linesEl.append(row('Code ' + q.code.code, '−' + money(q.discount)));
+                        const said = document.createElement('div');
+                        said.className = q.code.ok ? 'text-success' : 'text-danger';
+                        said.textContent = q.code.message;
+                        linesEl.append(said);
+                    }
                     if (q.donation > 0) {
                         // Their gift, thanked right away.
                         const gift = row('Your donation', money(q.donation));

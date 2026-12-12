@@ -13,9 +13,10 @@ class EventFeedbackResponse extends Model
 {
     protected $table = 'event_feedback_responses';
 
-    protected $fillable = ['uid', 'event_id', 'user_id', 'anonymous'];
+    // wall: they agreed to show their comment on the event's screen; wall_status: waiting | shown | hidden.
+    protected $fillable = ['uid', 'event_id', 'user_id', 'anonymous', 'wall', 'wall_status'];
 
-    protected $casts = ['anonymous' => 'boolean'];
+    protected $casts = ['anonymous' => 'boolean', 'wall' => 'boolean'];
 
     protected static function booted(): void
     {
