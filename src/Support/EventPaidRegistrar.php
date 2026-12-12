@@ -16,6 +16,8 @@ use Illuminate\Validation\ValidationException;
 use Iquesters\Event\Contracts\MembershipDetails;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Models\EventSessionReservation;
+use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
 use Iquesters\Foundation\Support\UserModel;
 use Iquesters\Foundation\System\Traits\Loggable;
@@ -40,7 +42,7 @@ class EventPaidRegistrar
 
     public const MAX_PEOPLE = 15;
 
-    public function __construct(private OrderService $orders, private DiscountCodes $codes, private EventSeating $seating) {}
+    public function __construct(private OrderService $orders, private DiscountCodes $codes, private EventSeating $seating, private EventSchedule $schedule) {}
 
     /** Validation rules of the registration form (registrant, guests, donation, terms). */
     public static function rules(Event $event, bool $admin = false): array
@@ -108,6 +110,9 @@ class EventPaidRegistrar
             'seats.*' => ['nullable', 'string', 'max:80'],
             // A free pass or discount code (commerce checks it).
             'code' => ['nullable', 'string', 'max:40'],
+            // Schedule: "Which days will you come?" (day uids; EventSchedule::chosenDays checks them).
+            'days' => ['nullable', 'array', 'max:'.EventSchedule::MAX_DAYS],
+            'days.*' => ['nullable', 'string', 'max:40'],
             'note' => ['nullable', 'string', 'max:500'],
         ];
     }
@@ -267,6 +272,8 @@ class EventPaidRegistrar
                 'non_veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'non_veg')),
                 'donation' => self::donationAmount($event, $data),
                 'people' => $people,
+                // Schedule: the days they come (each with room for them); null: every day.
+                'days' => $this->schedule->chosenDays($event, $data['days'] ?? null, $event->isOnline() ? 0 : $coming, $existing, $admin),
                 'note' => isset($data['note']) ? mb_substr(trim((string) $data['note']), 0, 500) : null,
                 'source' => $admin ? 'admin' : 'self',
                 'terms_accepted_at' => $admin ? null : now(),
@@ -366,6 +373,11 @@ class EventPaidRegistrar
                 throw new \DomainException($left === 1 ? "Only 1 place is left{$where}." : "Only {$left} places are left{$where}.");
             }
 
+            // Schedule: the days they come, as chosen now (not on the form: as before).
+            $days = array_key_exists('days', $data)
+                ? $this->schedule->chosenDays($event, $data['days'], $event->isOnline() ? 0 : $coming, $registration)
+                : $registration->days;
+
             $items = $this->items($event, $registration, $people, false, $userId, self::donationAmount($event, $data), $mode);
             // Seats: as chosen now, else each person keeps theirs (a new guest gets the best left).
             $this->seating->take($event, $registration, $people, $userId);
@@ -391,6 +403,7 @@ class EventPaidRegistrar
                 'non_veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'non_veg')),
                 'donation' => self::donationAmount($event, $data),
                 'people' => self::kept($people),
+                'days' => $days,
                 'status' => self::statusFor($order->status) ?? EventRegistration::STATUS_AWAITING_PAYMENT,
                 'edit_history' => [...(array) $registration->edit_history, [
                     'at' => now()->toIso8601String(),
@@ -404,6 +417,9 @@ class EventPaidRegistrar
                 ]],
             ]);
         });
+
+        // Schedule: fewer people now, so no more seats reserved at a session than they are.
+        EventSessionReservation::query()->where('registration_id', $registration->id)->where('seats', '>', count($people))->update(['seats' => count($people)]);
 
         static::logInfo('Paid registration changed', ['event' => $event->uid, 'registration' => $registration->uid, 'people' => count($people)]);
 

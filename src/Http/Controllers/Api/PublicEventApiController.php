@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventWords;
@@ -97,6 +98,8 @@ class PublicEventApiController extends Controller
             // Venue and seating: people choose their seats (GET .../seats is the map).
             'seating' => $seating = app(EventSeating::class)->isOn($event),
             'venue' => $seating ? ['name' => $event->seatingVenue?->name, 'address' => $event->seatingVenue?->address, 'city' => $event->seatingVenue?->city] : null,
+            // Schedule: the days, each with its sessions; signed in, the viewer's days and seats (null: no schedule).
+            'schedule' => app(EventSchedule::class)->payload($event, $registration?->setRelation('event', $event)),
             'tickets' => $event->is_paid ? array_values(array_map(fn (array $t) => [
                 'name' => $t['name'],
                 'price' => (float) $t['price'],

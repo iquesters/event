@@ -4,6 +4,7 @@ namespace Iquesters\Event\Http\Controllers\Api;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Validator;
 use Iquesters\Commerce\Support\OrderException;
@@ -43,7 +44,7 @@ class RegisterApiController extends Controller
         }
 
         $registration = $this->registrar->registrationOf($user, $event);
-        $form = $event->is_paid ? EventForms::paidRegistration($event, false) : EventForms::registration();
+        $form = $event->is_paid ? EventForms::paidRegistration($event, false) : EventForms::registration($event);
         $closed = $event->registrationClosedReason();
 
         return ApiResponse::success([
@@ -105,15 +106,21 @@ class RegisterApiController extends Controller
                 $validator = Validator::make($request->all(), [
                     'guests' => ['nullable', 'integer', 'min:0', 'max:'.EventRegistration::MAX_GUESTS],
                     'note' => ['nullable', 'string', 'max:500'],
+                    // Schedule: the days they come (when the event asks).
+                    'days' => ['nullable', 'array'],
+                    'days.*' => ['nullable', 'string', 'max:40'],
                 ]);
                 if ($validator->fails()) {
                     return ApiResponse::validationError($validator->errors()->toArray(), $validator->errors()->first());
                 }
-                $registration = $this->registrar->register($user, $event, (int) ($request->input('guests') ?? 0), $request->input('note'));
+                $registration = $this->registrar->register($user, $event, (int) ($request->input('guests') ?? 0), $request->input('note'), $request->input('days'));
                 $message = "You're registered.";
             }
         } catch (OrderException $e) {
             return ApiResponse::validationError($e->errors ?? [], $e->getMessage());
+        } catch (ValidationException $e) {
+            // Schedule: a day full, or none chosen.
+            return ApiResponse::validationError($e->errors(), collect($e->errors())->flatten()->first() ?? $e->getMessage());
         } catch (\DomainException $e) {
             return ApiResponse::validationError([], $e->getMessage());
         }

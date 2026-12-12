@@ -17,6 +17,8 @@
     <div class="row g-3">
         <div class="col-12 col-lg-8">
             @include('event::partials.details', ['event' => $event, 'showOnlineLink' => $showOnlineLink ?? true])
+            {{-- Schedule: the days and sessions; reserve a seat, change the days they come. --}}
+            @include('event::partials.schedule', ['event' => $event, 'schedule' => $schedule ?? null, 'interactive' => true])
         </div>
 
         {{-- Registration --}}
@@ -113,8 +115,8 @@
                     @elseif ($event->is_paid)
                         <div class="small text-muted">Register with the form below.</div>
                     @else
-                        {{-- Form schema event-registration (guests, note). --}}
-                        @include('userinterface::components.form', ['id' => \Iquesters\Event\Support\EventForms::REGISTRATION, 'entity_uid' => $event->uid, 'formData' => json_encode(['guests' => 0])])
+                        {{-- Form schema event-registration (guests, note), or the event's own with "Which days will you come?". --}}
+                        @include('userinterface::components.form', ['id' => $registrationFormId ?? \Iquesters\Event\Support\EventForms::REGISTRATION, 'entity_uid' => $event->uid, 'formData' => json_encode(['guests' => 0])])
                     @endif
 
                     {{-- Feedback: attendees once it has started; the rating once it is over. --}}

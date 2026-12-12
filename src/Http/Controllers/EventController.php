@@ -10,6 +10,7 @@ use Illuminate\View\View;
 use Iquesters\Commerce\Support\OrderException;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Support\EventAccess;
 use Iquesters\Event\Support\EventFeedback;
@@ -69,9 +70,19 @@ class EventController extends Controller
             EventForms::syncPaid($event);
         }
 
+        $schedule = app(EventSchedule::class);
+        $active = $registration?->setRelation('event', $event);
+
         return view('event::events.show', [
             'event' => $event,
             'registration' => $registration,
+            // The free registration form (the event's own when it asks which days people come).
+            'registrationFormId' => $event->is_paid ? null : EventForms::registrationFormFor($event),
+            // Schedule: the days and sessions, the seats they reserved, and changing their days.
+            'schedule' => $schedule->payload($event, $active),
+            'mySchedule' => $active ? $schedule->mySchedule($active) : [],
+            'myDaysFormId' => $active && ! $event->isPast() ? EventForms::syncMyDays($event) : null,
+            'myDaysFormData' => $active ? ['days' => $event->days()->whereIn('id', (array) ($registration->days ?? $event->days()->pluck('id')->all()))->pluck('uid')->all()] : null,
             'paidFormId' => $event->is_paid ? EventForms::paidRegistrationSlug($event) : null,
             // Venue and seating: where each of them sits ("Stalls A12 (Gate 2)").
             'seats' => $registration ? app(EventSeating::class)->labels($registration) : [],
@@ -112,10 +123,13 @@ class EventController extends Controller
         $validated = $request->validate([
             'guests' => ['nullable', 'integer', 'min:0', 'max:'.EventRegistration::MAX_GUESTS],
             'note' => ['nullable', 'string', 'max:500'],
+            // Schedule: the days they come (when the event asks).
+            'days' => ['nullable', 'array'],
+            'days.*' => ['nullable', 'string', 'max:40'],
         ]);
 
         try {
-            $this->registrar->register($request->user(), $event, (int) ($validated['guests'] ?? 0), $validated['note'] ?? null);
+            $this->registrar->register($request->user(), $event, (int) ($validated['guests'] ?? 0), $validated['note'] ?? null, $validated['days'] ?? null);
         } catch (\DomainException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }

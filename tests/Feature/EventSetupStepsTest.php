@@ -34,8 +34,8 @@ class EventSetupStepsTest extends TestCase
 
     public function test_packs_not_built_yet_cannot_be_switched_on(): void
     {
-        // Built so far: Venue and seating, Screens. The rest say "coming soon".
-        $this->assertSame([EventFeatures::VENUE, EventFeatures::SCREENS], EventFeatures::available());
+        // Built so far: Schedule, Venue and seating, Screens. The rest say "coming soon".
+        $this->assertSame([EventFeatures::SCHEDULE, EventFeatures::VENUE, EventFeatures::SCREENS], EventFeatures::available());
         foreach (EventFeatures::options() as $option) {
             $built = in_array($option['value'], EventFeatures::available(), true);
             $this->assertSame(! $built, (bool) ($option['disabled'] ?? false), $option['value']);
@@ -51,13 +51,13 @@ class EventSetupStepsTest extends TestCase
             'venue' => 'School hall',
             'visibility' => 'members',
             'status' => 'draft',
-            'features' => ['schedule', 'not-a-pack'],
+            'features' => ['sponsors', 'not-a-pack'],
         ])->assertCreated();
 
         $event = Event::query()->latest('id')->firstOrFail();
         $this->assertSame([], $event->features);
         $this->assertTrue(EventFeatures::on($event, EventFeatures::CORE));
-        $this->assertFalse(EventFeatures::on($event, EventFeatures::SCHEDULE));
+        $this->assertFalse(EventFeatures::on($event, EventFeatures::SPONSORS));
         $this->getJson('/events/manage/data/'.$event->uid)->assertOk()->assertJsonPath('response_schema.data.features', []);
     }
 
@@ -73,7 +73,7 @@ class EventSetupStepsTest extends TestCase
         $this->assertTrue(EventFeatures::on($old, EventFeatures::CORE));
 
         // A pack saved earlier stays when the event is saved without it (it isn't offered yet).
-        $old->forceFill(['features' => [EventFeatures::SCHEDULE]])->save();
+        $old->forceFill(['features' => [EventFeatures::SPONSORS]])->save();
         $this->putJson('/events/manage/'.$old->uid, [
             'organisation_id' => $organisation->id,
             'title' => $old->title,
@@ -82,8 +82,8 @@ class EventSetupStepsTest extends TestCase
             'visibility' => 'members',
             'status' => 'draft',
         ])->assertOk();
-        $this->assertSame([EventFeatures::SCHEDULE], $old->fresh()->features);
+        $this->assertSame([EventFeatures::SPONSORS], $old->fresh()->features);
         // …but it does nothing until the pack is built.
-        $this->assertFalse(EventFeatures::on($old->fresh(), EventFeatures::SCHEDULE));
+        $this->assertFalse(EventFeatures::on($old->fresh(), EventFeatures::SPONSORS));
     }
 }

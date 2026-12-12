@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Support\PublicEvents;
 use Iquesters\Event\Support\RegistrationActions;
@@ -72,6 +73,9 @@ class MyRegistrationsApiController extends Controller
             'join_url' => $confirmed && $event->online_url && ($event->isOnline() || $registration->anyOnline()) ? $event->online_url : null,
             'maps_url' => $event->isOnline() ? null : $event->maps_url,
             'registered_at' => $registration->created_at?->copy()->utc()->format('Y-m-d\TH:i:s\Z'),
+            // Schedule: the days they chose ([]: every day) and the sessions they reserved seats at.
+            'days' => app(EventSchedule::class)->chosenLabels($registration),
+            'my_schedule' => app(EventSchedule::class)->mySchedule($registration),
             // What they may still do (the event page's buttons): /me/events/{event uid}/cancel|change|details|feedback.
             'actions' => RegistrationActions::for($request->user(), $registration->load('order')),
         ], 'Registration.');

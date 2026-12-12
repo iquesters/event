@@ -1,0 +1,234 @@
+<?php
+
+namespace Iquesters\Event\Tests\Feature;
+
+use Illuminate\Support\Carbon;
+use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventDay;
+use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Models\EventSession;
+use Iquesters\Event\Services\EventSchedule;
+use Iquesters\Event\Tests\TestCase;
+use Iquesters\Organisation\Models\Organisation;
+use Laravel\Sanctum\Sanctum;
+
+/**
+ * Days and sessions (the Schedule pack): one day per date of the event, rooms and
+ * sessions on those days, seats reserved at limited sessions, the days people come
+ * (when the event asks), and check-in per day and at a session's door.
+ */
+class EventScheduleTest extends TestCase
+{
+    private Organisation $club;
+
+    private $admin;
+
+    private Carbon $first;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->club = $this->makeOrganisation('Alpha Club');
+        $this->admin = $this->memberOf($this->club, 'admin');
+        $this->first = now()->addWeek()->startOfDay();
+    }
+
+    /** A free three-day festival with the Schedule pack: 10:00 on the first day to 18:00 on the third. */
+    private function festival(array $extra = []): Event
+    {
+        $this->actingAs($this->admin)->postJson('/events/manage', $extra + [
+            'organisation_id' => $this->club->id, 'title' => 'Book Fair', 'status' => 'published', 'visibility' => 'public',
+            'starts_at' => $this->first->copy()->setTime(10, 0)->format('Y-m-d\TH:i'),
+            'ends_at' => $this->first->copy()->addDays(2)->setTime(18, 0)->format('Y-m-d\TH:i'),
+            'venue' => 'Town Hall', 'registration_open' => true, 'features' => ['schedule'],
+        ])->assertCreated();
+        auth()->forgetGuards();
+
+        return Event::query()->latest('id')->firstOrFail();
+    }
+
+    private function at(int $day, int $hour): string
+    {
+        return $this->first->copy()->addDays($day - 1)->setTime($hour, 0)->format('Y-m-d\TH:i');
+    }
+
+    /** @return list<EventDay> */
+    private function days(Event $event): array
+    {
+        return $event->days()->get()->all();
+    }
+
+    private function addSession(Event $event, array $values): EventSession
+    {
+        $this->actingAs($this->admin)->postJson("/events/manage/{$event->uid}/sessions", $values)->assertCreated();
+        auth()->forgetGuards();
+
+        return EventSession::query()->latest('id')->firstOrFail();
+    }
+
+    private function pass(Event $event, int $guests = 0, ?array $days = null): EventRegistration
+    {
+        return $event->registrations()->create([
+            'user_id' => $this->memberOf($this->club)->id, 'status' => EventRegistration::STATUS_REGISTERED, 'guests' => $guests, 'days' => $days,
+        ])->setRelation('event', $event);
+    }
+
+    public function test_the_event_gets_a_day_for_each_date_and_keeps_them_in_step(): void
+    {
+        $event = $this->festival();
+        $this->assertSame(['Day 1', 'Day 2', 'Day 3'], $event->days()->pluck('label')->all());
+
+        $this->actingAs($this->admin)->get("/events/manage/{$event->uid}/links")->assertOk()->assertSee('Days and sessions');
+        $this->get("/events/manage/{$event->uid}/schedule")->assertOk()->assertSee('Add a session');
+        $this->getJson("/events/manage/{$event->uid}/schedule/days")->assertOk();
+
+        // A day's own name, hours and limit.
+        [$one] = $this->days($event);
+        $this->putJson("/events/manage/days/{$one->uid}", ['label' => 'Opening day', 'starts_at' => $this->at(1, 9), 'ends_at' => $this->at(1, 8)])
+            ->assertStatus(422)->assertJsonValidationErrors('ends_at');
+        $this->putJson("/events/manage/days/{$one->uid}", ['label' => 'Opening day', 'capacity' => 200])->assertOk();
+
+        // Shorter: the last day goes (it had nothing on it); a named day keeps its name.
+        $event->update(['ends_at' => $this->first->copy()->addDay()->setTime(18, 0)]);
+        app(EventSchedule::class)->syncDays($event);
+        $this->assertSame(['Opening day', 'Day 2'], $event->days()->pluck('label')->all());
+
+        // Without the pack: no schedule pages.
+        $plain = $this->makeEvent($this->club);
+        $this->get("/events/manage/{$plain->uid}/schedule")->assertNotFound();
+    }
+
+    public function test_sessions_fall_on_a_day_and_limited_ones_take_reserved_seats(): void
+    {
+        $event = $this->festival();
+        [, $two] = $this->days($event);
+
+        $this->actingAs($this->admin)->postJson("/events/manage/{$event->uid}/rooms", ['name' => 'Hall B', 'capacity' => 40])->assertCreated();
+        $room = $event->rooms()->sole();
+
+        // Outside the event's days: refused.
+        $this->postJson("/events/manage/{$event->uid}/sessions", ['title' => 'Too late', 'starts_at' => $this->at(5, 11)])
+            ->assertStatus(422)->assertJsonValidationErrors('starts_at');
+        auth()->forgetGuards();
+
+        $workshop = $this->addSession($event, [
+            'title' => 'Bookbinding workshop', 'starts_at' => $this->at(2, 11), 'ends_at' => $this->at(2, 12),
+            'room' => $room->uid, 'capacity' => 2, 'speakers' => "Asha Rao, Dev Sen",
+        ]);
+        $talk = $this->addSession($event, ['title' => 'Keynote', 'starts_at' => $this->at(1, 10)]);
+        $this->assertSame($two->id, $workshop->day_id);
+        $this->assertSame(['Asha Rao', 'Dev Sen'], $workshop->speakerNames());
+
+        $ann = $this->pass($event, guests: 1);
+        $ben = $this->pass($event);
+        $waiting = $event->registrations()->create(['user_id' => $this->memberOf($this->club)->id, 'status' => EventRegistration::STATUS_AWAITING_PAYMENT]);
+
+        // Ann takes both seats; Ben finds it full.
+        $this->actingAs($ann->user)->postJson("/events/sessions/{$workshop->uid}/reserve", ['seats' => 2])->assertOk();
+        $this->actingAs($ben->user)->postJson("/events/sessions/{$workshop->uid}/reserve")->assertStatus(422)->assertJsonPath('message', 'This session is full.');
+        // An open session needs no seat; an unconfirmed pass can't reserve.
+        $this->postJson("/events/sessions/{$talk->uid}/reserve")->assertStatus(422);
+        $this->actingAs($waiting->user)->postJson("/events/sessions/{$workshop->uid}/reserve")->assertStatus(422);
+
+        // Ann gives hers back; Ben gets one.
+        $this->actingAs($ann->user)->deleteJson("/events/sessions/{$workshop->uid}/reserve")->assertOk();
+        $this->actingAs($ben->user)->postJson("/events/sessions/{$workshop->uid}/reserve")->assertOk();
+        $this->assertSame(1, app(EventSchedule::class)->reservedSeats($workshop));
+
+        // The limit can't go below what is reserved.
+        auth()->forgetGuards();
+        $this->actingAs($this->admin)->putJson("/events/manage/sessions/{$workshop->uid}", [
+            'title' => 'Bookbinding workshop', 'starts_at' => $this->at(2, 11), 'capacity' => 0,
+        ])->assertStatus(422);
+
+        // The app: the schedule by day, with what Ben holds; Ben reserves and cancels through the API.
+        auth()->forgetGuards();
+        Sanctum::actingAs($ben->user);
+        $data = $this->getJson("/api/event/v1/public/events/{$event->uid}")->assertOk()->json('response_schema.data.schedule');
+        $this->assertSame(['Day 1', 'Day 2', 'Day 3'], array_column($data['days'], 'label'));
+        $card = collect($data['days'][1]['sessions'])->firstWhere('uid', $workshop->uid);
+        $this->assertSame(1, $card['reserved']);
+        $this->assertSame(1, $card['seats_left']);
+        $this->assertSame('Hall B', $card['room']['name']);
+
+        $this->postJson("/api/event/v1/me/events/{$event->uid}/sessions/{$workshop->uid}/cancel")->assertOk();
+        $this->assertSame(0, app(EventSchedule::class)->reservedSeats($workshop));
+        $this->postJson("/api/event/v1/me/events/{$event->uid}/sessions/{$workshop->uid}/reserve", ['seats' => 1])->assertOk()
+            ->assertJsonPath('response_schema.data.my_schedule.0.uid', $workshop->uid);
+
+        // Cancelling the registration gives the seats back.
+        $ben->update(['status' => EventRegistration::STATUS_CANCELLED]);
+        $this->assertSame(0, app(EventSchedule::class)->reservedSeats($workshop));
+    }
+
+    public function test_people_choose_their_days_when_the_event_asks_and_full_days_are_closed(): void
+    {
+        $event = $this->festival();
+        [$one, $two, $three] = $this->days($event);
+        $this->actingAs($this->admin)->putJson("/events/manage/{$event->uid}/schedule", ['ask_days' => true])->assertOk();
+        $this->putJson("/events/manage/days/{$one->uid}", ['label' => 'Day 1', 'capacity' => 2])->assertOk();
+        auth()->forgetGuards();
+
+        // The form asks which days, with the places left.
+        $form = \Iquesters\Event\Support\EventForms::registration($event->fresh());
+        $field = collect($form['fields'])->firstWhere('id', 'days');
+        $this->assertSame([$one->uid, $two->uid, $three->uid], array_column($field['options'], 'value'));
+
+        $ann = $this->memberOf($this->club);
+        $this->actingAs($ann)->postJson("/events/{$event->uid}/register", ['guests' => 1, 'days' => [$one->uid]])->assertOk();
+        $this->assertSame([$one->id], array_map('intval', EventRegistration::query()->where('user_id', $ann->id)->sole()->days));
+
+        $ben = $this->memberOf($this->club);
+        $this->actingAs($ben)->postJson("/events/{$event->uid}/register", ['days' => []])->assertStatus(422)->assertJsonValidationErrors('days');
+        $this->postJson("/events/{$event->uid}/register", ['days' => [$one->uid]])->assertStatus(422)->assertJsonValidationErrors('days');
+        $this->postJson("/events/{$event->uid}/register", ['days' => [$two->uid, $three->uid]])->assertOk();
+
+        // Ann moves to the second day: the first has room again.
+        $this->actingAs($ann)->putJson("/events/{$event->uid}/days", ['days' => [$two->uid]])->assertOk();
+        $this->assertSame(0, app(EventSchedule::class)->dayCounts($event)[$one->id]);
+        $this->assertSame(3, app(EventSchedule::class)->dayCounts($event)[$two->id]);
+
+        // The organisers' list says which days.
+        $csv = $this->actingAs($this->admin)->get("/events/manage/{$event->uid}/attendees.csv")->assertOk()->streamedContent();
+        $this->assertStringContainsString(',Days', $csv);
+        $this->assertStringContainsString('"Day 2, Day 3"', $csv);
+    }
+
+    public function test_the_door_checks_in_once_per_day_and_at_a_sessions_own_door(): void
+    {
+        $event = $this->festival();
+        [$one, $two] = $this->days($event);
+        $workshop = $this->addSession($event, ['title' => 'Workshop', 'starts_at' => $this->at(2, 11), 'capacity' => 5]);
+        $ann = $this->pass($event, guests: 1, days: [$one->id]);
+        $ben = $this->pass($event);
+        app(EventSchedule::class)->reserve($ann, $workshop, 2);
+
+        $this->travelTo($this->first->copy()->setTime(9, 30));
+        $this->actingAs($this->admin);
+        $this->get("/events/manage/{$event->uid}/check-in")->assertOk()->assertSee('Checking in at')
+            ->assertSee('value="day:'.$one->uid.'" selected', false)->assertSee('Session · Workshop', false);
+
+        $url = "/events/manage/{$event->uid}/check-in";
+        $this->postJson($url, ['code' => $ann->uid, 'at' => 'day:'.$one->uid])->assertOk()
+            ->assertJsonPath('result', 'checked_in')->assertJsonPath('note', null)
+            ->assertJsonPath('counts', ['checked_in' => 2, 'expected' => 3]);
+        $this->postJson($url, ['code' => $ann->uid, 'at' => 'day:'.$one->uid])->assertOk()->assertJsonPath('result', 'already');
+        $this->assertNotNull($ann->fresh()->checked_in_at);
+
+        // The next day is a new check-in; Ann didn't choose it, so the door is told.
+        $this->postJson($url, ['code' => $ann->uid, 'at' => 'day:'.$two->uid])->assertOk()
+            ->assertJsonPath('result', 'checked_in')->assertJsonPath('note', 'They did not choose Day 2 (they chose Day 1).');
+
+        // The session's door: only those with seats.
+        $this->postJson($url, ['code' => $ben->uid, 'at' => 'session:'.$workshop->uid])->assertStatus(422)->assertJsonPath('result', 'no_seat');
+        $this->postJson($url, ['code' => $ann->uid, 'at' => 'session:'.$workshop->uid])->assertOk()
+            ->assertJsonPath('result', 'checked_in')->assertJsonPath('counts', ['checked_in' => 2, 'expected' => 2]);
+
+        // Undo is per place.
+        $this->postJson($url.'/undo', ['code' => $ann->uid, 'at' => 'day:'.$one->uid])->assertOk()->assertJsonPath('counts.checked_in', 0);
+        $this->assertSame(1, \Iquesters\Event\Models\EventDayCheckIn::query()->where('registration_id', $ann->id)->count());
+        $this->assertNotNull($ann->fresh()->checked_in_at); // still in on Day 2
+        $this->postJson($url.'/undo', ['code' => $ann->uid, 'at' => 'day:'.$two->uid])->assertOk();
+        $this->assertNull($ann->fresh()->checked_in_at);
+    }
+}

@@ -47,7 +47,7 @@ final class EventFeatures
 
     /** key => [label, what it holds, built yet] */
     public const PACKS = [
-        self::SCHEDULE => ['Schedule', 'Days, sessions, rooms, child events, My schedule, speakers', false],
+        self::SCHEDULE => ['Schedule', 'Several days, rooms and sessions with speakers; seats reserved at limited sessions; My schedule; check-in per day', true],
         self::VENUE => ['Venue and seating', 'Saved venues, gates, zones, numbered seats; people choose their seats', true],
         self::SPONSORS => ['Sponsors and stalls', 'Packages, applications and offers, sponsor display, free passes, stalls', false],
         self::ON_SITE => ['On-site tools', 'Phone scanner, goodies counter, event team roles, badge printing', false],

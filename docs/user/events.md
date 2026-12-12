@@ -81,6 +81,17 @@ Tick **Venue and seating** under *Features* to let people choose their seats.
 
 Once people have seats, the event's venue can't change, and a zone with people's seats can't be removed or lose those seats. Cancelling a registration, or someone moving to online, frees their seats.
 
+## Days and sessions
+
+Tick **Schedule** under *Features* for an event that runs over several days or has a programme. The event's links get **Days and sessions**:
+
+- **Days**: one for each date from the start to the end of the event (up to 31), named *Day 1*, *Day 2*… Change the end date and the days follow. Open a day to give it its own name ("Opening day"), its hours, and a **limit** on how many people may come that day.
+- **Which days will you come?** (more than one day): tick it and the registration form asks each person which days they come; a full day can't be ticked. They can change their days later from the event page or the app. Not ticked: everyone comes every day.
+- **Rooms**: where sessions are (a hall, a stage), with an optional note ("Second floor").
+- **Sessions**: a title, start and end, room, speakers (one per line or separated by commas), a description and an online link. A session falls on the day of its start time. **Limit the seats** for a workshop: people with a confirmed pass then reserve seats (for themselves and their guests) and a full session says so. With no limit, everyone with a pass may come. The limit can't be set below the seats already reserved.
+- **The event page and the app** show the schedule by day, with each session's time, room and speakers; people see *My schedule* (the sessions they reserved). Cancelling a registration gives the seats back.
+- **Check-in** asks where you check in: a day's **entrance** (each pass once that day; if someone didn't choose that day you're told, and they still get in) or a limited session's **own door** (only those with seats there). The counts are for that place. The attendee list and the CSV show the days each person chose.
+
 ## Screens and the live feedback wall
 
 Tick **Screens** under *Features*. The event's links get **Screen and feedback wall**:

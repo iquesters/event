@@ -20,6 +20,7 @@ use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventPlace;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Models\EventVenue;
+use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Support\EventAccess;
 use Iquesters\Event\Support\EventFeatures;
 use Iquesters\Event\Support\EventForms;
@@ -327,6 +328,8 @@ class EventManageController extends Controller
             'meals' => $event->is_paid && $r->setRelation('event', $event)->onlineCount() < $people ? $r->veg.' veg · '.$r->non_veg.' non-veg' : null,
             // In person and online: "In person", "Online" or "2 in person · 1 online".
             'attend_label' => $r->attendLabel(),
+            // The days they chose, when the event asks ("Day 1, Day 3"); none: every day.
+            'days_label' => is_array($r->days) ? (implode(', ', app(EventSchedule::class)->chosenLabels($r)) ?: null) : null,
             'total_label' => $order ? $money($order->total) : null,
             'donation_label' => (float) $r->donation > 0 ? 'Donation '.$money($r->donation) : null,
             // A free pass, or money off.
@@ -427,20 +430,25 @@ class EventManageController extends Controller
         $registrations = $event->registrations()->with(['user:id,name,email', 'order:id,reference,total,discount_code,status'])
             ->whereIn('status', EventRegistration::ACTIVE_STATUSES)->orderBy('created_at')->get();
 
-        return response()->streamDownload(function () use ($event, $registrations) {
+        // Days and sessions: which days each one comes (when the event asks).
+        $schedule = app(EventSchedule::class);
+        $withDays = $schedule->asksDays($event);
+        $days = fn (EventRegistration $r) => is_array($r->days) ? implode(', ', $schedule->chosenLabels($r)) : 'Every day';
+
+        return response()->streamDownload(function () use ($event, $registrations, $withDays, $days) {
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF"); // Excel opens it as UTF-8
             if (! $event->is_paid) {
-                fputcsv($out, ['Name', 'Email', 'Guests', 'Note', 'Status', 'Registered at'], ',', '"', '');
+                fputcsv($out, array_merge(['Name', 'Email', 'Guests', 'Note', 'Status', 'Registered at'], $withDays ? ['Days'] : []), ',', '"', '');
                 foreach ($registrations as $registration) {
-                    fputcsv($out, [
+                    fputcsv($out, array_merge([
                         $registration->displayName(),
                         $registration->email ?: $registration->user?->email,
                         $registration->guests,
                         $registration->note,
                         $registration->statusLabel(),
                         \Iquesters\Foundation\Support\LocalTime::format($registration->created_at, 'Y-m-d H:i'),
-                    ], ',', '"', '');
+                    ], $withDays ? [$days($registration)] : []), ',', '"', '');
                 }
                 fclose($out);
 
@@ -448,10 +456,10 @@ class EventManageController extends Controller
             }
 
             // Paid: one row per person (the caterer's and the desk's list).
-            fputcsv($out, ['Reference', 'Status', 'Person', 'Registrant / guest', 'Relation', 'Attending', 'Gender', 'Age', EventWords::t('Ticket'), 'Meal', 'With membership', 'Email', 'Mobile', 'Registered by', 'Order total', 'Registered at', 'Code'], ',', '"', '');
+            fputcsv($out, array_merge(['Reference', 'Status', 'Person', 'Registrant / guest', 'Relation', 'Attending', 'Gender', 'Age', EventWords::t('Ticket'), 'Meal', 'With membership', 'Email', 'Mobile', 'Registered by', 'Order total', 'Registered at', 'Code'], $withDays ? ['Days'] : []), ',', '"', '');
             foreach ($registrations as $registration) {
                 foreach ((array) $registration->people as $person) {
-                    fputcsv($out, [
+                    fputcsv($out, array_merge([
                         $registration->order?->reference,
                         $registration->statusLabel(),
                         $person['name'] ?? '',
@@ -470,7 +478,7 @@ class EventManageController extends Controller
                         $registration->order?->total,
                         \Iquesters\Foundation\Support\LocalTime::format($registration->created_at, 'Y-m-d H:i'),
                         $registration->order?->discount_code,
-                    ], ',', '"', '');
+                    ], $withDays ? [$days($registration)] : []), ',', '"', '');
                 }
             }
             fclose($out);
@@ -493,6 +501,8 @@ class EventManageController extends Controller
 
     private function afterSave(Event $event, ?int $by = null, array $tickets = []): void
     {
+        // Schedule: its days follow its dates (before the forms, which ask which days people come).
+        app(EventSchedule::class)->syncDays($event);
         // Paid: its tickets as commerce products, and its registration forms. Free: off sale.
         if ($event->is_paid) {
             $settings = (array) $event->paid_settings;

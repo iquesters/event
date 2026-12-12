@@ -9,7 +9,8 @@
 <div class="d-grid gap-3 mx-auto" style="grid-template-columns: minmax(0, 1fr); max-width: 560px;"
      id="check-in"
      data-store="{{ route('events.manage.check-in.store', $event->uid) }}"
-     data-undo="{{ route('events.manage.check-in.undo', $event->uid) }}">
+     data-undo="{{ route('events.manage.check-in.undo', $event->uid) }}"
+     data-at="{{ $at ?? '' }}">
 
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
         <a href="{{ route('events.manage.attendees', $event->uid) }}" class="small text-decoration-none"><i class="fas fa-fw fa-arrow-left"></i> Attendees</a>
@@ -20,6 +21,20 @@
         <h1 class="fs-5 mb-0">Check-in</h1>
         <div class="small text-muted">{{ $event->title }}</div>
     </div>
+
+    {{-- Days and sessions: the entrance of a day, or a limited session's own door. --}}
+    @if (! empty($places))
+        <form method="get" class="d-grid gap-1">
+            <label for="ci-at" class="form-label small fw-semibold mb-0">Checking in at</label>
+            <select id="ci-at" name="at" class="form-select" onchange="this.form.submit()">
+                @foreach ($places as $value => $label)
+                    <option value="{{ $value }}" @selected($value === $at)>{{ $label }}</option>
+                @endforeach
+            </select>
+            <div class="form-text mt-0">An entrance lets each pass in once that day. A session's door lets in only those with seats there.</div>
+            <noscript><button type="submit" class="btn btn-sm btn-outline-secondary">Change</button></noscript>
+        </form>
+    @endif
 
     {{-- The camera. Hidden until started; some browsers need a tap first. --}}
     <div class="card border-0 shadow-sm">
@@ -57,7 +72,7 @@
         const res = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
-            body: JSON.stringify({ code }),
+            body: JSON.stringify({ code, at: root.dataset.at || '' }),
         });
         let data = null;
         try { data = await res.json(); } catch (e) {}
@@ -66,7 +81,7 @@
 
     function show(data, undoable) {
         const box = $('result');
-        const tone = { checked_in: 'success', undone: 'secondary', already: 'warning', not_confirmed: 'warning' }[data.result] || 'danger';
+        const tone = { checked_in: data.note ? 'warning' : 'success', undone: 'secondary', already: 'warning', not_confirmed: 'warning' }[data.result] || 'danger';
         box.className = 'alert mb-0 alert-' + tone;
         $('message').textContent = data.message;
         const r = data.registration;
@@ -76,6 +91,7 @@
             parts.push(r.status_label);
             if (r.seats && r.seats.length) parts.push('Seats: ' + r.seats.join(', '));
         }
+        if (data.note) parts.push(data.note);
         $('detail').textContent = parts.join(' · ');
         lastUid = r ? r.uid : null;
         $('undo').classList.toggle('d-none', !(undoable && lastUid));
@@ -83,7 +99,7 @@
             $('checked').textContent = data.counts.checked_in;
             $('expected').textContent = data.counts.expected;
         }
-        if (navigator.vibrate) navigator.vibrate(tone === 'success' ? 80 : [60, 60, 60]);
+        if (navigator.vibrate) navigator.vibrate(data.result === 'checked_in' ? 80 : [60, 60, 60]);
     }
 
     async function checkIn(code) {

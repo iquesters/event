@@ -13,6 +13,7 @@ use Iquesters\Event\Models\EventFeedbackQuestion;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Models\EventVenue;
 use Iquesters\Event\Models\EventVenueZone;
+use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Services\EventCodes;
 use Iquesters\Organisation\Support\OrganisationPolicies;
@@ -92,6 +93,10 @@ class EventForms
         self::upsert(self::VENUE, 'Venue', self::venue());
         self::upsert(self::SCREEN, 'Event screen', EventScreens::form());
         self::upsert(self::WALL_POST, 'Feedback on the wall', EventScreens::postForm());
+        // Schedule: the organisers' Days and sessions page, and the attendees' seat buttons.
+        foreach (ScheduleForms::all() as $slug => [$name, $schema]) {
+            self::upsert($slug, $name, $schema);
+        }
         self::upsert(self::ADMIN_CANCEL_REGISTRATION, 'Cancel a registration (admin)', [
             'endpoint' => '/events/manage/registrations/{uid}/cancel',
             'method' => 'POST',
@@ -284,8 +289,14 @@ class EventForms
         ];
     }
 
-    public static function registration(): array
+    /**
+     * The free registration form; with an event that asks "Which days will you
+     * come?" (Schedule), that question too.
+     */
+    public static function registration(?Event $event = null): array
     {
+        $days = $event ? app(EventSchedule::class)->daysField($event) : null;
+
         return [
             'endpoint' => '/events/{uid}/register',
             'method' => 'POST',
@@ -296,9 +307,38 @@ class EventForms
             'disableSnackbar' => true,
             'fields' => [
                 ['id' => 'guests', 'label' => 'Guests coming with you', 'type' => 'number', 'min' => 0, 'max' => 10],
+                ...($days ? [$days] : []),
                 ['id' => 'note', 'label' => 'Note', 'type' => 'text', 'maxLength' => 500, 'placeholder' => 'e.g. dietary needs'],
             ],
         ];
+    }
+
+    /**
+     * The free registration form of an event (its slug): the shared one, or the
+     * event's own (event-registration-{uid}) when it asks which days people come.
+     */
+    public static function registrationFormFor(Event $event): string
+    {
+        if (! app(EventSchedule::class)->asksDays($event)) {
+            return self::REGISTRATION;
+        }
+        $slug = self::REGISTRATION.'-'.strtolower($event->uid);
+        self::upsert($slug, 'Registration: '.Str::limit($event->title, 80), self::registration($event));
+
+        return $slug;
+    }
+
+    /** Schedule: the registrant's "Change days" form of an event (its slug), or null when it doesn't ask. */
+    public static function syncMyDays(Event $event): ?string
+    {
+        $field = app(EventSchedule::class)->daysField($event);
+        if (! $field) {
+            return null;
+        }
+        $slug = ScheduleForms::myDaysSlug($event->uid);
+        self::upsert($slug, 'My days: '.Str::limit($event->title, 80), ScheduleForms::myDays($field));
+
+        return $slug;
     }
 
     /**
@@ -442,6 +482,11 @@ class EventForms
                 ],
             ],
         ];
+        // Schedule: "Which days will you come?" (the organisers' setting).
+        if ($days = app(EventSchedule::class)->daysField($event, $admin)) {
+            $fields[] = ['id' => 'days_section', 'type' => 'section', 'label' => 'Days', 'description' => 'The event runs over several days.'];
+            $fields[] = $days;
+        }
         // A donation: when the event asks for one (the organisation's donation product, in commerce).
         if ($donation = EventProducts::donationOffered($event)) {
             // The ask: the product's "Why give" message (set in commerce), else a plain line.

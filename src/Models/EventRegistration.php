@@ -92,6 +92,7 @@ class EventRegistration extends Model
         'non_veg',
         'donation',
         'people',
+        'days',
         'source',
         'terms_accepted_at',
         'added_by',
@@ -107,6 +108,8 @@ class EventRegistration extends Model
         'online_people' => 'integer',
         'donation' => 'decimal:2',
         'people' => 'array',
+        // Schedule: the days they come (event_days ids); null: every day.
+        'days' => 'array',
         'terms_accepted_at' => 'datetime',
         'checked_in_at' => 'datetime',
     ];
@@ -120,6 +123,8 @@ class EventRegistration extends Model
         static::updated(function (self $registration) {
             if ($registration->wasChanged('status') && $registration->status === self::STATUS_CANCELLED) {
                 \Iquesters\Event\Services\EventSeating::releaseAll([(int) $registration->id]);
+                // Schedule: the seats it reserved at sessions too.
+                EventSessionReservation::query()->where('registration_id', $registration->id)->delete();
             }
         });
     }
