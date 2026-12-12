@@ -16,7 +16,7 @@
         <span class="text-nowrap">__ORDER__</span>
     </div>
     <div class="d-flex justify-content-between gap-2 text-muted">
-        <span>__DONATION__</span>
+        <span>__CODE__ __DONATION__</span>
         <span class="text-nowrap">__WHEN__</span>
     </div>
 </div>
@@ -51,6 +51,13 @@
         "fields": {"value": {"paths": ["donation_label"]}},
         "condition": "value",
         "template": "__VALUE__",
+        "fallback_template": ""
+    },
+    "__CODE__": {
+        "type": "template",
+        "fields": {"value": {"paths": ["code_label"]}},
+        "condition": "value",
+        "template": "<span class=\"badge text-bg-light border\">__VALUE__</span>",
         "fallback_template": ""
     },
     "__STATUS__": {

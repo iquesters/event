@@ -4,6 +4,7 @@ namespace Iquesters\Event\Support;
 
 use Illuminate\Support\Facades\DB;
 use Iquesters\Commerce\Models\Product;
+use Iquesters\Commerce\Support\EarlyBird;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
 
@@ -20,7 +21,9 @@ use Iquesters\Event\Models\EventRegistration;
  *   + Membership 2027) is offered at registration next to the tickets.
  * - A donation is offered when the organisation has a donation product.
  *
- * paid_settings: tickets [{product_id, name, price, limit, includes, admin_only}].
+ * - A ticket may have an early-bird price (commerce price phase).
+ *
+ * paid_settings: tickets [{product_id, name, price, limit, includes, admin_only, early}].
  */
 class EventProducts
 {
@@ -66,18 +69,23 @@ class EventProducts
                 $attend = in_array($row['attend'] ?? null, self::ATTEND, true) ? $row['attend'] : 'both';
                 // What comes with it (e.g. Lunch, T-shirt): shown to people, kept as the product's description.
                 $includes = trim((string) ($row['includes'] ?? '')) ?: null;
+                // With seating: the zone it is for (a seat there is this ticket).
+                $zone = trim((string) ($row['zone'] ?? '')) ?: null;
+                // Cheaper for a while, e.g. until a date: then the price goes back by itself.
+                $early = EarlyBird::fromInput($row);
                 $old = ! empty($row['product_id']) ? $previous->get((int) $row['product_id']) : null;
 
                 $productId = self::upsert($event, $old['product_id'] ?? null, $common + [
                     'name' => "{$event->title}: {$name}",
                     'price' => $price,
+                    'price_phases' => $early ? [$early->toArray()] : null,
                     'visibility' => $adminOnly ? Product::VISIBILITY_PRIVATE : Product::VISIBILITY_PUBLIC,
                     'track_stock' => $limit !== null,
                     'stock_quantity' => $limit,
                     'description' => $includes ? "Includes: {$includes}" : null,
                 ], $by);
 
-                $tickets[] = ['product_id' => $productId, 'name' => $name, 'price' => $price, 'limit' => $limit, 'includes' => $includes, 'for' => $for, 'attend' => $attend, 'admin_only' => $adminOnly, 'sort' => $sort];
+                $tickets[] = ['product_id' => $productId, 'name' => $name, 'price' => $price, 'limit' => $limit, 'includes' => $includes, 'for' => $for, 'attend' => $attend, 'admin_only' => $adminOnly, 'early' => $early?->toArray(), 'zone' => $zone, 'sort' => $sort];
             }
 
             // Tickets taken off the event: off sale.
@@ -115,7 +123,7 @@ class EventProducts
         $products = Product::query()->where('organisation_id', $event->organisation_id)->whereIn('id', $ids)->get()->keyBy('id');
 
         $tickets = $rows
-            ->map(fn ($t) => ['product' => $products->get((int) ($t['product_id'] ?? 0)), 'name' => $t['name'], 'includes' => $t['includes'] ?? null, 'for' => $t['for'] ?? 'everyone', 'attend' => $t['attend'] ?? 'both', 'admin_only' => (bool) ($t['admin_only'] ?? false), 'membership_product_id' => null, 'bundle' => false])
+            ->map(fn ($t) => ['product' => $products->get((int) ($t['product_id'] ?? 0)), 'name' => $t['name'], 'includes' => $t['includes'] ?? null, 'for' => $t['for'] ?? 'everyone', 'attend' => $t['attend'] ?? 'both', 'zone' => $t['zone'] ?? null, 'admin_only' => (bool) ($t['admin_only'] ?? false), 'membership_product_id' => null, 'bundle' => false])
             ->filter(fn ($t) => $t['product'] && $t['product']->isActive() && ($withAdminOnly || ! $t['admin_only']))
             ->values();
 
@@ -148,9 +156,13 @@ class EventProducts
 
         // A bundle may be had in person or online as the event tickets inside it may.
         $attendOf = $tickets->mapWithKeys(fn ($t) => [(int) $t['product']->id => $t['attend']]);
-        $bundles = $bundles->map(function (array $b) use ($attendOf) {
+        // And for the zone of the event ticket inside (seating).
+        $zoneOf = $tickets->mapWithKeys(fn ($t) => [(int) $t['product']->id => $t['zone']]);
+        $bundles = $bundles->map(function (array $b) use ($attendOf, $zoneOf) {
             $modes = collect($b['ticket_ids'])->map(fn ($id) => $attendOf->get($id))->filter()->unique()->values()->all();
             $b['attend'] = count($modes) === 1 ? $modes[0] : 'both';
+            $zones = collect($b['ticket_ids'])->map(fn ($id) => $zoneOf->get($id))->unique()->values()->all();
+            $b['zone'] = count($zones) === 1 ? $zones[0] : null;
 
             return $b;
         });
@@ -224,16 +236,26 @@ class EventProducts
      *   unless they already have that membership ($hasMembership);
      * - else their only ticket.
      *
+     * A seat chosen in a zone (seating) narrows it to the tickets for that zone.
+     *
      * @param  callable(int $membershipProductId): bool  $hasMembership
      * @return array an entry of tickets()
      *
      * @throws \DomainException with a message for the person
      */
-    public static function choose(Event $event, string $ageGroup, bool $member, ?int $chosenId, bool $admin, callable $hasMembership, string $who, ?string $mode = null): array
+    public static function choose(Event $event, string $ageGroup, bool $member, ?int $chosenId, bool $admin, callable $hasMembership, string $who, ?string $mode = null, ?string $zone = null): array
     {
         // In person and online: only the tickets for how they attend.
         $mode = $event->isHybrid() ? $mode : null;
         $own = self::ticketsFor($event, $ageGroup, $admin, $mode);
+        // Their seat's zone: its own tickets, else those for any zone.
+        if ($zone !== null) {
+            $forZone = array_values(array_filter($own, fn ($t) => ($t['zone'] ?? null) === $zone));
+            $own = $forZone !== [] ? $forZone : array_values(array_filter($own, fn ($t) => empty($t['zone'])));
+            if ($own === []) {
+                throw new \DomainException(self::word("{$who}: that seat isn't for ".($ageGroup === 'child' ? 'a child' : 'an adult')."'s ticket: choose a seat in another part of the venue."));
+            }
+        }
         $ownIds = array_map(fn ($t) => (int) $t['product']->id, $own);
         $bundles = $ageGroup === 'child' ? [] : array_values(array_filter(self::tickets($event), fn ($t) => $t['bundle'] && self::allows($t, $mode) && array_intersect($t['ticket_ids'] ?? [], $ownIds) !== []));
 

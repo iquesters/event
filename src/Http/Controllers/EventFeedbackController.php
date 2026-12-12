@@ -43,7 +43,7 @@ class EventFeedbackController extends Controller
         }
 
         try {
-            $this->feedback->submit($request->user(), $event, $answers, $request->boolean('anonymous'));
+            $this->feedback->submit($request->user(), $event, $answers, $request->boolean('anonymous'), $request->boolean('wall'));
         } catch (\DomainException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         } catch (ValidationException $e) {

@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Support\PublicEvents;
 use Iquesters\Event\Support\RegistrationActions;
 use Iquesters\Foundation\System\Http\ApiResponse;
@@ -106,18 +107,24 @@ class MyRegistrationsApiController extends Controller
         ];
     }
 
-    /** Everyone in the registration: the registrant first, then guests (names and how they come). */
+    /**
+     * Everyone in the registration: the registrant first, then guests (names, how
+     * they come and, with seating, their seat and entrance).
+     */
     private function people(EventRegistration $registration): array
     {
+        $places = app(EventSeating::class)->placesOf($registration);
+        $seat = fn (int $i) => isset($places[$i]) ? ['seat' => $places[$i]->label(), 'gate' => $places[$i]->zone->gate] : ['seat' => null, 'gate' => null];
         $people = array_values(array_filter((array) $registration->people, 'is_array'));
         if ($people === []) {
-            return [['name' => $registration->displayName(), 'attend' => null]];
+            // A free registration: the registrant, then "Guest 1", "Guest 2"… when they have seats.
+            return array_map(fn (int $i) => ['name' => $i === 0 ? $registration->displayName() : 'Guest '.$i, 'attend' => null] + $seat($i), array_keys([0 => 0] + $places));
         }
         $hybrid = $registration->event?->isHybrid();
 
-        return array_map(fn (array $p) => [
+        return array_map(fn (array $p, int $i) => [
             'name' => $p['name'] ?? null,
             'attend' => $hybrid ? EventRegistration::ATTEND_MODES[$registration->attendModeOf($p)] ?? null : null,
-        ], $people);
+        ] + $seat($i), $people, array_keys($people));
     }
 }

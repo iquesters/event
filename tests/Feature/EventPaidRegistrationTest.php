@@ -134,7 +134,7 @@ class EventPaidRegistrationTest extends TestCase
         $form = collect(EventForms::details()['fields']);
         $this->assertNotContains('donation_product_id', $form->pluck('id')->all());
         $this->assertNotContains('reference_prefix', $form->pluck('id')->all());
-        $this->assertSame(['product_id', 'name', 'price', 'limit', 'includes', 'for', 'attend', 'admin_only'], array_column($form->firstWhere('id', 'tickets')['fields'], 'id'));
+        $this->assertSame(['product_id', 'name', 'price', 'limit', 'includes', 'for', 'attend', 'early_bird', 'early_price', 'early_until', 'early_first', 'zone', 'admin_only'], array_column($form->firstWhere('id', 'tickets')['fields'], 'id'));
 
         $tickets = collect($event->paid_settings['tickets'])->keyBy('name');
         $this->assertSame(['Guest pass', 'Child', 'Crew'], $tickets->keys()->all());

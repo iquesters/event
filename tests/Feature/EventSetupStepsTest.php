@@ -1,0 +1,89 @@
+<?php
+
+namespace Iquesters\Event\Tests\Feature;
+
+use Iquesters\Event\Models\Event;
+use Iquesters\Event\Support\EventFeatures;
+use Iquesters\Event\Support\EventForms;
+use Iquesters\Event\Tests\TestCase;
+
+/** Event setup in steps, and the feature packs an event uses (round 1: Core only; packs coming). */
+class EventSetupStepsTest extends TestCase
+{
+    public function test_event_setup_is_in_steps_ending_in_review_and_publish(): void
+    {
+        $schema = EventForms::details();
+        $this->assertSame('steps', $schema['layout']);
+
+        $sections = array_values(array_filter($schema['fields'], fn ($f) => ($f['type'] ?? null) === 'section'));
+        $steps = array_values(array_unique(array_map(fn ($f) => $f['step'] ?? $f['id'], $sections)));
+        // No Features step while no pack is built: there would be nothing to choose.
+        $expected = EventFeatures::available() === [] ? ['basics', 'tickets', 'publish'] : ['basics', 'features', 'tickets', 'publish'];
+        $this->assertSame($expected, $steps);
+
+        // Review and publish: the summary, then who sees it and its status (a new event starts as a draft).
+        $publish = collect($sections)->firstWhere('id', 'publish');
+        $this->assertTrue($publish['review']);
+        $ids = array_column($schema['fields'], 'id');
+        $this->assertGreaterThan(array_search('publish', $ids, true), array_search('status', $ids, true));
+        $this->assertGreaterThan(array_search('publish', $ids, true), array_search('visibility', $ids, true));
+        $this->assertSame('draft', collect($schema['fields'])->firstWhere('id', 'status')['default']);
+        // …with registration open: unticked, it could be published with nobody able to register.
+        $this->assertTrue(collect($schema['fields'])->firstWhere('id', 'registration_open')['default']);
+    }
+
+    public function test_packs_not_built_yet_cannot_be_switched_on(): void
+    {
+        // Built so far: Venue and seating, Screens. The rest say "coming soon".
+        $this->assertSame([EventFeatures::VENUE, EventFeatures::SCREENS], EventFeatures::available());
+        foreach (EventFeatures::options() as $option) {
+            $built = in_array($option['value'], EventFeatures::available(), true);
+            $this->assertSame(! $built, (bool) ($option['disabled'] ?? false), $option['value']);
+            $built ? $this->assertStringNotContainsString('coming soon', $option['label']) : $this->assertStringContainsString('coming soon', $option['label']);
+        }
+
+        $organisation = $this->makeOrganisation();
+        $this->actingAs($this->memberOf($organisation, 'admin'));
+        $this->postJson('/events/manage', [
+            'organisation_id' => $organisation->id,
+            'title' => 'Alumni Meet',
+            'starts_at' => now()->addMonth()->format('Y-m-d\TH:i'),
+            'venue' => 'School hall',
+            'visibility' => 'members',
+            'status' => 'draft',
+            'features' => ['schedule', 'not-a-pack'],
+        ])->assertCreated();
+
+        $event = Event::query()->latest('id')->firstOrFail();
+        $this->assertSame([], $event->features);
+        $this->assertTrue(EventFeatures::on($event, EventFeatures::CORE));
+        $this->assertFalse(EventFeatures::on($event, EventFeatures::SCHEDULE));
+        $this->getJson('/events/manage/data/'.$event->uid)->assertOk()->assertJsonPath('response_schema.data.features', []);
+    }
+
+    public function test_events_made_before_packs_keep_core_only_and_nothing_saved_is_lost(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $this->actingAs($this->memberOf($organisation, 'admin'));
+
+        // Made before packs: no list at all.
+        $old = $this->makeEvent($organisation);
+        $this->assertNull($old->features);
+        $this->assertSame([], EventFeatures::of($old));
+        $this->assertTrue(EventFeatures::on($old, EventFeatures::CORE));
+
+        // A pack saved earlier stays when the event is saved without it (it isn't offered yet).
+        $old->forceFill(['features' => [EventFeatures::SCHEDULE]])->save();
+        $this->putJson('/events/manage/'.$old->uid, [
+            'organisation_id' => $organisation->id,
+            'title' => $old->title,
+            'starts_at' => now()->addMonth()->format('Y-m-d\TH:i'),
+            'venue' => 'School hall',
+            'visibility' => 'members',
+            'status' => 'draft',
+        ])->assertOk();
+        $this->assertSame([EventFeatures::SCHEDULE], $old->fresh()->features);
+        // …but it does nothing until the pack is built.
+        $this->assertFalse(EventFeatures::on($old->fresh(), EventFeatures::SCHEDULE));
+    }
+}

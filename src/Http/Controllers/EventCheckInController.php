@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Support\EventAccess;
 use Iquesters\Foundation\Support\LocalTime;
 use Iquesters\Foundation\Support\Uid;
@@ -104,6 +105,8 @@ class EventCheckInController extends Controller
                 // Everyone on the pass (a paid registration lists them; a free one counts guests).
                 'names' => is_array($registration->people) ? array_values(array_filter(array_map(fn ($p) => $p['name'] ?? null, $registration->people))) : [],
                 'status_label' => $registration->statusLabel(),
+                // Venue and seating: where they sit, and their entrance ("Stalls A12 (Gate 2)").
+                'seats' => app(EventSeating::class)->labels($registration),
                 'checked_in_at' => $registration->checked_in_at?->copy()->utc()->format('Y-m-d\TH:i:s\Z'),
             ] : null,
             'counts' => $this->counts($event),

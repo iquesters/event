@@ -2,15 +2,16 @@
 
 ## For admins
 
-Open **Events → Manage events** and press **New event**.
+Open **Events → Manage events** and press **New event**. Setting up an event goes in three steps; **Next** checks each step before moving on, and **Back** returns. What you type is kept on this browser until you save, so you can leave and continue later (**Start over** clears it).
 
-1. Fill in the title, type, date and time, venue or online link, and a description.
-2. **Who can see it:** members of your organisation, or everyone (a public page).
-3. **Registration:** turn it on or off, set the number of places (leave empty for no limit) and a "register by" date.
-4. **Status:**
+1. **Basics:** the title, organisation, type; date and time, venue or online link, and a description; the cover image and colour.
+2. **Tickets:** registration on or off, the number of places (leave empty for no limit) and a "register by" date; for a paid event, the tickets and their prices; feedback.
+3. **Review and publish:** everything you entered, with **Edit** next to each step; then **Who can see it** (members of your organisation, or everyone on a public page) and the **Status**:
    - **Draft:** only admins see it, while you prepare it;
    - **Published:** members can see it and register;
    - **Cancelled:** it stays visible, marked cancelled, and nobody can register.
+
+Editing an event uses the same steps; every step is open, so click the one you want.
 
 **Attendees** lists who registered, with their guests and notes. **Download CSV** gives the same list for Excel.
 
@@ -53,9 +54,40 @@ A **paid** event (needs the commerce and payment modules) has **its own tickets*
 
 Whether paying also approves a membership is a **community** setting (*approve_paid_memberships*, on by default).
 
+**Free passes and discounts** (the event's record → *Free passes and codes*): make a code and give it to people.
+
+- It gives **a free pass**, **percent off**, or **an amount off each ticket**; for one of the tickets or all of them.
+- *How many* limits its uses in all, *per person* limits one buyer, and it can have a last date. One ticket is one use.
+- People type it in **Discount or free pass code** when they register, and see at once what it takes off. A free pass is confirmed without payment.
+- Switch a code off any time; registrations already made keep theirs. **Attendees** shows who used which code.
+
 **People register** on the event page: their details, gender, meal and **ticket**, then each guest with their own ticket (a ticket with a membership inside needs that person's email). **Continue to payment** shows the total and the UPI QR. They pay, send the UTR and a screenshot, and the registration shows *Payment under review* until you verify it in **Payments**. Then it is *Confirmed*.
 
 **Attendees** shows the counts for the caterer (confirmed people, veg / non-veg, adults / children) and each registration with everyone's ticket. **Add attendee** offers every ticket including admin-only ones (crew: ₹0, confirmed at once); for others record their cash in Payments → Record a payment with the order reference. **Download CSV** lists every person with their ticket.
+
+**Early-bird prices** (a ticket, under Tickets): tick *Early bird*, give the early price, and when it ends: a date and time, *for the first so many*, or both (whichever comes first). The price changes back by itself. The event page shows the regular price struck out and "Early bird until …, then ₹600". People who paid the early price keep it, also when they change their registration later.
+
+## Venues and seating
+
+Tick **Venue and seating** under *Features* to let people choose their seats.
+
+1. **Manage events → Venues → Add a venue**, once per place: its name, address, and its **zones**, front first.
+   - **Numbered**: rows and seats, one line per group of rows: `A-C: 10` is rows A, B and C with 10 seats each; `1-5: 8` works for numbered rows. *Aisle after seat* (e.g. `5, 15`) leaves a gap there; *Seats nobody can choose* (e.g. `A1, B3-B5`) keeps seats back.
+   - **Open**: just how many people (a lawn, standing), no seat numbers.
+   - **Entrance**: a zone can have its own gate; people see it with their seat.
+2. **On the event**: choose the venue (*Features* step), and give each ticket its **zone** (*Tickets* step). A seat in a zone is that zone's ticket: Stalls ₹800, Balcony ₹500, Lawn ₹300.
+3. **People choose their seats** in the app or on the attendee website: a map of the zones, tap the seats (one per person coming in person). The seats are kept for them for 10 minutes while they fill in the form. If they choose none, or register on this website, everyone gets the best seats left in their ticket's zone, side by side where possible.
+4. **Seats** (the event's links) shows the map with who sits where. Their pass, the event page and check-in show each person's seat and entrance.
+
+Once people have seats, the event's venue can't change, and a zone with people's seats can't be removed or lose those seats. Cancelling a registration, or someone moving to online, frees their seats.
+
+## Screens and the live feedback wall
+
+Tick **Screens** under *Features*. The event's links get **Screen and feedback wall**:
+
+- **The screen's address**: open it on the hall's computer or TV (press F11 for full screen). It needs no sign-in, so share it only with the people running the hall; *Make a new address* stops the old one.
+- **What it shows**: a welcome line, your **slides** (programme, lunch, thank-yous), the **live feedback wall**, the **rating so far** and a **QR code** to give feedback. It goes round them by itself and picks up new comments every few seconds.
+- **The wall**: when people give feedback they can tick *Show my comment on the screen*. With *Approve each comment* (on by default) a comment waits in the table below until you open it and choose *Show it*; you can hide any comment later. Anonymous feedback shows as "Anonymous". Feedback must be on for the event.
 
 ## Where and places
 

@@ -79,6 +79,8 @@ class Event extends Model
         'feedback_anonymous',
         'is_paid',
         'paid_settings',
+        'features',
+        'venue_id',
         'created_by',
         'updated_by',
     ];
@@ -97,6 +99,10 @@ class Event extends Model
         'capacity' => 'integer',
         'is_paid' => 'boolean',
         'paid_settings' => 'array',
+        // The feature packs switched on (Support\EventFeatures); null = Core only.
+        'features' => 'array',
+        // Screens: the screen's settings (Support\EventScreens).
+        'screen' => 'array',
     ];
 
     /** The page's colour when none is chosen. */
@@ -285,6 +291,12 @@ class Event extends Model
         return $this->belongsTo(Organisation::class);
     }
 
+    /** The saved venue people choose seats at (pack Venue and seating). */
+    public function seatingVenue(): BelongsTo
+    {
+        return $this->belongsTo(EventVenue::class, 'venue_id');
+    }
+
     public function registrations(): HasMany
     {
         return $this->hasMany(EventRegistration::class);
@@ -369,7 +381,13 @@ class Event extends Model
 
     public function isPast(): bool
     {
-        return ($this->ends_at ?? $this->starts_at->copy()->endOfDay())->isPast();
+        return $this->overAt()->isPast();
+    }
+
+    /** When it is over (UTC): its end, else the end of the day it starts. */
+    public function overAt(): \Carbon\Carbon
+    {
+        return $this->ends_at ?? $this->starts_at->copy()->endOfDay();
     }
 
     public function isPublic(): bool

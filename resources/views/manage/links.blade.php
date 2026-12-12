@@ -1,6 +1,15 @@
 {{-- Record section (Manage events table): the event's other pages. --}}
 <div class="d-flex flex-wrap gap-2">
     <a href="{{ route('events.manage.attendees', $event->uid) }}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-users"></i> Attendees</a>
+    @if ($event->is_paid)
+        <a href="{{ route('events.manage.codes', $event->uid) }}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-ticket"></i> Free passes and codes</a>
+    @endif
+    @if (app(\Iquesters\Event\Services\EventSeating::class)->isOn($event))
+        <a href="{{ route('events.manage.seats', $event->uid) }}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-chair"></i> Seats</a>
+    @endif
+    @if (\Iquesters\Event\Support\EventFeatures::on($event, \Iquesters\Event\Support\EventFeatures::SCREENS))
+        <a href="{{ route('events.manage.screen', $event->uid) }}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-display"></i> Screen and feedback wall</a>
+    @endif
     @if ($event->status !== 'draft')
         <a href="{{ \Iquesters\Foundation\Support\PublicSite::route('events.show', $event->uid) }}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-eye"></i> Event page</a>
     @endif

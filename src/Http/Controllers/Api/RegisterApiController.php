@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Validator;
 use Iquesters\Commerce\Support\OrderException;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Support\EventAccess;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventPaidRegistrar;
@@ -30,6 +31,7 @@ class RegisterApiController extends Controller
     public function __construct(
         private EventRegistrar $registrar,
         private EventPaidRegistrar $paid,
+        private EventSeating $seating,
     ) {}
 
     public function form(Request $request, string $uid): JsonResponse
@@ -55,6 +57,8 @@ class RegisterApiController extends Controller
                 default => null,
             },
             'registration' => $registration ? $this->registrationCard($registration) : null,
+            // Venue and seating: the form's "seats" section is where the seat map goes.
+            'seating' => $this->seating->isOn($event),
             // The form schema the website's event page draws (fields, sections, showWhen…).
             'form' => [
                 'fields' => $form['fields'],
@@ -115,6 +119,29 @@ class RegisterApiController extends Controller
         }
 
         return ApiResponse::success($this->registrationCard($registration->fresh(['order'])) + ['message' => $message], $message);
+    }
+
+    /**
+     * Venue and seating: keep the chosen seats (keys from the seat map) for a few
+     * minutes while the form is filled in; earlier ones go back. Seats someone
+     * else got first come back under "taken".
+     */
+    public function holdSeats(Request $request, string $uid): JsonResponse
+    {
+        $event = $this->find($request, $uid);
+        if (! $event || ! $this->seating->isOn($event)) {
+            return ApiResponse::notFound('This event has no seat map.');
+        }
+        $validator = Validator::make($request->all(), [
+            'seats' => ['present', 'array', 'max:'.(EventRegistration::MAX_GUESTS + 1)],
+            'seats.*' => ['string', 'max:80'],
+        ]);
+        if ($validator->fails()) {
+            return ApiResponse::validationError($validator->errors()->toArray(), $validator->errors()->first());
+        }
+        $held = $this->seating->hold($event, (int) $request->user()->id, $request->input('seats', []));
+
+        return ApiResponse::success($held, $held['taken'] ? 'Someone else just took some of those seats.' : 'Seats kept for '.EventSeating::HOLD_MINUTES.' minutes.');
     }
 
     /** @return array<string, mixed> */

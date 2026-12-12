@@ -58,8 +58,9 @@ final class AccountData
     public static function erase(int $userId): void
     {
         // Still to come: cancelled (the person is gone), so the organiser's numbers are right.
-        self::upcoming($userId)->where('status', '!=', EventRegistration::STATUS_CANCELLED)
-            ->update(['status' => EventRegistration::STATUS_CANCELLED]);
+        $upcoming = self::upcoming($userId)->where('status', '!=', EventRegistration::STATUS_CANCELLED);
+        \Iquesters\Event\Services\EventSeating::releaseAll((clone $upcoming)->pluck('id')->all());
+        $upcoming->update(['status' => EventRegistration::STATUS_CANCELLED]);
 
         foreach (EventRegistration::query()->where('user_id', $userId)->get() as $registration) {
             $people = array_map(function ($person) {
