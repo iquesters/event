@@ -162,6 +162,13 @@
                 </div>
             @endif
 
+            {{-- Schedule: the days and sessions (reserving a seat is on the members' event page and in the apps). --}}
+            @if ($schedule ?? null)
+                <div class="mb-4">
+                    @include('event::partials.schedule', ['event' => $event, 'schedule' => $schedule, 'interactive' => false])
+                </div>
+            @endif
+
             {{-- Location --}}
             @if (! $event->isOnline() && ($event->venue || $event->address))
                 <div>

@@ -96,6 +96,9 @@ class MyRegistrationActionsApiController extends Controller
             $registration = $this->paid->change($registration, $validator->validated(), $request->user());
         } catch (OrderException $e) {
             return ApiResponse::validationError($e->errors ?? [], $e->getMessage());
+        } catch (ValidationException $e) {
+            // Schedule: a day full, or none chosen.
+            return ApiResponse::validationError($e->errors(), collect($e->errors())->flatten()->first() ?? $e->getMessage());
         } catch (\DomainException $e) {
             return ApiResponse::validationError([], $e->getMessage());
         }

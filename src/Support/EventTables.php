@@ -26,6 +26,13 @@ class EventTables
     /** An event's feedback for its screen's wall (Screens). */
     public const WALL = 'event-wall';
 
+    /** Schedule: an event's days, rooms and sessions. */
+    public const DAYS = 'event-days';
+
+    public const ROOMS = 'event-rooms';
+
+    public const SESSIONS = 'event-sessions';
+
     public static function attendees(): array
     {
         return [
@@ -117,6 +124,82 @@ class EventTables
             ],
             'default_view_mode' => 'table',
         ];
+    }
+
+    /** Schedule: an event's days (made from its dates; a row opens the form event-day). */
+    public static function days(): array
+    {
+        return [
+            'entity' => 'event_days',
+            // Replaced per event by the schedule page.
+            'data_url' => '/events/manage/schedule/days',
+            'dt-options' => [
+                'columns' => [
+                    ['data' => 'label', 'title' => 'Day', 'visible' => true, 'link' => true, 'form-schema-uid' => ScheduleForms::DAY, 'orderable' => false],
+                    ['data' => 'date_label', 'title' => 'Date', 'visible' => true, 'orderable' => false],
+                    ['data' => 'hours_label', 'title' => 'Hours', 'visible' => true, 'orderable' => false],
+                    ['data' => 'coming_label', 'title' => 'Coming', 'visible' => true, 'orderable' => false],
+                    ['data' => 'checked_in_label', 'title' => 'Checked in', 'visible' => true, 'orderable' => false],
+                    ['data' => 'sessions_label', 'title' => 'Sessions', 'visible' => true, 'orderable' => false],
+                ],
+                'options' => ['pageLength' => 50, 'order' => [], 'responsive' => true],
+            ],
+            'default_view_mode' => 'table',
+        ];
+    }
+
+    public static function rooms(): array
+    {
+        return [
+            'entity' => 'event_rooms',
+            'data_url' => '/events/manage/schedule/rooms',
+            'dt-options' => [
+                'columns' => [
+                    ['data' => 'name', 'title' => 'Room', 'visible' => true, 'link' => true, 'form-schema-uid' => ScheduleForms::ROOM, 'orderable' => false],
+                    ['data' => 'capacity_label', 'title' => 'Seats', 'visible' => true, 'orderable' => false],
+                    ['data' => 'note', 'title' => 'Where', 'visible' => true, 'orderable' => false],
+                    ['data' => 'sessions_label', 'title' => 'Sessions', 'visible' => true, 'orderable' => false],
+                ],
+                'options' => ['pageLength' => 50, 'order' => [], 'responsive' => true],
+            ],
+            'default_view_mode' => 'table',
+        ];
+    }
+
+    public static function sessions(): array
+    {
+        return [
+            'entity' => 'event_sessions',
+            'data_url' => '/events/manage/schedule/sessions',
+            'dt-options' => [
+                'columns' => [
+                    ['data' => 'title', 'title' => 'Session', 'visible' => true, 'link' => true, 'form-schema-uid' => ScheduleForms::SESSION, 'orderable' => false],
+                    ['data' => 'day_label', 'title' => 'Day', 'visible' => true, 'orderable' => false],
+                    ['data' => 'time_label', 'title' => 'Time', 'visible' => true, 'orderable' => false],
+                    ['data' => 'room_label', 'title' => 'Room', 'visible' => true, 'orderable' => false],
+                    ['data' => 'speakers_label', 'title' => 'Speakers', 'visible' => true, 'orderable' => false],
+                    ['data' => 'seats_label', 'title' => 'Seats', 'visible' => true, 'orderable' => false],
+                    ['data' => 'checked_in_label', 'title' => 'At the door', 'visible' => true, 'orderable' => false],
+                ],
+                'options' => ['pageLength' => 50, 'order' => [], 'responsive' => true],
+            ],
+            'default_view_mode' => 'table',
+        ];
+    }
+
+    public static function ensureDays()
+    {
+        return self::ensure(self::DAYS, 'Event days', 'The days of a multi-day event', self::days());
+    }
+
+    public static function ensureRooms()
+    {
+        return self::ensure(self::ROOMS, 'Event rooms', 'Where sessions are', self::rooms());
+    }
+
+    public static function ensureSessions()
+    {
+        return self::ensure(self::SESSIONS, 'Event sessions', 'Talks, workshops and more, by day', self::sessions());
     }
 
     public static function ensureVenues()

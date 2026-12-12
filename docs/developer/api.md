@@ -52,6 +52,22 @@ When an event has seating, `GET /public/events/{uid}` says `seating: true` and g
 - `quote` and `register` take `seats: [keys]`, one for each person coming in person, in order (the registrant, then the guests); each person's ticket comes from their seat's zone. Without `seats`, the best seats left are given. A seat taken meanwhile is refused with a message.
 - `GET /me/registrations/{uid}`: each person has `seat` ("Stalls A12") and `gate`.
 
+## Days and sessions (Schedule)
+
+When an event has the Schedule pack, `GET /public/events/{uid}` gives `schedule` (null otherwise):
+
+- `days`: each with `uid`, `label`, `date`, `starts_at`, `ends_at` (UTC, ISO 8601), `coming` (signed in: whether the viewer comes that day) and `sessions`.
+- A session: `uid`, `title`, `description`, `speakers` (a list), `starts_at`, `ends_at`, `room` (`name`, `note`), `limited`, `capacity`, `seats_left`, `full`, `over`, `reserved` (seats the viewer holds), `max_seats` (how many they may reserve: them and their guests), `has_online`, and `online_url` only for confirmed pass holders.
+- `ask_days`, `may_change_days`, `may_reserve` say what the viewer can do.
+
+Signed in (`/me/events/{uid}/…`), each answering `{ schedule, my_schedule }`:
+
+- `POST sessions/{session}/reserve` `{ seats }` (default 1): reserve at a limited session, or change how many. A full session, too many seats or an unconfirmed pass comes back as an error under `seats`.
+- `POST sessions/{session}/cancel`: give the seats back.
+- `PUT days` `{ days: [day uids] }`: change the days they come (when the event asks); a full day comes back under `days`.
+
+When the event asks, the registration form has a `days` checkbox field (`options`: one per day, `value` = the day's uid, `disabled` when full, `hint` with the places left); `register` takes `days: [uids]`. `GET /me/registrations/{uid}` adds `days` (the labels chosen, `[]` = every day) and `my_schedule` (the sessions reserved, each with its `day`).
+
 ## Registering from the app (sign-in needed)
 
 | | |

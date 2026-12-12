@@ -80,6 +80,7 @@ class Event extends Model
         'is_paid',
         'paid_settings',
         'features',
+        'ask_days',
         'venue_id',
         'created_by',
         'updated_by',
@@ -103,6 +104,8 @@ class Event extends Model
         'features' => 'array',
         // Screens: the screen's settings (Support\EventScreens).
         'screen' => 'array',
+        // Schedule: the registration form asks "Which days will you come?".
+        'ask_days' => 'boolean',
     ];
 
     /** The page's colour when none is chosen. */
@@ -300,6 +303,24 @@ class Event extends Model
     public function registrations(): HasMany
     {
         return $this->hasMany(EventRegistration::class);
+    }
+
+    /** Schedule: its days, first first. */
+    public function days(): HasMany
+    {
+        return $this->hasMany(EventDay::class)->orderBy('date');
+    }
+
+    /** Schedule: its rooms, in their order. */
+    public function rooms(): HasMany
+    {
+        return $this->hasMany(EventRoom::class)->orderBy('sort')->orderBy('id');
+    }
+
+    /** Schedule: its sessions, in time order. */
+    public function sessions(): HasMany
+    {
+        return $this->hasMany(EventSession::class)->orderBy('starts_at')->orderBy('id');
     }
 
     public function feedbackQuestions(): HasMany

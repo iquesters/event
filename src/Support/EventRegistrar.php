@@ -6,6 +6,8 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\DB;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Models\EventSessionReservation;
+use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
 
 /**
@@ -14,12 +16,15 @@ use Iquesters\Event\Services\EventSeating;
  */
 class EventRegistrar
 {
-    public function __construct(private EventSeating $seating) {}
+    public function __construct(private EventSeating $seating, private EventSchedule $schedule) {}
 
     /**
+     * @param  mixed  $days  Schedule: the days they come (day uids), when the event asks
+     *
      * @throws \DomainException with a message for the person
+     * @throws \Illuminate\Validation\ValidationException a day is full, or none chosen
      */
-    public function register(Authenticatable $user, Event $event, int $guests = 0, ?string $note = null): EventRegistration
+    public function register(Authenticatable $user, Event $event, int $guests = 0, ?string $note = null, mixed $days = null): EventRegistration
     {
         if (! EventAccess::mayRegister($user, $event)) {
             throw new \DomainException('Only members of '.$event->organisation?->name.' can register.');
@@ -31,7 +36,7 @@ class EventRegistrar
 
         $guests = max(0, min(EventRegistration::MAX_GUESTS, $guests));
 
-        return DB::transaction(function () use ($user, $event, $guests, $note) {
+        return DB::transaction(function () use ($user, $event, $guests, $note, $days) {
             // Lock the event row: registrations for it are counted one at a time.
             $event = Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
 
@@ -52,6 +57,8 @@ class EventRegistrar
             }
 
             $values = ['status' => EventRegistration::STATUS_REGISTERED, 'guests' => $guests, 'note' => $note ? mb_substr(trim($note), 0, 500) : null];
+            // Schedule: "Which days will you come?" (each day with room for them).
+            $values['days'] = $this->schedule->chosenDays($event, $days, $event->isOnline() ? 0 : 1 + $guests, $existing);
 
             $registration = $existing
                 ? tap($existing)->update($values)
@@ -69,7 +76,10 @@ class EventRegistrar
             ->where('event_id', $event->id)
             ->where('user_id', $user->getAuthIdentifier())
             ->where('status', EventRegistration::STATUS_REGISTERED);
-        EventSeating::releaseAll((clone $registrations)->pluck('id')->all());
+        $ids = (clone $registrations)->pluck('id')->all();
+        EventSeating::releaseAll($ids);
+        // Schedule: the seats they reserved at sessions.
+        EventSessionReservation::query()->whereIn('registration_id', $ids)->delete();
         $registrations->update(['status' => EventRegistration::STATUS_CANCELLED]);
     }
 

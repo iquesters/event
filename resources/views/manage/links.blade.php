@@ -4,6 +4,9 @@
     @if ($event->is_paid)
         <a href="{{ route('events.manage.codes', $event->uid) }}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-ticket"></i> Free passes and codes</a>
     @endif
+    @if (app(\Iquesters\Event\Services\EventSchedule::class)->isOn($event))
+        <a href="{{ route('events.manage.schedule', $event->uid) }}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-calendar-days"></i> Days and sessions</a>
+    @endif
     @if (app(\Iquesters\Event\Services\EventSeating::class)->isOn($event))
         <a href="{{ route('events.manage.seats', $event->uid) }}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-chair"></i> Seats</a>
     @endif

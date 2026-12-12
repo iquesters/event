@@ -101,5 +101,9 @@ class EventSeeder extends BaseSeeder
         // Venues, and the screen's feedback wall (generic tables).
         \Iquesters\Event\Support\EventTables::ensureVenues();
         \Iquesters\Event\Support\EventTables::ensureWall();
+        // Schedule: an event's days, rooms and sessions.
+        \Iquesters\Event\Support\EventTables::ensureDays();
+        \Iquesters\Event\Support\EventTables::ensureRooms();
+        \Iquesters\Event\Support\EventTables::ensureSessions();
     }
 }

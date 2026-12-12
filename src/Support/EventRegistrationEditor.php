@@ -162,6 +162,12 @@ class EventRegistrationEditor
         // The donation as chosen: one of the suggested amounts, another amount, or none.
         $data['donation_choice'] = EventPaidRegistrar::donationChoiceOf($registration->event, (float) $registration->donation);
         $data['code'] = $registration->order?->discount_code;
+        // Days and sessions: the days they chose (none chosen: every day, all ticked).
+        if (app(\Iquesters\Event\Services\EventSchedule::class)->asksDays($registration->event)) {
+            $days = $registration->event->days()->get(['id', 'uid']);
+            $data['days'] = $days->filter(fn ($day) => ! is_array($registration->days) || in_array((int) $day->id, array_map('intval', $registration->days), true))
+                ->pluck('uid')->values()->all();
+        }
 
         return $data;
     }

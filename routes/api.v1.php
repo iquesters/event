@@ -26,6 +26,7 @@
 
 use Illuminate\Support\Facades\Route;
 use Iquesters\Event\Http\Controllers\Api\MyRegistrationsApiController;
+use Iquesters\Event\Http\Controllers\Api\MyScheduleApiController;
 use Iquesters\Event\Http\Controllers\Api\PublicEventApiController;
 use Iquesters\Event\Http\Controllers\Api\MyRegistrationActionsApiController;
 use Iquesters\Event\Http\Controllers\Api\RegisterApiController;
@@ -50,6 +51,13 @@ Route::middleware('auth:sanctum')->prefix('me')->name('me.')->group(function () 
     Route::post('events/{uid}/register', [RegisterApiController::class, 'register'])->where('uid', Uid::PATTERN)->middleware('throttle:10,1')->name('events.register');
     // Venue and seating: keep the chosen seats for a few minutes while the form is filled in.
     Route::post('events/{uid}/seats/hold', [RegisterApiController::class, 'holdSeats'])->where('uid', Uid::PATTERN)->middleware('throttle:30,1')->name('events.seats.hold');
+
+    // Schedule: reserve seats at a limited session, give them back; change the days they come.
+    Route::controller(MyScheduleApiController::class)->where(['uid' => Uid::PATTERN, 'session' => Uid::PATTERN])->middleware('throttle:30,1')->group(function () {
+        Route::post('events/{uid}/sessions/{session}/reserve', 'reserve')->name('events.sessions.reserve');
+        Route::post('events/{uid}/sessions/{session}/cancel', 'cancel')->name('events.sessions.cancel');
+        Route::put('events/{uid}/days', 'days')->name('events.days');
+    });
 
     // The registrant's own actions (the event page's buttons): cancel, change who comes, correct details, feedback.
     Route::controller(MyRegistrationActionsApiController::class)->where(['uid' => Uid::PATTERN])->middleware('throttle:30,1')->group(function () {
