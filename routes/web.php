@@ -25,7 +25,7 @@ Route::middleware('web')->group(function () use ($ulid) {
     Route::get('explore/events', [ExploreEventController::class, 'index'])->middleware('public.pages:event')->name('events.explore');
     // An event's screen for the hall (Screens): no sign-in, its address is its key.
     Route::get('screen/{key}', [EventScreenController::class, 'show'])->where('key', '[A-Za-z0-9]{32}')->name('events.screen');
-    Route::get('screen/{key}/data', [EventScreenController::class, 'data'])->where('key', '[A-Za-z0-9]{32}')->middleware('throttle:30,1')->name('events.screen.data');
+    Route::get('screen/{key}/data', [EventScreenController::class, 'data'])->where('key', '[A-Za-z0-9]{32}')->middleware('throttle:30,1,event-screen')->name('events.screen.data');
 
     Route::middleware('auth')->group(function () use ($ulid) {
         // Super-admins and organisation admins; the controller limits them to their organisations.
@@ -50,7 +50,7 @@ Route::middleware('web')->group(function () use ($ulid) {
             Route::get('/{uid}/attendees.csv', [EventManageController::class, 'export'])->where('uid', $ulid)->name('export');
             // Check-in at the entrance: the scanner page (phone camera, or the code typed in), check in, undo.
             Route::get('/{uid}/check-in', [EventCheckInController::class, 'show'])->where('uid', $ulid)->name('check-in');
-            Route::post('/{uid}/check-in', [EventCheckInController::class, 'checkIn'])->where('uid', $ulid)->middleware('throttle:120,1')->name('check-in.store');
+            Route::post('/{uid}/check-in', [EventCheckInController::class, 'checkIn'])->where('uid', $ulid)->middleware('throttle:120,1,event-check-in')->name('check-in.store');
             Route::post('/{uid}/check-in/undo', [EventCheckInController::class, 'undo'])->where('uid', $ulid)->name('check-in.undo');
             // Paid events: admins add attendees (crew, invited guests, desk payments) and cancel unpaid ones.
             Route::post('/{uid}/attendees', [EventManageController::class, 'addAttendee'])->where('uid', $ulid)->name('attendees.add');
@@ -76,7 +76,7 @@ Route::middleware('web')->group(function () use ($ulid) {
             Route::post('/venues', [EventVenueController::class, 'store'])->name('venues.store');
             Route::put('/venues/{uid}', [EventVenueController::class, 'update'])->where('uid', $ulid)->name('venues.update');
             // The venue form's live seat plan while typing (nothing saved).
-            Route::post('/venues/preview', [EventVenueController::class, 'preview'])->middleware('throttle:120,1')->name('venues.preview');
+            Route::post('/venues/preview', [EventVenueController::class, 'preview'])->middleware('throttle:120,1,event-venue-preview')->name('venues.preview');
             // A venue's seat plan: a section of its record.
             Route::get('/venues/{uid}/plan', [EventVenueController::class, 'plan'])->where('uid', $ulid)->name('venues.plan');
             // A click on a seat of the plan: block it, or free it again.
@@ -129,15 +129,15 @@ Route::middleware('web')->group(function () use ($ulid) {
             Route::get('/{uid}', [EventController::class, 'show'])->where('uid', $ulid)->name('show');
             Route::post('/{uid}/register', [EventController::class, 'register'])->where('uid', $ulid)->name('register');
             // Paid events: the registration with guests and meals; then the pay page.
-            Route::post('/{uid}/pay-register', [EventController::class, 'payRegister'])->where('uid', $ulid)->name('pay-register');
-            Route::post('/{uid}/pay-quote', [EventController::class, 'payQuote'])->where('uid', $ulid)->name('pay-quote');
+            Route::post('/{uid}/pay-register', [EventController::class, 'payRegister'])->where('uid', $ulid)->middleware('throttle:10,1,event-register')->name('pay-register');
+            Route::post('/{uid}/pay-quote', [EventController::class, 'payQuote'])->where('uid', $ulid)->middleware('throttle:60,1,event-quote')->name('pay-quote');
             // Before going on to pay: change who comes (the same order, at today's prices).
-            Route::post('/{uid}/pay-register/change', [EventController::class, 'changeRegistration'])->where('uid', $ulid)->name('pay-register.change');
+            Route::post('/{uid}/pay-register/change', [EventController::class, 'changeRegistration'])->where('uid', $ulid)->middleware('throttle:10,1,event-change')->name('pay-register.change');
             // The registrant corrects their registration's details until registration closes.
             Route::put('/{uid}/registration', [EventController::class, 'updateRegistration'])->where('uid', $ulid)->name('registration.update');
             Route::delete('/{uid}/register', [EventController::class, 'cancel'])->where('uid', $ulid)->name('cancel');
             // Schedule: reserve seats at a limited session ({uid} = the session), give them back; change the days they come.
-            Route::post('/sessions/{uid}/reserve', [EventSessionController::class, 'reserve'])->where('uid', $ulid)->middleware('throttle:30,1')->name('sessions.reserve');
+            Route::post('/sessions/{uid}/reserve', [EventSessionController::class, 'reserve'])->where('uid', $ulid)->middleware('throttle:30,1,event-session')->name('sessions.reserve');
             Route::delete('/sessions/{uid}/reserve', [EventSessionController::class, 'unreserve'])->where('uid', $ulid)->name('sessions.unreserve');
             Route::put('/{uid}/days', [EventSessionController::class, 'days'])->where('uid', $ulid)->name('days');
             // Feedback (the QR poster links here).

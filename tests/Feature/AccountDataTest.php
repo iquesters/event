@@ -113,4 +113,36 @@ class AccountDataTest extends TestCase
         $this->assertStringContainsString($otherShared->uid, $keptRegistration->fresh()->note);
         $this->assertSame(['Both accounts were registered for "Reunion Dinner": both registrations are kept, and the organiser can see they are the same person.'], $notes);
     }
+
+    public function test_a_cancelled_event_never_holds_the_deletion_up(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $user = $this->makeUser();
+        $event = $this->makeEvent($organisation, ['title' => 'Reunion Dinner']);
+        $this->registration($event, $user->id, ['order_id' => $this->order($event, $user->id, Order::STATUS_PAID, 1500)->id]);
+        $this->assertNotSame([], AccountLifecycle::blockersFor($user->id));
+
+        // The organisers called it off: nothing the person could cancel or pay is left.
+        $event->update(['status' => Event::STATUS_CANCELLED]);
+        $this->assertStringNotContainsString('Reunion Dinner', implode(' | ', AccountLifecycle::blockersFor($user->id)));
+    }
+
+    public function test_merging_moves_the_live_registration_when_the_kept_account_had_cancelled(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $kept = $this->makeUser();
+        $other = $this->makeUser();
+        $event = $this->makeEvent($organisation, ['title' => 'Reunion Dinner']);
+        $cancelled = $this->registration($event, $kept->id, ['status' => EventRegistration::STATUS_CANCELLED, 'note' => null]);
+        $live = $this->registration($event, $other->id, ['note' => null]);
+
+        $notes = AccountLifecycle::move($other->id, $kept->id);
+
+        // The paid, live one is on the kept account now; the cancelled one stays behind, both marked.
+        $this->assertSame($kept->id, (int) $live->fresh()->user_id);
+        $this->assertSame($other->id, (int) $cancelled->fresh()->user_id);
+        $this->assertStringContainsString($cancelled->uid, $live->fresh()->note);
+        $this->assertStringContainsString($live->uid, $cancelled->fresh()->note);
+        $this->assertSame([], $notes);
+    }
 }

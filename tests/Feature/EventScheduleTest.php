@@ -230,5 +230,13 @@ class EventScheduleTest extends TestCase
         $this->assertNotNull($ann->fresh()->checked_in_at); // still in on Day 2
         $this->postJson($url.'/undo', ['code' => $ann->uid, 'at' => 'day:'.$two->uid])->assertOk();
         $this->assertNull($ann->fresh()->checked_in_at);
+
+        // A door still set to a session that is gone: refused, never a check-in for the whole event.
+        $workshop->delete();
+        $this->postJson($url, ['code' => $ben->uid, 'at' => 'session:'.$workshop->uid])->assertStatus(422)
+            ->assertJsonPath('result', 'stale_place')->assertJsonPath('message', 'This door\'s place has changed or gone: reload the page and choose where you check people in.');
+        $this->assertNull($ben->fresh()->checked_in_at);
+        // The page itself picks a place that is there.
+        $this->get($url.'?at=session:'.$workshop->uid)->assertOk();
     }
 }

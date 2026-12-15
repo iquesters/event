@@ -215,7 +215,8 @@ class PublicEvents
         $query->where('status', Event::STATUS_PUBLISHED)
             ->where('registration_open', true)
             ->where(fn (Builder $q) => $q->whereNull('registration_closes_at')->orWhere('registration_closes_at', '>', $now))
-            ->where(fn (Builder $q) => $q->where('ends_at', '>=', $now)->orWhere(fn (Builder $q) => $q->whereNull('ends_at')->where('starts_at', '>=', $now)))
+            // Not over (Event::isPast): its end, else the end of the day it starts (one today with no end stays open all day).
+            ->where(fn (Builder $q) => $q->where('ends_at', '>=', $now)->orWhere(fn (Builder $q) => $q->whereNull('ends_at')->where('starts_at', '>=', $now->copy()->startOfDay())))
             // Not full; in person and online always has room online.
             ->where(fn (Builder $q) => $q->whereNull('capacity')
                 ->orWhere('location_type', Event::LOCATION_HYBRID)

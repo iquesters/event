@@ -6,6 +6,7 @@ use Iquesters\Foundation\Rules\MobileNumber;
 use Iquesters\Foundation\Support\Phone;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\Rule;
 use Iquesters\Commerce\Models\Order;
 use Iquesters\Commerce\Models\OrderLine;
@@ -226,6 +227,9 @@ class EventPaidRegistrar
         if (! $admin && (! $user || ! EventAccess::mayRegister($user, $event))) {
             throw new \DomainException('Only members of '.$event->organisation?->name.' can register.');
         }
+        if (! $admin) {
+            $this->refuseWhileWaiting($event, $user, $data['code'] ?? null);
+        }
         // An admin adds someone: linked to their account when the email has one.
         $userId = $admin ? $this->userIdByEmail($data['email'] ?? null) : (int) $user->getAuthIdentifier();
 
@@ -233,86 +237,94 @@ class EventPaidRegistrar
         $mode = $event->attendModeFor($data['attend_mode'] ?? null);
         $people = $this->people($event, $data, $admin, $mode);
 
-        $registration = DB::transaction(function () use ($event, $data, &$people, $admin, $by, $userId, $mode) {
-            $event = Event::query()->with('organisation')->whereKey($event->id)->lockForUpdate()->firstOrFail();
+        try {
+            $registration = DB::transaction(function () use ($event, $data, &$people, $admin, $by, $userId, $mode) {
+                $event = Event::query()->with('organisation')->whereKey($event->id)->lockForUpdate()->firstOrFail();
 
-            $existing = $userId ? EventRegistration::query()->where('event_id', $event->id)->where('user_id', $userId)->first() : null;
-            if ($existing?->isActive()) {
-                throw new \DomainException($admin ? 'This person is already registered.' : "You're already registered.");
+                $existing = $userId ? EventRegistration::query()->where('event_id', $event->id)->where('user_id', $userId)->first() : null;
+                if ($existing?->isActive()) {
+                    throw new \DomainException($admin ? 'This person is already registered.' : "You're already registered.");
+                }
+                if ($event->status === Event::STATUS_CANCELLED || $event->isPast()) {
+                    throw new \DomainException($event->status === Event::STATUS_CANCELLED ? 'This event was cancelled.' : 'This event is over.');
+                }
+                if (! $admin && ($reason = $event->registrationClosedReason())) {
+                    throw new \DomainException($reason);
+                }
+                // The places limit: everyone, or on an "In person and online" event those coming in person.
+                $coming = $event->isHybrid() ? count(array_filter($people, fn ($p) => $p['attend_mode'] === EventRegistration::ATTEND_IN_PERSON)) : count($people);
+                $left = $coming > 0 ? $event->seatsLeft() : null;
+                if (! $admin && $left !== null && $left < $coming) {
+                    $where = $event->isHybrid() ? ' in person (you can still join online)' : '';
+                    throw new \DomainException($left === 0 ? "No places are left{$where}." : ($left === 1 ? "Only 1 place is left{$where}." : "Only {$left} places are left{$where}."));
+                }
+
+                $values = [
+                    'status' => EventRegistration::STATUS_AWAITING_PAYMENT,
+                    'name' => $people[0]['name'],
+                    'email' => $people[0]['email'],
+                    'phone' => $people[0]['phone'],
+                    'gender' => $people[0]['gender'],
+                    'meal' => $people[0]['meal'],
+                    // Kept for an "In person and online" event (else the event's own way).
+                    'attend_mode' => $event->isHybrid() ? $mode : null,
+                    // How many of them join online (each chooses).
+                    'online_people' => $event->isHybrid() ? count(array_filter($people, fn ($p) => $p['attend_mode'] === EventRegistration::ATTEND_ONLINE)) : 0,
+                    'guests' => count($people) - 1,
+                    'adults' => count(array_filter($people, fn ($p) => $p['age_group'] === 'adult')),
+                    'children' => count(array_filter($people, fn ($p) => $p['age_group'] === 'child')),
+                    'veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'veg')),
+                    'non_veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'non_veg')),
+                    'donation' => self::donationAmount($event, $data),
+                    'people' => $people,
+                    // Schedule: the days they come (each with room for them); null: every day.
+                    'days' => $this->schedule->chosenDays($event, $data['days'] ?? null, $event->isOnline() ? 0 : $coming, $existing, $admin),
+                    'note' => isset($data['note']) ? mb_substr(trim((string) $data['note']), 0, 500) : null,
+                    'source' => $admin ? 'admin' : 'self',
+                    'terms_accepted_at' => $admin ? null : now(),
+                    'added_by' => $admin ? $by : null,
+                    'order_id' => null,
+                ];
+                // A cancelled registration of the same person is used again (one per person per event).
+                $registration = $existing
+                    ? tap($existing)->update($values)
+                    : EventRegistration::create($values + ['event_id' => $event->id, 'user_id' => $userId]);
+
+                $items = $this->items($event, $registration, $people, $admin, $userId, self::donationAmount($event, $data), $mode);
+                // Seating: the seats chosen (else the best left, in each one's ticket's zone).
+                $this->seating->take($event, $registration, $people, $userId);
+                $order = $this->orders->create($event->organisation, [
+                    'user_id' => $userId,
+                    'name' => $people[0]['name'],
+                    'email' => $people[0]['email'],
+                    'phone' => $people[0]['phone'],
+                ], $items, [
+                    // Numbered by commerce (its order_reference_prefix setting).
+                    'source' => $admin ? 'admin' : 'event_registration',
+                    'ref_type' => EventRegistration::ORDER_REF,
+                    'ref_id' => $registration->id,
+                    'admin' => $admin,
+                    'by' => $by,
+                    'notes' => $event->title,
+                    'code' => $data['code'] ?? null,
+                ]);
+
+                $registration->update([
+                    // Each person with their ticket's name (and seat).
+                    'people' => self::kept($people),
+                    'order_id' => $order->id,
+                    'status' => self::statusFor($order->status) ?? EventRegistration::STATUS_AWAITING_PAYMENT,
+                ]);
+
+                return $registration;
+            });
+        } catch (OrderException $e) {
+            if (! $admin) {
+                self::codeRefused($event, $user, $data['code'] ?? null, $e);
             }
-            if ($event->status === Event::STATUS_CANCELLED || $event->isPast()) {
-                throw new \DomainException($event->status === Event::STATUS_CANCELLED ? 'This event was cancelled.' : 'This event is over.');
-            }
-            if (! $admin && ($reason = $event->registrationClosedReason())) {
-                throw new \DomainException($reason);
-            }
-            // The places limit: everyone, or on an "In person and online" event those coming in person.
-            $coming = $event->isHybrid() ? count(array_filter($people, fn ($p) => $p['attend_mode'] === EventRegistration::ATTEND_IN_PERSON)) : count($people);
-            $left = $coming > 0 ? $event->seatsLeft() : null;
-            if (! $admin && $left !== null && $left < $coming) {
-                $where = $event->isHybrid() ? ' in person (you can still join online)' : '';
-                throw new \DomainException($left === 0 ? "No places are left{$where}." : ($left === 1 ? "Only 1 place is left{$where}." : "Only {$left} places are left{$where}."));
-            }
 
-            $values = [
-                'status' => EventRegistration::STATUS_AWAITING_PAYMENT,
-                'name' => $people[0]['name'],
-                'email' => $people[0]['email'],
-                'phone' => $people[0]['phone'],
-                'gender' => $people[0]['gender'],
-                'meal' => $people[0]['meal'],
-                // Kept for an "In person and online" event (else the event's own way).
-                'attend_mode' => $event->isHybrid() ? $mode : null,
-                // How many of them join online (each chooses).
-                'online_people' => $event->isHybrid() ? count(array_filter($people, fn ($p) => $p['attend_mode'] === EventRegistration::ATTEND_ONLINE)) : 0,
-                'guests' => count($people) - 1,
-                'adults' => count(array_filter($people, fn ($p) => $p['age_group'] === 'adult')),
-                'children' => count(array_filter($people, fn ($p) => $p['age_group'] === 'child')),
-                'veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'veg')),
-                'non_veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'non_veg')),
-                'donation' => self::donationAmount($event, $data),
-                'people' => $people,
-                // Schedule: the days they come (each with room for them); null: every day.
-                'days' => $this->schedule->chosenDays($event, $data['days'] ?? null, $event->isOnline() ? 0 : $coming, $existing, $admin),
-                'note' => isset($data['note']) ? mb_substr(trim((string) $data['note']), 0, 500) : null,
-                'source' => $admin ? 'admin' : 'self',
-                'terms_accepted_at' => $admin ? null : now(),
-                'added_by' => $admin ? $by : null,
-                'order_id' => null,
-            ];
-            // A cancelled registration of the same person is used again (one per person per event).
-            $registration = $existing
-                ? tap($existing)->update($values)
-                : EventRegistration::create($values + ['event_id' => $event->id, 'user_id' => $userId]);
-
-            $items = $this->items($event, $registration, $people, $admin, $userId, self::donationAmount($event, $data), $mode);
-            // Seating: the seats chosen (else the best left, in each one's ticket's zone).
-            $this->seating->take($event, $registration, $people, $userId);
-            $order = $this->orders->create($event->organisation, [
-                'user_id' => $userId,
-                'name' => $people[0]['name'],
-                'email' => $people[0]['email'],
-                'phone' => $people[0]['phone'],
-            ], $items, [
-                // Numbered by commerce (its order_reference_prefix setting).
-                'source' => $admin ? 'admin' : 'event_registration',
-                'ref_type' => EventRegistration::ORDER_REF,
-                'ref_id' => $registration->id,
-                'admin' => $admin,
-                'by' => $by,
-                'notes' => $event->title,
-                'code' => $data['code'] ?? null,
-            ]);
-
-            $registration->update([
-                // Each person with their ticket's name (and seat).
-                'people' => self::kept($people),
-                'order_id' => $order->id,
-                'status' => self::statusFor($order->status) ?? EventRegistration::STATUS_AWAITING_PAYMENT,
-            ]);
-
-            return $registration;
-        });
+            throw $e;
+        }
 
         static::logInfo('Paid registration', ['event' => $event->uid, 'registration' => $registration->uid, 'people' => count($people), 'admin' => $admin]);
         // The email: payment due, or confirmed when there's nothing to pay (notifications module, if installed).
@@ -355,68 +367,75 @@ class EventPaidRegistrar
                 : 'This registration can no longer be changed.');
         }
 
+        $this->refuseWhileWaiting($event, $user, $data['code'] ?? null);
         $mode = $event->attendModeFor($data['attend_mode'] ?? null);
         $people = $this->people($event, $data, false, $mode);
         $before = array_values((array) $registration->people);
         $previousTotal = (float) $registration->order?->total;
 
-        DB::transaction(function () use ($registration, $event, $data, &$people, $userId, $mode, $before) {
-            $event = Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
-            // The places: those coming in person, with the places this registration already holds free for it.
-            $inPerson = fn (array $list) => $event->isHybrid()
-                ? count(array_filter($list, fn ($p) => $registration->attendModeOf((array) $p) === EventRegistration::ATTEND_IN_PERSON))
-                : count($list);
-            $coming = $inPerson($people);
-            $left = $coming > 0 && $event->seatsLeft() !== null ? $event->seatsLeft() + $inPerson($before) : null;
-            if ($left !== null && $left < $coming) {
-                $where = $event->isHybrid() ? ' in person (you can still join online)' : '';
-                throw new \DomainException($left === 1 ? "Only 1 place is left{$where}." : "Only {$left} places are left{$where}.");
-            }
+        try {
+            DB::transaction(function () use ($registration, $event, $data, &$people, $userId, $mode, $before) {
+                $event = Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
+                // The places: those coming in person, with the places this registration already holds free for it.
+                $inPerson = fn (array $list) => $event->isHybrid()
+                    ? count(array_filter($list, fn ($p) => $registration->attendModeOf((array) $p) === EventRegistration::ATTEND_IN_PERSON))
+                    : count($list);
+                $coming = $inPerson($people);
+                $left = $coming > 0 && $event->seatsLeft() !== null ? $event->seatsLeft() + $inPerson($before) : null;
+                if ($left !== null && $left < $coming) {
+                    $where = $event->isHybrid() ? ' in person (you can still join online)' : '';
+                    throw new \DomainException($left === 1 ? "Only 1 place is left{$where}." : "Only {$left} places are left{$where}.");
+                }
 
-            // Schedule: the days they come, as chosen now (not on the form: as before).
-            $days = array_key_exists('days', $data)
-                ? $this->schedule->chosenDays($event, $data['days'], $event->isOnline() ? 0 : $coming, $registration)
-                : $registration->days;
+                // Schedule: the days they come, as chosen now (not on the form: as before).
+                $days = array_key_exists('days', $data)
+                    ? $this->schedule->chosenDays($event, $data['days'], $event->isOnline() ? 0 : $coming, $registration)
+                    : $registration->days;
 
-            $items = $this->items($event, $registration, $people, false, $userId, self::donationAmount($event, $data), $mode);
-            // Seats: as chosen now, else each person keeps theirs (a new guest gets the best left).
-            $this->seating->take($event, $registration, $people, $userId);
-            $order = $this->orders->change($registration->order, $items, [
-                'by' => $userId,
-                'note' => self::peopleChange($before, $people),
-                // Not asked on the form (no codes any more): the order keeps its own.
-                ...(array_key_exists('code', $data) ? ['code' => (string) $data['code']] : []),
-            ]);
-
-            $registration->update([
-                'name' => $people[0]['name'],
-                'email' => $people[0]['email'],
-                'phone' => $people[0]['phone'],
-                'gender' => $people[0]['gender'],
-                'meal' => $people[0]['meal'],
-                'attend_mode' => $event->isHybrid() ? $mode : null,
-                'online_people' => $event->isHybrid() ? count(array_filter($people, fn ($p) => $p['attend_mode'] === EventRegistration::ATTEND_ONLINE)) : 0,
-                'guests' => count($people) - 1,
-                'adults' => count(array_filter($people, fn ($p) => $p['age_group'] === 'adult')),
-                'children' => count(array_filter($people, fn ($p) => $p['age_group'] === 'child')),
-                'veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'veg')),
-                'non_veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'non_veg')),
-                'donation' => self::donationAmount($event, $data),
-                'people' => self::kept($people),
-                'days' => $days,
-                'status' => self::statusFor($order->status) ?? EventRegistration::STATUS_AWAITING_PAYMENT,
-                'edit_history' => [...(array) $registration->edit_history, [
-                    'at' => now()->toIso8601String(),
+                $items = $this->items($event, $registration, $people, false, $userId, self::donationAmount($event, $data), $mode);
+                // Seats: as chosen now, else each person keeps theirs (a new guest gets the best left).
+                $this->seating->take($event, $registration, $people, $userId);
+                $order = $this->orders->change($registration->order, $items, [
                     'by' => $userId,
-                    'by_name' => $registration->user?->name,
-                    'admin' => false,
-                    'changes' => array_values(array_filter([
-                        self::peopleChange($before, $people),
-                        'Total: ₹'.number_format((float) $registration->order->total, 2).' → ₹'.number_format((float) $order->total, 2),
-                    ])),
-                ]],
-            ]);
-        });
+                    'note' => self::peopleChange($before, $people),
+                    // Not asked on the form (no codes any more): the order keeps its own.
+                    ...(array_key_exists('code', $data) ? ['code' => (string) $data['code']] : []),
+                ]);
+
+                $registration->update([
+                    'name' => $people[0]['name'],
+                    'email' => $people[0]['email'],
+                    'phone' => $people[0]['phone'],
+                    'gender' => $people[0]['gender'],
+                    'meal' => $people[0]['meal'],
+                    'attend_mode' => $event->isHybrid() ? $mode : null,
+                    'online_people' => $event->isHybrid() ? count(array_filter($people, fn ($p) => $p['attend_mode'] === EventRegistration::ATTEND_ONLINE)) : 0,
+                    'guests' => count($people) - 1,
+                    'adults' => count(array_filter($people, fn ($p) => $p['age_group'] === 'adult')),
+                    'children' => count(array_filter($people, fn ($p) => $p['age_group'] === 'child')),
+                    'veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'veg')),
+                    'non_veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'non_veg')),
+                    'donation' => self::donationAmount($event, $data),
+                    'people' => self::kept($people),
+                    'days' => $days,
+                    'status' => self::statusFor($order->status) ?? EventRegistration::STATUS_AWAITING_PAYMENT,
+                    'edit_history' => [...(array) $registration->edit_history, [
+                        'at' => now()->toIso8601String(),
+                        'by' => $userId,
+                        'by_name' => $registration->user?->name,
+                        'admin' => false,
+                        'changes' => array_values(array_filter([
+                            self::peopleChange($before, $people),
+                            'Total: ₹'.number_format((float) $registration->order->total, 2).' → ₹'.number_format((float) $order->total, 2),
+                        ])),
+                    ]],
+                ]);
+            });
+        } catch (OrderException $e) {
+            self::codeRefused($event, $user, $data['code'] ?? null, $e);
+
+            throw $e;
+        }
 
         // Schedule: fewer people now, so no more seats reserved at a session than they are.
         EventSessionReservation::query()->where('registration_id', $registration->id)->where('seats', '>', count($people))->update(['seats' => count($people)]);
@@ -615,6 +634,12 @@ class EventPaidRegistrar
         if ($items === []) {
             return ['people' => [], 'code' => null];
         }
+        // Too many codes refused (someone guessing): priced without it, and told to wait.
+        $typed = is_string($code) ? trim(mb_substr($code, 0, 40)) : '';
+        $waiting = $typed !== '' ? self::codeWait($event, $user) : null;
+        if ($waiting) {
+            $code = null;
+        }
         try {
             $quote = $this->orders->quote($event->organisation, $items, [
                 'code' => is_string($code) ? mb_substr($code, 0, 40) : null,
@@ -636,7 +661,74 @@ class EventPaidRegistrar
             ];
         }
 
-        return ['people' => $people, 'code' => $quote['code'] ? array_intersect_key($quote['code'], ['code' => 1, 'ok' => 1, 'message' => 1]) : null];
+        if ($typed !== '' && ! $waiting && $quote['code'] && ! $quote['code']['ok']) {
+            self::remember($event, $user, $typed);
+        }
+
+        return ['people' => $people, 'code' => $waiting
+            ? ['code' => mb_strtoupper($typed), 'ok' => false, 'message' => $waiting]
+            : ($quote['code'] ? array_intersect_key($quote['code'], ['code' => 1, 'ok' => 1, 'message' => 1]) : null)];
+    }
+
+    /**
+     * Different codes one person may have had refused at one event (while working out the
+     * total or registering) before waiting: codes can't be guessed. Each code counts once,
+     * so typing one, or changing other fields with a wrong one in the box, isn't held up.
+     */
+    private const CODE_TRIES = 15;
+
+    /** Minutes the person waits, from the last code refused. */
+    private const CODE_WAIT = 10;
+
+    private static function codeKey(Event $event, ?Authenticatable $user): string
+    {
+        return 'event-code:'.$event->id.':'.($user ? 'u'.$user->getAuthIdentifier() : 'ip'.request()->ip());
+    }
+
+    /** "Too many codes tried…" while the person must wait, else null. */
+    private static function codeWait(Event $event, ?Authenticatable $user): ?string
+    {
+        $tried = Cache::get(self::codeKey($event, $user));
+        if (! is_array($tried) || count($tried['codes'] ?? []) < self::CODE_TRIES) {
+            return null;
+        }
+        $minutes = max(1, (int) ceil((($tried['until'] ?? 0) - now()->getTimestamp()) / 60));
+
+        return "Too many codes tried. Please try again in {$minutes} ".($minutes === 1 ? 'minute' : 'minutes').'.';
+    }
+
+    /** A code refused: counted (once each). */
+    private static function remember(Event $event, ?Authenticatable $user, string $code): void
+    {
+        $key = self::codeKey($event, $user);
+        $tried = Cache::get($key);
+        $codes = is_array($tried) ? (array) ($tried['codes'] ?? []) : [];
+        $code = mb_strtoupper(trim($code));
+        if (! in_array($code, $codes, true)) {
+            $codes[] = $code;
+        }
+        $until = now()->addMinutes(self::CODE_WAIT);
+        Cache::put($key, ['codes' => array_slice($codes, -50), 'until' => $until->getTimestamp()], $until);
+    }
+
+    /** The order refused the code they sent: counted. */
+    private static function codeRefused(Event $event, ?Authenticatable $user, mixed $code, OrderException $e): void
+    {
+        if (is_string($code) && trim($code) !== '' && isset($e->errors['code'])) {
+            self::remember($event, $user, $code);
+        }
+    }
+
+    /**
+     * Registering or changing with a code while the person must wait: refused.
+     *
+     * @throws OrderException on the code's field
+     */
+    private function refuseWhileWaiting(Event $event, ?Authenticatable $user, mixed $code): void
+    {
+        if (is_string($code) && trim($code) !== '' && ($wait = self::codeWait($event, $user))) {
+            throw OrderException::for('code', $wait);
+        }
     }
 
     /** @return array<int, array{name: string, email: ?string, phone: ?string, gender: string, meal: string, age_group: string, ticket_id: int, role: string}> */

@@ -44,7 +44,7 @@ class EventCheckInController extends Controller
             'event' => $event,
             'places' => $places,
             'at' => $places === [] ? '' : $at,
-            'counts' => $this->counts($event, $this->place($event, $at)),
+            'counts' => $this->counts($event, $this->place($event, $at) ?: null),
         ]);
     }
 
@@ -52,6 +52,9 @@ class EventCheckInController extends Controller
     {
         $event = $this->find($request, $uid);
         $place = $this->place($event, (string) $request->input('at'));
+        if ($place === false) {
+            return $this->answer($event, 'stale_place', null, 422);
+        }
         $registration = $this->registration($event, (string) $request->input('code'));
         if (! $registration instanceof EventRegistration) {
             return $this->answer($event, $registration, null, 422, $place);
@@ -84,6 +87,9 @@ class EventCheckInController extends Controller
     {
         $event = $this->find($request, $uid);
         $place = $this->place($event, (string) $request->input('at'));
+        if ($place === false) {
+            return $this->answer($event, 'stale_place', null, 422);
+        }
         $registration = $this->registration($event, (string) $request->input('code'));
         if (! $registration instanceof EventRegistration) {
             return $this->answer($event, $registration, null, 422, $place);
@@ -98,12 +104,19 @@ class EventCheckInController extends Controller
         return $this->answer($event, 'undone', $registration, 200, $place);
     }
 
-    /** Where the door checks in ("day:{uid}" or "session:{uid}"); null: the event as a whole. */
-    private function place(Event $event, string $at): EventDay|EventSession|null
+    /**
+     * Where the door checks in ("day:{uid}" or "session:{uid}"); null: the event as a whole.
+     * False: a place this door was set to that is gone now (deleted, its limit removed):
+     * never quietly a whole-event check-in.
+     */
+    private function place(Event $event, string $at): EventDay|EventSession|null|false
     {
         $schedule = app(EventSchedule::class);
+        if ($at === '' || ! $schedule->isOn($event)) {
+            return null;
+        }
 
-        return $at !== '' && $schedule->isOn($event) ? $schedule->doorPlace($event, $at) : null;
+        return $schedule->doorPlace($event, $at) ?? false;
     }
 
     /** When the registration was checked in at the place. */
@@ -152,6 +165,7 @@ class EventCheckInController extends Controller
                 default => 'This registration is cancelled.',
             },
             'other_event' => 'This pass is for another event.',
+            'stale_place' => 'This door\'s place has changed or gone: reload the page and choose where you check people in.',
             default => 'No pass with this code.',
         };
 

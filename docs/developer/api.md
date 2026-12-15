@@ -73,7 +73,7 @@ When the event asks, the registration form has a `days` checkbox field (`options
 | | |
 |---|---|
 | `GET /me/events/{uid}/registration` | `{kind: free\|paid, may_register, reason, registration, form: {fields, submit_label}, values}`. `form.fields` is the website's form schema (sections, text, select, radio, checkbox, repeater; `showWhen` / `requiredWhen`); `values` its prefill. When `may_register` is false, `reason` says why and `registration` is the one they have. |
-| `POST /me/events/{uid}/quote` | Paid only: the filled form in, `{lines, donation, discount, code, total}` out. A line: `who`, `ticket`, `price`, `discount` (what a code takes off it). `code`: null, or `{code, ok, message}` for the code typed in. 60 a minute. |
+| `POST /me/events/{uid}/quote` | Paid only: the filled form in, `{lines, donation, discount, code, total}` out. A line: `who`, `ticket`, `price`, `discount` (what a code takes off it). `code`: null, or `{code, ok, message}` for the code typed in; after 15 different codes refused at the event, `ok` is false with *Too many codes tried. Please try again in N minutes.* (10 minutes from the last one; `register` then refuses a code on `errors.code` too). 60 a minute. |
 | `POST /me/events/{uid}/register` | The filled form (only the fields shown). Answers `registration` (`uid`, `status`, `status_label`, `order_uid`, `to_pay`); for a paid event, pay `order_uid` through the payment API. A 422 has `errors` keyed by field (`guests.0.relation`). 10 a minute. |
 
 ## The viewer on event cards

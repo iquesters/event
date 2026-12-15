@@ -68,6 +68,17 @@ class EventFiltersTest extends TestCase
         $this->getJson(self::API.'?from=14-12-2026')->assertStatus(422);
     }
 
+    public function test_an_event_today_with_no_end_time_can_still_be_registered_for_after_it_starts(): void
+    {
+        $this->travelTo(now()->setTime(11, 0));
+        $club = $this->makeOrganisation('Riverside Club');
+        $this->makeEvent($club, ['visibility' => Event::VISIBILITY_PUBLIC, 'title' => 'Morning Talk', 'starts_at' => now()->setTime(10, 0), 'ends_at' => null]);
+        $this->makeEvent($club, ['visibility' => Event::VISIBILITY_PUBLIC, 'title' => 'Yesterday', 'starts_at' => now()->subDay()->setTime(10, 0), 'ends_at' => null]);
+
+        // Open until the end of its day (as its page says), so it is still listed: yesterday's isn't.
+        $this->assertSame(['Morning Talk'], $this->titles($this->getJson(self::API.'?available=1')));
+    }
+
     public function test_type_city_organiser_and_availability(): void
     {
         $ours = $this->makeOrganisation('Riverside Club');

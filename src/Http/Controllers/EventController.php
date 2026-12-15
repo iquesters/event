@@ -65,8 +65,11 @@ class EventController extends Controller
         $registration = $this->registrar->registrationOf($user, $event);
         // Before going on to pay, they may still change who comes.
         $mayChange = $registration && $event->is_paid && EventPaidRegistrar::mayChange($registration->setRelation('event', $event));
-        // The registration (and change) form follows what's on sale now (e.g. a bundle whose sale starts today).
-        if ($event->is_paid && (! $registration || $mayChange)) {
+        // Correcting their details (names, mobiles, meals…), until registration closes.
+        $mayEdit = $registration && EventRegistrationEditor::mayEdit($user, $registration->setRelation('event', $event));
+        // The registration (and change) form follows what's on sale now (e.g. a bundle whose sale starts today),
+        // and the forms the page shows always exist (e.g. after the move to UUIDs gave the event a new uid).
+        if ($event->is_paid && (! $registration || $mayChange || $mayEdit)) {
             EventForms::syncPaid($event);
         }
 
@@ -99,7 +102,7 @@ class EventController extends Controller
             'membershipUrl' => Route::has('community.membership') ? route('community.membership', ['organisation' => $event->organisation?->uid]) : null,
             'closedReason' => $event->registrationClosedReason(),
             // Correcting their details (names, mobiles, meals…), until registration closes.
-            'editFormId' => $registration && EventRegistrationEditor::mayEdit($user, $registration->setRelation('event', $event)) ? EventRegistrationEditor::slug($event) : null,
+            'editFormId' => $mayEdit ? EventRegistrationEditor::slug($event) : null,
             'editFormData' => $registration && is_array($registration->people) ? EventRegistrationEditor::formData($registration) : null,
             // Change who comes (the same order, at today's prices), until they go on to pay.
             'changeFormId' => $mayChange ? EventForms::paidChangeSlug($event) : null,

@@ -33,7 +33,7 @@ use Iquesters\Event\Http\Controllers\Api\RegisterApiController;
 use Iquesters\Foundation\Support\Uid;
 
 Route::prefix('public')->name('public.')
-    ->middleware('throttle:60,1')
+    ->middleware('throttle:60,1,event-public')
     ->group(function () {
         Route::get('events', [PublicEventApiController::class, 'index'])->name('events.index');
         Route::get('events/facets', [PublicEventApiController::class, 'facets'])->name('events.facets');
@@ -47,20 +47,20 @@ Route::middleware('auth:sanctum')->prefix('me')->name('me.')->group(function () 
     Route::get('registrations/{uid}', [MyRegistrationsApiController::class, 'show'])->where('uid', Uid::PATTERN)->name('registrations.show');
 
     Route::get('events/{uid}/registration', [RegisterApiController::class, 'form'])->where('uid', Uid::PATTERN)->name('events.registration');
-    Route::post('events/{uid}/quote', [RegisterApiController::class, 'quote'])->where('uid', Uid::PATTERN)->middleware('throttle:60,1')->name('events.quote');
-    Route::post('events/{uid}/register', [RegisterApiController::class, 'register'])->where('uid', Uid::PATTERN)->middleware('throttle:10,1')->name('events.register');
+    Route::post('events/{uid}/quote', [RegisterApiController::class, 'quote'])->where('uid', Uid::PATTERN)->middleware('throttle:60,1,event-quote')->name('events.quote');
+    Route::post('events/{uid}/register', [RegisterApiController::class, 'register'])->where('uid', Uid::PATTERN)->middleware('throttle:10,1,event-register')->name('events.register');
     // Venue and seating: keep the chosen seats for a few minutes while the form is filled in.
-    Route::post('events/{uid}/seats/hold', [RegisterApiController::class, 'holdSeats'])->where('uid', Uid::PATTERN)->middleware('throttle:30,1')->name('events.seats.hold');
+    Route::post('events/{uid}/seats/hold', [RegisterApiController::class, 'holdSeats'])->where('uid', Uid::PATTERN)->middleware('throttle:60,1,event-seats')->name('events.seats.hold');
 
     // Schedule: reserve seats at a limited session, give them back; change the days they come.
-    Route::controller(MyScheduleApiController::class)->where(['uid' => Uid::PATTERN, 'session' => Uid::PATTERN])->middleware('throttle:30,1')->group(function () {
+    Route::controller(MyScheduleApiController::class)->where(['uid' => Uid::PATTERN, 'session' => Uid::PATTERN])->middleware('throttle:30,1,event-schedule')->group(function () {
         Route::post('events/{uid}/sessions/{session}/reserve', 'reserve')->name('events.sessions.reserve');
         Route::post('events/{uid}/sessions/{session}/cancel', 'cancel')->name('events.sessions.cancel');
         Route::put('events/{uid}/days', 'days')->name('events.days');
     });
 
     // The registrant's own actions (the event page's buttons): cancel, change who comes, correct details, feedback.
-    Route::controller(MyRegistrationActionsApiController::class)->where(['uid' => Uid::PATTERN])->middleware('throttle:30,1')->group(function () {
+    Route::controller(MyRegistrationActionsApiController::class)->where(['uid' => Uid::PATTERN])->middleware('throttle:30,1,event-my-registration')->group(function () {
         Route::post('events/{uid}/cancel', 'cancel')->name('events.cancel');
         Route::get('events/{uid}/change', 'changeForm')->name('events.change.form');
         Route::post('events/{uid}/change', 'change')->name('events.change');

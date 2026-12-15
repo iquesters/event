@@ -2,6 +2,7 @@
 
 namespace Iquesters\Event\Support;
 
+use Iquesters\Event\Services\EventSeating;
 use Illuminate\Support\Facades\DB;
 use Iquesters\Commerce\Models\Product;
 use Iquesters\Commerce\Support\EarlyBird;
@@ -252,7 +253,9 @@ class EventProducts
         // Their seat: its own tickets (its zone's, its category's), else those for any seat.
         if ($seat !== null && ($seat['zone'] ?? null) !== null) {
             $forZone = array_values(array_filter($own, fn ($t) => ! empty($t['zone']) && Seat::fitsFor($t['zone'], $seat['zone'], $seat['category'] ?? null)));
-            $own = $forZone !== [] ? $forZone : array_values(array_filter($own, fn ($t) => empty($t['zone'])));
+            // Tickets for any seat only where no ticket of its own is for this seat (one this person can't have, e.g. adults only, keeps it).
+            $reserved = EventSeating::reservedFor(EventSeating::zonedFors($event), $seat['zone'], $seat['category'] ?? null);
+            $own = $forZone !== [] ? $forZone : ($reserved ? [] : array_values(array_filter($own, fn ($t) => empty($t['zone']))));
             if ($own === []) {
                 throw new \DomainException(self::word("{$who}: that seat isn't for ".($ageGroup === 'child' ? 'a child' : 'an adult')."'s ticket: choose a seat in another part of the venue."));
             }

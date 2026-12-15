@@ -742,6 +742,19 @@ class EventForms
         ];
     }
 
+    /** The same data with every object's keys in order, to compare JSON whatever its key order. */
+    private static function sorted(mixed $value): mixed
+    {
+        if (! is_array($value)) {
+            return $value;
+        }
+        if (! array_is_list($value)) {
+            ksort($value);
+        }
+
+        return array_map(self::sorted(...), $value);
+    }
+
     private static function upsert(string $slug, string $name, array $schema): void
     {
         if (! Schema::hasTable('form_schemas')) {
@@ -752,8 +765,9 @@ class EventForms
 
         $json = json_encode($schema, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $existing = DB::table('form_schemas')->where('slug', $slug)->first(['uid', 'created_at', 'schema', 'name']);
-        // Unchanged: nothing to write (forms are checked each time an event page is shown).
-        if ($existing && $existing->schema === $json && $existing->name === $name) {
+        // Unchanged: nothing to write (forms are checked each time an event page is shown). Compared
+        // as data: MySQL keeps a JSON column in its own spacing and key order, never the same string.
+        if ($existing && $existing->name === $name && self::sorted(json_decode((string) $existing->schema, true)) === self::sorted(json_decode($json, true))) {
             return;
         }
         DB::table('form_schemas')->updateOrInsert(['slug' => $slug], [

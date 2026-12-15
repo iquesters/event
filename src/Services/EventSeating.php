@@ -492,17 +492,20 @@ class EventSeating
     private function best(Event $event, Collection $zones, int $count, ?string $for = null): array
     {
         $taken = $this->takenPlaces($event);
+        // Any seat: only seats no ticket of their own is for (a VIP seat stays for the VIP tickets).
+        $reserved = trim((string) $for) === '' ? self::zonedFors($event) : [];
+        $fits = fn (string $zoneUid, ?string $category) => Seat::fitsFor($for, $zoneUid, $category) && ! self::reservedFor($reserved, $zoneUid, $category);
         $found = [];
         foreach ($zones as $zone) {
             $inZone = $taken->where('zone_id', $zone->id);
-            if (! $zone->isNumbered() && ! Seat::fitsFor($for, $zone->uid, $zone->categoryOf())) {
+            if (! $zone->isNumbered() && ! $fits($zone->uid, $zone->categoryOf())) {
                 continue;
             }
             if (! $zone->isNumbered()) {
                 $room = min($count - count($found), max(0, $zone->capacity() - $inZone->count()));
                 array_push($found, ...array_fill(0, $room, new Seat($zone)));
             } else {
-                $free = array_filter(array_map(fn (array $seats) => array_values(array_filter($seats, fn (Seat $s) => $s->fits($for))), $this->freeSeats($zone, $inZone)));
+                $free = array_filter(array_map(fn (array $seats) => array_values(array_filter($seats, fn (Seat $s) => $fits($s->zone->uid, $s->category()))), $this->freeSeats($zone, $inZone)));
                 $need = $count - count($found);
                 $together = $this->together($zone, $free, $need);
                 array_push($found, ...($together ?? array_slice(array_merge(...array_values($free) ?: [[]]), 0, $need)));
@@ -513,6 +516,24 @@ class EventSeating
         }
 
         return array_slice($found, 0, $count);
+    }
+
+    /** What the event's tickets with seats of their own are for ("cat:VIP", a zone's uid). @return string[] */
+    public static function zonedFors(Event $event): array
+    {
+        return array_values(array_unique(array_filter(array_map(fn (array $t) => trim((string) ($t['zone'] ?? '')), EventProducts::tickets($event, true)))));
+    }
+
+    /** Is a seat (its zone, its category) one that some ticket of its own is for? */
+    public static function reservedFor(array $fors, string $zoneUid, ?string $category): bool
+    {
+        foreach ($fors as $for) {
+            if (Seat::fitsFor($for, $zoneUid, $category)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @return array<string, Seat[]> row => its free seats, front to back */

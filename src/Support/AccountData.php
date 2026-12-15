@@ -39,7 +39,11 @@ final class AccountData
     public static function blockers(int $userId): array
     {
         $messages = [];
-        foreach (self::upcoming($userId)->where('status', '!=', EventRegistration::STATUS_CANCELLED)->with('event')->get() as $registration) {
+        // A cancelled event's registration can't be paid, changed or cancelled any more: never in the way.
+        $live = self::upcoming($userId)
+            ->where('status', '!=', EventRegistration::STATUS_CANCELLED)
+            ->whereHas('event', fn ($q) => $q->where('status', '!=', Event::STATUS_CANCELLED));
+        foreach ($live->with('event')->get() as $registration) {
             $event = $registration->event;
             $what = '"'.$event->title.'" on '.LocalTime::show($event->starts_at, 'date');
             $message = match ($registration->status) {
@@ -105,8 +109,18 @@ final class AccountData
 
                 continue;
             }
-            // One person per event (unique): this one stays with the merged account, both marked.
             $kept = EventRegistration::query()->find($keptId);
+            // The kept account's was cancelled and this one is live: the live one is theirs now
+            // (the cancelled one goes to the merged account; one person per event is unique).
+            if (! $kept->isActive() && $registration->isActive()) {
+                $registration->forceFill(['user_id' => null])->saveQuietly();
+                $kept->forceFill(['user_id' => $from, 'note' => self::withNote($kept->note, "Cancelled; same person as registration {$registration->uid} (accounts merged {$when}).")])->saveQuietly();
+                $registration->forceFill(['user_id' => $to, 'note' => self::withNote($registration->note, "Same person as cancelled registration {$kept->uid} (accounts merged {$when}).")])->saveQuietly();
+                Log::info('Merged accounts: the live registration moved, the cancelled one stays behind', ['event_id' => $registration->event_id, 'moved' => $registration->id, 'cancelled' => $kept->id]);
+
+                continue;
+            }
+            // One person per event (unique): this one stays with the merged account, both marked.
             $registration->forceFill(['note' => self::withNote($registration->note, "Same person as registration {$kept->uid} (accounts merged {$when}).")])->saveQuietly();
             $kept->forceFill(['note' => self::withNote($kept->note, "Same person as registration {$registration->uid} (accounts merged {$when}).")])->saveQuietly();
             $title = $registration->event?->title ?? 'an event';

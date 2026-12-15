@@ -312,10 +312,10 @@ class EventSeatingTest extends TestCase
         $map = $this->data($this->actingAs($rahul, 'sanctum')->getJson('/api/event/v1/public/events/'.$event->uid.'/seats'));
         $this->assertSame([[3, 4], []], [$map['zones'][0]['rows'][0]['mine'], $map['zones'][0]['rows'][0]['taken']]);
 
-        // Choosing them again (and a new one for a third person) keeps them theirs: none "taken";
+        // Choosing them again (and A2, free, for a third person) keeps them theirs: none "taken";
         // only the new seat is kept for a while.
-        $held = $this->data($this->actingAs($rahul, 'sanctum')->postJson('/api/event/v1/me/events/'.$event->uid.'/seats/hold', ['seats' => ["{$stalls}/A/3", "{$stalls}/A/4", "{$stalls}/A/5"]])->assertOk());
-        $this->assertSame([["{$stalls}/A/3", "{$stalls}/A/4", "{$stalls}/A/5"], []], [$held['held'], $held['taken']]);
+        $held = $this->data($this->actingAs($rahul, 'sanctum')->postJson('/api/event/v1/me/events/'.$event->uid.'/seats/hold', ['seats' => ["{$stalls}/A/3", "{$stalls}/A/4", "{$stalls}/A/2"]])->assertOk());
+        $this->assertSame([["{$stalls}/A/3", "{$stalls}/A/4", "{$stalls}/A/2"], []], [$held['held'], $held['taken']]);
         $this->assertNotNull($held['until']);
         // Only their own seats: nothing new kept, so no time.
         $own = $this->data($this->actingAs($rahul, 'sanctum')->postJson('/api/event/v1/me/events/'.$event->uid.'/seats/hold', ['seats' => ["{$stalls}/A/3", "{$stalls}/A/4"]])->assertOk());
@@ -326,10 +326,10 @@ class EventSeatingTest extends TestCase
         $held = $this->data($this->actingAs($priya, 'sanctum')->postJson('/api/event/v1/me/events/'.$event->uid.'/seats/hold', ['seats' => ["{$stalls}/A/3"]])->assertOk());
         $this->assertSame(["{$stalls}/A/3"], $held['taken']);
 
-        // Three people now, with A3, A4 and A5: saved.
-        $this->actingAs($rahul, 'sanctum')->postJson('/api/event/v1/me/events/'.$event->uid.'/seats/hold', ['seats' => ["{$stalls}/A/3", "{$stalls}/A/4", "{$stalls}/A/5"]])->assertOk();
-        $this->actingAs($rahul, 'sanctum')->postJson('/api/event/v1/me/events/'.$event->uid.'/change', $this->people(2, ['seats' => ["{$stalls}/A/3", "{$stalls}/A/4", "{$stalls}/A/5"]]))->assertOk();
-        $this->assertSame([3, 4, 5], EventPlace::query()->where('registration_id', $registration->id)->orderBy('seat_number')->pluck('seat_number')->map(fn ($n) => (int) $n)->all());
+        // Three people now, with A2, A3 and A4: saved.
+        $this->actingAs($rahul, 'sanctum')->postJson('/api/event/v1/me/events/'.$event->uid.'/seats/hold', ['seats' => ["{$stalls}/A/3", "{$stalls}/A/4", "{$stalls}/A/2"]])->assertOk();
+        $this->actingAs($rahul, 'sanctum')->postJson('/api/event/v1/me/events/'.$event->uid.'/change', $this->people(2, ['seats' => ["{$stalls}/A/3", "{$stalls}/A/4", "{$stalls}/A/2"]]))->assertOk();
+        $this->assertSame([2, 3, 4], EventPlace::query()->where('registration_id', $registration->id)->orderBy('seat_number')->pluck('seat_number')->map(fn ($n) => (int) $n)->all());
     }
 
     public function test_the_hold_time_runs_from_the_first_seat_chosen(): void
@@ -351,7 +351,7 @@ class EventSeatingTest extends TestCase
 
         // Once the time has run out, choosing again starts a new ten minutes.
         $this->travel(8)->minutes();
-        $again = $hold($rahul, ["{$stalls}/A/5"]);
+        $again = $hold($rahul, ["{$stalls}/A/2"]);
         $this->assertSame(now()->addMinutes(10)->utc()->format('Y-m-d\TH:i'), substr($again['until'], 0, 16));
     }
 
@@ -371,5 +371,37 @@ class EventSeatingTest extends TestCase
         // Check-in names the seats.
         $this->actingAs($this->admin)->postJson('/events/manage/'.$event->uid.'/check-in', ['code' => $registration->uid])
             ->assertJsonPath('registration.seats', ['Stalls A3 (Gate 1)', 'Stalls A4 (Gate 1)']);
+    }
+
+    public function test_seats_with_tickets_of_their_own_stay_for_those_tickets(): void
+    {
+        $venue = $this->venue();
+        [$stalls, $lawn] = [$venue->zones[0]->uid, $venue->zones[1]->uid];
+        // Stalls: adults only, on their own ticket. Children: one ticket for any seat.
+        $this->actingAs($this->admin)->postJson('/events/manage', [
+            'organisation_id' => $this->club->id, 'title' => 'Concert', 'status' => 'published', 'visibility' => 'public',
+            'starts_at' => now()->addMonth()->setTime(18, 0)->format('Y-m-d\TH:i'), 'venue' => 'Town Hall', 'registration_open' => true, 'is_paid' => true,
+            'features' => ['venue'], 'venue_id' => $venue->id,
+            'tickets' => [
+                ['name' => 'Stalls', 'price' => 800, 'for' => 'adults', 'zone' => $stalls],
+                ['name' => 'Lawn', 'price' => 300, 'for' => 'adults', 'zone' => $lawn],
+                ['name' => 'Child', 'price' => 0, 'for' => 'children'],
+            ],
+        ])->assertCreated();
+        $event = Event::query()->sole();
+        $child = fn () => ['name' => 'Mini', 'relation' => array_key_first(EventRegistration::RELATIONS), 'gender' => 'female', 'age_group' => 'child', 'meal' => 'veg'];
+
+        // A Stalls seat for the child: the free Child ticket isn't for it.
+        $rahul = $this->makeUser();
+        $this->actingAs($rahul, 'sanctum')->postJson('/api/event/v1/me/events/'.$event->uid.'/register', $this->people(0, ['guests' => [$child()], 'seats' => ["{$stalls}/A/3", "{$stalls}/A/4"]]))
+            ->assertStatus(422);
+        $this->assertSame(0, EventRegistration::query()->count());
+
+        // Without choosing (the website): the child's seat is one no ticket of its own is for (none here), never a Stalls one.
+        $priya = $this->makeUser();
+        $stallsTicket = collect($event->fresh()->paid_settings['tickets'])->firstWhere('name', 'Stalls')['product_id'];
+        $this->actingAs($priya)->postJson('/events/'.$event->uid.'/pay-register', $this->people(0, ['email' => 'priya@example.test', 'ticket' => $stallsTicket, 'guests' => [$child()]]))
+            ->assertStatus(422)->assertJsonPath('message', 'No seats are left.');
+        $this->assertSame(0, EventPlace::query()->whereNotNull('registration_id')->count());
     }
 }

@@ -153,6 +153,34 @@ class EventCodeTest extends TestCase
         $this->postJson('/events/'.$this->event->uid.'/pay-quote', ['code' => ['x']])->assertOk()->assertJsonPath('data.code', null);
     }
 
+    public function test_guessing_codes_is_stopped_after_fifteen_wrong_ones(): void
+    {
+        $this->makeCode()->assertOk();
+        $user = $this->makeUser();
+        $quote = fn (string $code) => $this->actingAs($user)->postJson('/events/'.$this->event->uid.'/pay-quote', $this->me(['code' => $code]))->assertOk()->json('data.code');
+
+        // The same wrong code again (e.g. other fields changed with it in the box) counts once.
+        foreach (range(1, 5) as $i) {
+            $this->assertFalse($quote('GUESS1')['ok']);
+        }
+        foreach (range(2, 14) as $i) {
+            $this->assertFalse($quote('GUESS'.$i)['ok']);
+        }
+        // One sent to register counts too: that makes fifteen.
+        $this->registerAs($user, ['code' => 'GUESS15'])->assertStatus(422)->assertJsonPath('errors.code.0', 'This code is not valid.');
+
+        // Now even the right one waits, with the total worked out without it, and registering with it is refused.
+        $this->assertEquals(['code' => 'SPEAKER', 'ok' => false, 'message' => 'Too many codes tried. Please try again in 10 minutes.'], $quote('speaker'));
+        $this->registerAs($user, ['code' => 'SPEAKER'])->assertStatus(422)->assertJsonPath('errors.code.0', 'Too many codes tried. Please try again in 10 minutes.');
+        $this->assertSame(0, EventRegistration::query()->count());
+
+        // Someone else isn't held up; and after the wait, they may try again.
+        $this->assertTrue($this->actingAs($this->makeUser())->postJson('/events/'.$this->event->uid.'/pay-quote', $this->me(['code' => 'SPEAKER']))->json('data.code.ok'));
+        $this->travel(11)->minutes();
+        $this->assertTrue($quote('SPEAKER')['ok']);
+        $this->registerAs($user, ['code' => 'SPEAKER'])->assertOk();
+    }
+
     public function test_changing_the_registration_keeps_the_code(): void
     {
         $this->makeCode(['code' => 'HALF', 'what' => 'percent', 'percent' => 50, 'max_uses' => 2])->assertOk();
