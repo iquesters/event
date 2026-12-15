@@ -298,6 +298,63 @@ class EventSeatingTest extends TestCase
         $this->assertSame(0, EventPlace::query()->where('registration_id', $registration->id)->count());
     }
 
+    public function test_changing_who_comes_starts_from_the_seats_already_theirs(): void
+    {
+        $venue = $this->venue();
+        $event = $this->event($venue);
+        $stalls = $venue->zones[0]->uid;
+        $rahul = $this->makeUser();
+        $this->actingAs($rahul, 'sanctum')->postJson('/api/event/v1/me/events/'.$event->uid.'/register', $this->people(1, ['seats' => ["{$stalls}/A/3", "{$stalls}/A/4"]]))->assertOk();
+        $registration = EventRegistration::query()->sole();
+
+        // The change form says the seats come first; the map shows A3 and A4 as theirs.
+        $this->assertTrue($this->data($this->actingAs($rahul, 'sanctum')->getJson('/api/event/v1/me/events/'.$event->uid.'/change')->assertOk())['seating']);
+        $map = $this->data($this->actingAs($rahul, 'sanctum')->getJson('/api/event/v1/public/events/'.$event->uid.'/seats'));
+        $this->assertSame([[3, 4], []], [$map['zones'][0]['rows'][0]['mine'], $map['zones'][0]['rows'][0]['taken']]);
+
+        // Choosing them again (and a new one for a third person) keeps them theirs: none "taken";
+        // only the new seat is kept for a while.
+        $held = $this->data($this->actingAs($rahul, 'sanctum')->postJson('/api/event/v1/me/events/'.$event->uid.'/seats/hold', ['seats' => ["{$stalls}/A/3", "{$stalls}/A/4", "{$stalls}/A/5"]])->assertOk());
+        $this->assertSame([["{$stalls}/A/3", "{$stalls}/A/4", "{$stalls}/A/5"], []], [$held['held'], $held['taken']]);
+        $this->assertNotNull($held['until']);
+        // Only their own seats: nothing new kept, so no time.
+        $own = $this->data($this->actingAs($rahul, 'sanctum')->postJson('/api/event/v1/me/events/'.$event->uid.'/seats/hold', ['seats' => ["{$stalls}/A/3", "{$stalls}/A/4"]])->assertOk());
+        $this->assertSame([2, null], [count($own['held']), $own['until']]);
+
+        // Someone else still can't have them.
+        $priya = $this->makeUser();
+        $held = $this->data($this->actingAs($priya, 'sanctum')->postJson('/api/event/v1/me/events/'.$event->uid.'/seats/hold', ['seats' => ["{$stalls}/A/3"]])->assertOk());
+        $this->assertSame(["{$stalls}/A/3"], $held['taken']);
+
+        // Three people now, with A3, A4 and A5: saved.
+        $this->actingAs($rahul, 'sanctum')->postJson('/api/event/v1/me/events/'.$event->uid.'/seats/hold', ['seats' => ["{$stalls}/A/3", "{$stalls}/A/4", "{$stalls}/A/5"]])->assertOk();
+        $this->actingAs($rahul, 'sanctum')->postJson('/api/event/v1/me/events/'.$event->uid.'/change', $this->people(2, ['seats' => ["{$stalls}/A/3", "{$stalls}/A/4", "{$stalls}/A/5"]]))->assertOk();
+        $this->assertSame([3, 4, 5], EventPlace::query()->where('registration_id', $registration->id)->orderBy('seat_number')->pluck('seat_number')->map(fn ($n) => (int) $n)->all());
+    }
+
+    public function test_the_hold_time_runs_from_the_first_seat_chosen(): void
+    {
+        $venue = $this->venue();
+        $event = $this->event($venue);
+        $stalls = $venue->zones[0]->uid;
+        $hold = fn ($user, array $seats) => $this->data($this->actingAs($user, 'sanctum')->postJson('/api/event/v1/me/events/'.$event->uid.'/seats/hold', ['seats' => $seats])->assertOk());
+        $rahul = $this->makeUser();
+
+        $first = $hold($rahul, ["{$stalls}/A/3"]);
+        $this->assertSame(now()->addMinutes(10)->utc()->format('Y-m-d\TH:i'), substr($first['until'], 0, 16));
+
+        // Three minutes later a second seat is added: the time carries on, it doesn't start again.
+        $this->travel(3)->minutes();
+        $more = $hold($rahul, ["{$stalls}/A/3", "{$stalls}/A/4"]);
+        $this->assertSame($first['until'], $more['until']);
+        $this->assertSame(2, EventPlace::query()->where('held_by', $rahul->id)->where('held_until', \Illuminate\Support\Carbon::parse($first['until']))->count());
+
+        // Once the time has run out, choosing again starts a new ten minutes.
+        $this->travel(8)->minutes();
+        $again = $hold($rahul, ["{$stalls}/A/5"]);
+        $this->assertSame(now()->addMinutes(10)->utc()->format('Y-m-d\TH:i'), substr($again['until'], 0, 16));
+    }
+
     public function test_without_choosing_everyone_gets_the_best_seats_together(): void
     {
         $venue = $this->venue();

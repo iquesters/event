@@ -124,6 +124,36 @@ class EventPaidRegistrationTest extends TestCase
         \Iquesters\Event\Support\EventWords::flush();
     }
 
+    public function test_you_and_your_guests_are_asked_alike_and_the_mobile_label_is_a_setting(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $admin = $this->memberOf($organisation, 'admin');
+        $event = $this->paidEvent($organisation, $admin);
+        $same = function (array $form, array $ids) {
+            $fields = collect($form['fields']);
+            $guest = collect($fields->firstWhere('id', 'guests')['fields']);
+            foreach ($ids as $id) {
+                $this->assertSame(
+                    [$fields->firstWhere('id', $id)['type'], $fields->firstWhere('id', $id)['label']],
+                    [$guest->firstWhere('id', $id)['type'], $guest->firstWhere('id', $id)['label']],
+                    $id
+                );
+            }
+
+            return [$fields->firstWhere('id', 'phone')['label'], $fields->firstWhere('id', 'meal')['type']];
+        };
+
+        // Registering, adding an attendee and correcting details: the meal as buttons, one mobile label.
+        $this->assertSame(['Mobile (WhatsApp)', 'radio'], $same(EventForms::paidRegistration($event, false), ['phone', 'meal', 'gender']));
+        $same(EventForms::paidRegistration($event, true), ['phone', 'meal', 'gender']);
+        $same(EventRegistrationEditor::form($event, false), ['phone', 'meal', 'gender']);
+
+        // Organisers who don't use WhatsApp say just "Mobile".
+        ConfProvider::from(\Iquesters\Event\Enums\Module::EVENT)->update(['mobile_label' => 'Mobile']);
+        $this->assertSame(['Mobile', 'radio'], $same(EventForms::paidRegistration($event, false), ['phone']));
+        $this->assertSame(['Mobile', 'radio'], $same(EventRegistrationEditor::form($event, true), ['phone']));
+    }
+
     public function test_tickets_made_on_the_event_are_commerce_products_and_bundles_come_from_commerce(): void
     {
         $organisation = $this->makeOrganisation();

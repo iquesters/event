@@ -13,6 +13,7 @@ use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Support\EventAccess;
 use Iquesters\Event\Support\EventForms;
+use Iquesters\Event\Support\EventWords;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventRegistrar;
 use Iquesters\Foundation\System\Http\ApiResponse;
@@ -44,7 +45,8 @@ class RegisterApiController extends Controller
         }
 
         $registration = $this->registrar->registrationOf($user, $event);
-        $form = $event->is_paid ? EventForms::paidRegistration($event, false) : EventForms::registration($event);
+        // In the app's own word for a ticket (setting ticket_word, e.g. "Pass"), as the website's forms.
+        $form = EventWords::form($event->is_paid ? EventForms::paidRegistration($event, false) : EventForms::registration($event));
         $closed = $event->registrationClosedReason();
 
         return ApiResponse::success([

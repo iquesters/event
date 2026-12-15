@@ -5,6 +5,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed (you and your guests asked alike)
+- **Setting `mobile_label`** (default *Mobile (WhatsApp)*): the mobile number's label on the registration forms, the same for the person registering and each guest (it was *Mobile (WhatsApp)* for you and *Mobile* for guests). `EventWords::mobile()`. A guest's meal and *in person or online* are buttons, as yours are (they were drop-downs). Run `php artisan event:seed` for the forms.
+- The app form API (`GET /api/event/v1/me/events/{uid}/registration`) uses the app's word for a ticket (setting `ticket_word`, e.g. *Pass*), as the website's forms do.
+
+### Changed (seats kept while registering)
+- **The time runs from the first seat chosen**, as on ticket sites: changing or adding seats while some are kept keeps that time; only when none are kept does a new 10 minutes start.
+
+### Fixed (changing who comes, with seating)
+- **Changing who comes starts from the seats already yours**: the change form API (`GET /api/event/v1/me/events/{uid}/change`) says `seating`, so the apps open the seats step first. Holding seats your registration already has counts them as held (not taken), and `until` is null when nothing new is kept (no countdown for your own seats). Saving the change keeps them.
+
 ### Added (any venue's layout)
 - **A venue laid out as it really is**: each zone (block) can be **round tables with chairs** (`1-10: 8`: tables 1 to 10, 8 chairs each) besides numbered rows and open space; sit on a **floor** (Ground, Balcony: a tab each for attendees) and a **side** (Left, Centre, Right: blocks side by side); have a **price category** (VIP, Gold, Silver, Regular or any name, each with its own colour) and **rows with another category** (`A-C: VIP`); and belong to an **arrangement** (Theatre, Banquet) when the venue is set up in more than one way. An event chooses its arrangement on the Seating step (`events.venue_arrangement`, null: the venue's first). New columns `event_venue_zones.arrangement`, `floor`, `side`, `category`, `row_categories`, `events.venue_arrangement` (migration `2026_12_14_000001`, adds only). `EventVenues::arrangements()`, `SeatLayout` row categories, `Seat::fits()` / `fitsFor()`.
 - **A ticket is for some seats**: *Seats it is for* is a zone or a price category (`zone` = a zone uid or `cat:Gold`), so one VIP ticket covers every VIP seat, whichever block. Choosing a seat picks its ticket (its zone's, else its category's); the best seats left are found for each person's ticket. The seat map API gives `arrangement`, `categories` (with their tickets' prices) and each zone's `arrangement`, `floor`, `side`, `kind`, `tables`, `category`, and a row's own `category` (docs/developer/api.md).

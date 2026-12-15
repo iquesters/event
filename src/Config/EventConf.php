@@ -34,6 +34,13 @@ class EventConf extends BaseConf
      */
     protected string $interested_word;
 
+    /**
+     * The mobile number's label on the registration forms, the same for the
+     * person registering and their guests (e.g. "Mobile" when the organisers
+     * don't use WhatsApp).
+     */
+    protected string $mobile_label;
+
     protected function prepareDefault(BaseConf $default_values)
     {
         $default_values->event_types = 'Meet-up,Reunion,Seminar,Workshop,Sports,Cultural,Fundraiser,Other';
@@ -42,6 +49,7 @@ class EventConf extends BaseConf
         $default_values->ticket_word = 'ticket';
         $default_values->ticket_word_plural = 'tickets';
         $default_values->interested_word = 'interested';
+        $default_values->mobile_label = 'Mobile (WhatsApp)';
     }
 
     protected function rules(): array
@@ -53,6 +61,7 @@ class EventConf extends BaseConf
             'ticket_word' => 'string|min:2|max:30',
             'ticket_word_plural' => 'string|min:2|max:30',
             'interested_word' => 'string|min:2|max:40',
+            'mobile_label' => 'string|min:2|max:40',
         ];
     }
 

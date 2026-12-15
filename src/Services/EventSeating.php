@@ -231,36 +231,61 @@ class EventSeating
      * Keep seats for the next few minutes while someone registers (their earlier
      * ones go back). Seats someone else has are left out and named.
      *
+     * The time runs from the first seat chosen, as on ticket sites: changing or adding
+     * seats while some are still kept keeps that time (the clock doesn't start again).
+     * Only when none are kept (the first choice, or after the time ran out) does a
+     * new HOLD_MINUTES start.
+     *
      * @param  string[]  $keys
-     * @return array{held: string[], taken: string[], until: string}
+     * @return array{held: string[], taken: string[], until: ?string}
      */
     public function hold(Event $event, int $userId, array $keys): array
     {
         // An open zone's key comes once for each place there.
         $keys = array_values(array_filter(array_map('strval', $keys)));
-        $until = now()->addMinutes(self::HOLD_MINUTES);
 
-        $result = DB::transaction(function () use ($event, $userId, $keys, $until) {
+        $result = DB::transaction(function () use ($event, $userId, $keys) {
             Event::query()->whereKey($event->id)->lockForUpdate()->value('id');
             $this->dropStaleHolds($event);
-            EventPlace::query()->where('event_id', $event->id)->whereNull('registration_id')->where('held_by', $userId)->delete();
+            $mine = EventPlace::query()->where('event_id', $event->id)->whereNull('registration_id')->where('held_by', $userId);
+            $kept = (clone $mine)->where('held_until', '>', now())->min('held_until');
+            $until = $kept ? \Illuminate\Support\Carbon::parse($kept) : now()->addMinutes(self::HOLD_MINUTES);
+            $mine->delete();
+
+            // Changing a registration: its seats are still the person's (kept with it, not
+            // held again): choosing them again is fine, and they stay theirs.
+            $own = EventPlace::query()->where('event_id', $event->id)->whereNotNull('registration_id')
+                ->whereHas('registration', fn ($q) => $q->where('user_id', $userId))->get(['zone_id', 'seat_row', 'seat_number']);
+            $ownOpen = $own->whereNull('seat_number')->countBy('zone_id')->all();
 
             $held = [];
             $taken = [];
+            $newHold = false;
             foreach ($keys as $key) {
                 $seat = Seat::fromKey($key, $this->zones($event));
-                if ($seat && ! $seat->isBlocked() && ! ($seat->isNumbered() && in_array($seat->key(), $held, true)) && $this->isFree($event, $seat)) {
+                $repeat = $seat && $seat->isNumbered() && in_array($seat->key(), $held, true);
+                $isOwn = $seat && ! $repeat && ($seat->isNumbered()
+                    ? $own->contains(fn ($p) => (int) $p->zone_id === (int) $seat->zone->id && (string) $p->seat_row === (string) $seat->row && (int) $p->seat_number === (int) $seat->number)
+                    : ($ownOpen[$seat->zone->id] ?? 0) > 0);
+                if ($isOwn) {
+                    if (! $seat->isNumbered()) {
+                        $ownOpen[$seat->zone->id]--;
+                    }
+                    $held[] = $seat->key();
+                } elseif ($seat && ! $seat->isBlocked() && ! $repeat && $this->isFree($event, $seat)) {
                     EventPlace::create($this->placeOf($event, $seat) + ['held_by' => $userId, 'held_until' => $until]);
                     $held[] = $seat->key();
+                    $newHold = true;
                 } else {
                     $taken[] = $key;
                 }
             }
 
-            return ['held' => $held, 'taken' => $taken];
+            // No time when every seat is already the person's own (nothing kept for a while).
+            return ['held' => $held, 'taken' => $taken, 'until' => $newHold ? $until->copy()->utc()->format('Y-m-d\TH:i:s\Z') : null];
         });
 
-        return $result + ['until' => $until->copy()->utc()->format('Y-m-d\TH:i:s\Z')];
+        return $result;
     }
 
     /**

@@ -76,6 +76,9 @@ class MyRegistrationActionsApiController extends Controller
         return ApiResponse::success([
             'form' => ['fields' => $form['fields'], 'submit_label' => 'Save changes'],
             'values' => is_array($registration->people) ? EventRegistrationEditor::changeFormData($registration) : [],
+            // Venue and seating: the seats come first, as when registering (the seat map shows
+            // this registration's seats as theirs, already chosen).
+            'seating' => app(\Iquesters\Event\Services\EventSeating::class)->isOn($event),
         ], 'Change who comes.');
     }
 
