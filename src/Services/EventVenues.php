@@ -102,24 +102,7 @@ class EventVenues
             $venue ? $venue->update($values) : $venue = EventVenue::create($values + ['created_by' => $by]);
             $existing->except($kept)->each->delete();
             foreach ($rows as $sort => $row) {
-                $numbered = $row['kind'] !== EventVenueZone::KIND_OPEN;
-                $text = fn (string $key) => trim((string) ($row[$key] ?? '')) ?: null;
-                $zoneValues = [
-                    'arrangement' => $text('arrangement'),
-                    'name' => trim($row['name']),
-                    'gate' => $text('gate'),
-                    'floor' => $text('floor'),
-                    'side' => $text('side'),
-                    'category' => $text('category'),
-                    'kind' => $row['kind'],
-                    'capacity' => $numbered ? null : (int) $row['capacity'],
-                    'rows' => $numbered ? trim((string) $row['rows']) : null,
-                    // Aisles are between seats in rows; tables have none.
-                    'aisles' => $row['kind'] === EventVenueZone::KIND_NUMBERED ? $text('aisles') : null,
-                    'blocked' => $numbered ? $text('blocked') : null,
-                    'row_categories' => $numbered ? $text('row_categories') : null,
-                    'sort' => $sort,
-                ];
+                $zoneValues = $this->zoneValues($row) + ['sort' => $sort];
                 $zone = $existing->get($row['uid'] ?? '');
                 $zone ? $zone->update($zoneValues) : $venue->zones()->create($zoneValues);
             }
@@ -129,6 +112,74 @@ class EventVenues
         static::logInfo('Venue saved', ['venue' => $venue->uid, 'zones' => count($rows), 'by' => $by]);
 
         return $venue->fresh('zones');
+    }
+
+    /**
+     * A venue as typed so far, not saved (the venue form's live seat plan): the
+     * zones that can be drawn, and a line for each one that can't yet
+     * ("Stalls: write its rows, e.g. A-C: 10").
+     *
+     * @return array{venue: EventVenue, problems: string[]}
+     */
+    public function preview(array $input): array
+    {
+        $str = fn (array $row, string $key, int $max) => is_scalar($row[$key] ?? null) ? mb_substr(trim((string) $row[$key]), 0, $max) : '';
+        $venue = new EventVenue(['name' => $str($input, 'name', 255) ?: 'Your venue']);
+        $rows = array_slice(array_values(array_filter((array) ($input['zones'] ?? []), 'is_array')), 0, self::MAX_ZONES);
+        $zones = collect();
+        $problems = [];
+        foreach ($rows as $i => $raw) {
+            $kind = array_key_exists($str($raw, 'kind', 20), EventVenueZone::KINDS) ? $str($raw, 'kind', 20) : EventVenueZone::KIND_NUMBERED;
+            $side = $str($raw, 'side', 20);
+            $row = [
+                'kind' => $kind,
+                'name' => $str($raw, 'name', 80) ?: 'Zone '.($i + 1),
+                'capacity' => min(100000, max(0, (int) $str($raw, 'capacity', 7))),
+                'side' => array_key_exists($side, EventVenueZone::SIDES) ? $side : '',
+            ];
+            foreach (['rows' => 2000, 'aisles' => 100, 'blocked' => 1000, 'row_categories' => 500, 'arrangement' => 60, 'gate' => 80, 'floor' => 60, 'category' => 60] as $key => $max) {
+                $row[$key] = $str($raw, $key, $max);
+            }
+            if ($kind === EventVenueZone::KIND_OPEN ? $row['capacity'] < 1 : $row['rows'] === '') {
+                $problems[] = $row['name'].': '.($kind === EventVenueZone::KIND_OPEN ? 'how many people does it hold?' : 'write its rows, e.g. A-C: 10 (tables: 1-10: 8).');
+
+                continue;
+            }
+            if ($wrong = $this->problems($i, $row, null)) {
+                $problems[] = $row['name'].': '.reset($wrong);
+
+                continue;
+            }
+            $zone = new EventVenueZone($this->zoneValues($row) + ['sort' => $i]);
+            $zone->uid = 'preview-'.$i;
+            $zones->push($zone);
+        }
+        $venue->setRelation('zones', $zones);
+
+        return ['venue' => $venue, 'problems' => $problems];
+    }
+
+    /** A zone's columns from a row of the form (validated, or cleaned by preview()). */
+    private function zoneValues(array $row): array
+    {
+        $numbered = $row['kind'] !== EventVenueZone::KIND_OPEN;
+        $text = fn (string $key) => trim((string) ($row[$key] ?? '')) ?: null;
+
+        return [
+            'arrangement' => $text('arrangement'),
+            'name' => trim($row['name']),
+            'gate' => $text('gate'),
+            'floor' => $text('floor'),
+            'side' => $text('side'),
+            'category' => $text('category'),
+            'kind' => $row['kind'],
+            'capacity' => $numbered ? null : (int) $row['capacity'],
+            'rows' => $numbered ? trim((string) $row['rows']) : null,
+            // Aisles are between seats in rows; tables have none.
+            'aisles' => $row['kind'] === EventVenueZone::KIND_NUMBERED ? $text('aisles') : null,
+            'blocked' => $numbered ? $text('blocked') : null,
+            'row_categories' => $numbered ? $text('row_categories') : null,
+        ];
     }
 
     /**

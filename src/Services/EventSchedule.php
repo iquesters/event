@@ -67,8 +67,12 @@ class EventSchedule
         }
         $dates = $this->dates($event);
         $existing = $event->days()->get()->keyBy(fn (EventDay $day) => $day->date->toDateString());
+        // Days someone chose (registrations keep day ids): never deleted, so no stale ids.
+        $chosen = $event->registrations()->where('status', '!=', EventRegistration::STATUS_CANCELLED)->whereNotNull('days')->get(['id', 'days'])
+            ->flatMap(fn (EventRegistration $r) => is_array($r->days) ? $r->days : [])
+            ->map(fn ($id) => (int) $id)->unique()->all();
 
-        DB::transaction(function () use ($event, $dates, $existing) {
+        DB::transaction(function () use ($event, $dates, $existing, $chosen) {
             foreach ($dates as $index => $date) {
                 $label = 'Day '.($index + 1);
                 $day = $existing->get($date);
@@ -79,18 +83,35 @@ class EventSchedule
                 }
             }
             foreach ($existing as $date => $day) {
-                if (! in_array($date, $dates, true) && ! $day->sessions()->exists() && ! $day->checkIns()->exists()) {
+                if (! in_array($date, $dates, true) && ! in_array((int) $day->id, $chosen, true) && ! $day->sessions()->exists() && ! $day->checkIns()->exists()) {
                     $day->delete();
                 }
             }
         });
     }
 
-    /** @return list<string> the event's calendar dates (Y-m-d), in the viewer's zone */
+    /**
+     * A time of the event in its own zone: the app's (foundation display_timezone, else
+     * app.timezone), the same for every viewer, so the event's days are the same for all.
+     * (An event stored as typed, times_utc false, is read in that zone.)
+     */
+    private function inEventZone(Event $event, ?\DateTimeInterface $time): ?Carbon
+    {
+        if ($time === null) {
+            return null;
+        }
+        $zone = LocalTime::typedZone();
+
+        return $event->times_utc === false
+            ? Carbon::parse($time->format('Y-m-d H:i:s'), $zone)
+            : Carbon::instance($time)->copy()->setTimezone($zone);
+    }
+
+    /** @return list<string> the event's calendar dates (Y-m-d), in its own zone (the same for every viewer) */
     public function dates(Event $event): array
     {
-        $start = $event->localStart()->copy()->startOfDay();
-        $end = ($event->localEnd() ?? $event->localStart())->copy()->startOfDay();
+        $start = $this->inEventZone($event, $event->starts_at)->startOfDay();
+        $end = $this->inEventZone($event, $event->ends_at ?? $event->starts_at)->startOfDay();
         $dates = [];
         for ($date = $start; $date->lte($end) && count($dates) < self::MAX_DAYS; $date = $date->copy()->addDay()) {
             $dates[] = $date->toDateString();
@@ -122,7 +143,7 @@ class EventSchedule
         }
         $first = $this->firstDate($event);
 
-        return $event->localStart()->copy()->addDays($first ? (int) $first->diffInDays($day->date) : 0)->utc();
+        return $this->inEventZone($event, $event->starts_at)->addDays($first ? (int) $first->diffInDays($day->date) : 0)->utc();
     }
 
     /** When a day closes (UTC): its own hours, else the event's end time on that date; null when the event has no end. */
@@ -131,7 +152,7 @@ class EventSchedule
         if ($day->ends_at) {
             return $day->ends_at->copy();
         }
-        $end = $event->localEnd();
+        $end = $this->inEventZone($event, $event->ends_at);
         if (! $end) {
             return null;
         }
@@ -149,10 +170,10 @@ class EventSchedule
         return $first ? Carbon::parse($first) : null;
     }
 
-    /** The day a moment falls on (its date in the viewer's zone), if the event has that day. */
+    /** The day a moment falls on (its date in the event's own zone), if the event has that day. */
     public function dayAt(Event $event, Carbon $moment): ?EventDay
     {
-        return $event->days()->whereDate('date', LocalTime::at($moment)->toDateString())->first();
+        return $event->days()->whereDate('date', $moment->copy()->setTimezone(LocalTime::typedZone())->toDateString())->first();
     }
 
     /** Today's day of the event (the organiser's date at the entrance), if any. */
@@ -259,12 +280,14 @@ class EventSchedule
             $counts = $this->dayCounts($event, $except?->id);
             foreach ($uids as $uid) {
                 $day = $days[$uid];
-                // Someone already coming that day keeps their place.
-                if ($day->capacity === null || ($except?->isActive() && $this->comesOn($except, $day))) {
+                if ($day->capacity === null) {
                     continue;
                 }
                 $left = max(0, $day->capacity - ($counts[$day->id] ?? 0));
-                if ($left < $coming) {
+                // Someone already coming that day keeps their places (even if the limit went down);
+                // only more people than before must fit.
+                $had = $except?->isActive() && $this->comesOn($except, $day) ? $this->inPerson($except->setRelation('event', $event)) : 0;
+                if ($coming > $had && $left < $coming) {
                     throw ValidationException::withMessages(['days' => $left === 0
                         ? "{$day->label} is full."
                         : "{$day->label} has only {$left} ".($left === 1 ? 'place' : 'places').' left.']);
@@ -740,7 +763,7 @@ class EventSchedule
     public function defaultDoorPlace(Event $event): ?string
     {
         $day = $this->today($event)
-            ?? $event->days()->whereDate('date', '>=', LocalTime::at(now())->toDateString())->first()
+            ?? $event->days()->whereDate('date', '>=', now()->setTimezone(LocalTime::typedZone())->toDateString())->first()
             ?? $event->days()->first();
 
         return $day ? 'day:'.$day->uid : null;

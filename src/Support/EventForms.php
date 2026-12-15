@@ -124,7 +124,7 @@ class EventForms
 
     public static function details(): array
     {
-        // The paid fields show only when "Registration is paid" is ticked.
+        // The paid fields show only when "People pay to register" is ticked.
         $paid = ['field' => 'is_paid', 'equals' => true];
         $statuses = [['value' => 'draft', 'label' => 'Draft (only admins see it)'], ['value' => 'published', 'label' => 'Published'], ['value' => 'cancelled', 'label' => 'Cancelled']];
 
@@ -147,7 +147,7 @@ class EventForms
             'fields' => [
                 ['id' => 'basics', 'type' => 'section', 'label' => 'Event', 'description' => 'The basics people see first.', 'step' => 'basics', 'stepLabel' => 'Basics'],
                 ['id' => 'title', 'label' => 'Title', 'type' => 'text', 'required' => true, 'maxLength' => 255],
-                ['id' => 'organisation_id', 'label' => 'Organisation', 'type' => 'select', 'required' => true, 'optionsFrom' => ['url' => '/events/manage/options/organisations']],
+                ['id' => 'organisation_id', 'label' => 'Organisation', 'type' => 'select', 'required' => true, 'optionsFrom' => ['url' => '/events/manage/options/organisations', 'pickOnly' => true]],
                 ['id' => 'type', 'label' => 'Type', 'type' => 'select', 'optionsFrom' => ['url' => '/events/manage/options/types']],
                 ['id' => 'description', 'label' => 'Description', 'type' => 'textarea', 'rows' => 5, 'maxLength' => 10000],
                 ['id' => 'when', 'type' => 'section', 'label' => 'When and where', 'description' => 'Date and time, and where: in person or online.', 'step' => 'when'],
@@ -175,7 +175,7 @@ class EventForms
                 ['id' => 'capacity', 'showWhen' => ['field' => 'limit_places', 'equals' => true], 'label' => 'How many places', 'type' => 'number', 'min' => 1, 'helperText' => 'Everyone counts: the person registering and each guest. In person and online: only those coming in person.'],
                 ['id' => 'registration_closes_at', 'label' => 'Register by', 'type' => 'datetime-local'],
                 ['id' => 'paid', 'type' => 'section', 'label' => 'Tickets', 'description' => 'A free event needs nothing here. For a paid one, tick the box and add each ticket with its price.', 'step' => 'tickets'],
-                ['id' => 'is_paid', 'label' => 'Registration is paid', 'type' => 'checkbox'],
+                ['id' => 'is_paid', 'label' => 'People pay to register', 'type' => 'checkbox', 'helperText' => 'Tick it to add tickets with their prices. Leave it for a free event.'],
                 [
                     'id' => 'tickets',
                     'showWhen' => $paid,
@@ -234,7 +234,7 @@ class EventForms
             ['id' => 'features', 'label' => 'Feature packs', 'type' => 'checkbox', 'options' => EventFeatures::options(), 'helperText' => 'Packs marked "coming soon" are on their way.'],
             // Seating, its own step while "Venue and seating" is ticked: the saved venue people choose seats at.
             ...(in_array(EventFeatures::VENUE, EventFeatures::available(), true) ? [
-                ['id' => 'seating', 'type' => 'section', 'label' => 'Seating', 'description' => 'The venue whose seats people choose. Draw a venue once (Manage events → Venues: its zones, rows and seat numbers); every event there then uses it.', 'step' => 'seating', 'optional' => true, 'showWhen' => ['field' => 'features', 'equals' => EventFeatures::VENUE]],
+                ['id' => 'seating', 'type' => 'section', 'label' => 'Seating', 'description' => 'Choose the venue where people pick their seats. No venue yet? Add it under Event → Venues: start from a ready-made layout (a hall, a theatre, round tables) and see the seats as you type. Every event there can then use it.', 'step' => 'seating', 'optional' => true, 'showWhen' => ['field' => 'features', 'equals' => EventFeatures::VENUE]],
                 ['id' => 'venue_id', 'label' => 'Venue', 'type' => 'select', 'size' => 12, 'optionsFrom' => ['url' => '/events/manage/options/venues'], 'helperText' => 'People see its seat map when they register and choose their seats. Give each pass its seats under Passes (a price category such as Gold, or a zone): choosing a seat there is choosing that pass.'],
                 ['id' => 'venue_arrangement', 'label' => 'Arrangement', 'type' => 'select', 'size' => 12, 'optionsFrom' => ['url' => '/events/manage/options/arrangements'], 'placeholder' => 'Its first (or only) arrangement', 'helperText' => 'For a venue set up in more than one way (e.g. Theatre, Round tables): how it is set up for this event.'],
             ] : []),
@@ -266,7 +266,7 @@ class EventForms
             ],
             'fields' => [
                 ['id' => 'place', 'type' => 'section', 'label' => 'Venue', 'description' => 'A place you hold events at. Draw its zones and seats once; each event then chooses it, and people choose their seats.'],
-                ['id' => 'organisation_id', 'label' => 'Organisation', 'type' => 'select', 'required' => true, 'optionsFrom' => ['url' => '/events/manage/options/organisations']],
+                ['id' => 'organisation_id', 'label' => 'Organisation', 'type' => 'select', 'required' => true, 'optionsFrom' => ['url' => '/events/manage/options/organisations', 'pickOnly' => true]],
                 ['id' => 'name', 'label' => 'Name', 'type' => 'text', 'required' => true, 'maxLength' => 255, 'placeholder' => 'e.g. Rabindra Sadan'],
                 ['id' => 'address', 'label' => 'Address', 'type' => 'textarea', 'rows' => 2, 'maxLength' => 1000],
                 ['id' => 'city', 'label' => 'City', 'type' => 'text', 'maxLength' => 100],
@@ -275,7 +275,9 @@ class EventForms
                     ['value' => EventVenue::STATUS_ACTIVE, 'label' => 'In use: events can choose it'],
                     ['value' => EventVenue::STATUS_INACTIVE, 'label' => 'Not in use'],
                 ]],
-                ['id' => 'zones_section', 'type' => 'section', 'label' => 'Zones', 'description' => 'Each part (block) of the venue, front first. Seats in rows: e.g. "A-C: 10" (rows A, B and C with 10 seats each), one line per group of rows. Round tables: e.g. "1-10: 8" (tables 1 to 10 with 8 chairs each). Open: so many people, no seat numbers (a lawn, standing). A floor (Ground, Balcony) and a side (Left, Centre, Right) place blocks above and beside each other. A price category (VIP, Gold) is what each event\'s passes are for. A venue set up in more than one way (Theatre, Round tables) gives each zone its arrangement; each event chooses one. Saved, the venue shows its seat plan as people will see it.'],
+                ['id' => 'zones_section', 'type' => 'section', 'label' => 'Seats', 'description' => 'Draw the venue as zones (parts of it), front first. Start from a ready-made layout and change it: the seat plan below shows it as people will see it, as you type.'],
+                // A ready-made layout to start from (a new venue): picking one fills the zones in.
+                ['id' => 'start', 'label' => 'Start from', 'type' => 'select', 'showIn' => ['create'], 'size' => 12, 'options' => self::venueStarts(), 'helperText' => 'Fills the zones in for you to change: names, rows, prices.'],
                 [
                     'id' => 'zones',
                     'label' => 'Zones',
@@ -284,23 +286,64 @@ class EventForms
                     'size' => 12,
                     'rowLabel' => 'Zone',
                     'addLabel' => 'Add zone',
+                    // Card rows: the rarer settings under "More" (open when one is filled in).
+                    'moreLabel' => 'More: aisles, floor and side, entrance, set-up',
                     'fields' => [
                         // A line each: what it is; its rows; its seats; its price and place; where people go in.
+                        // The zone it is (saving keeps the zone and people's seats in it; without it the zone is made again).
+                        ['id' => 'uid', 'type' => 'hidden'],
                         ['id' => 'name', 'label' => 'Name', 'type' => 'text', 'required' => true, 'maxLength' => 80, 'placeholder' => 'e.g. Stalls, Left block'],
                         ['id' => 'kind', 'label' => 'Seats', 'type' => 'select', 'required' => true, 'default' => EventVenueZone::KIND_NUMBERED, 'options' => array_map(fn ($v, $l) => ['value' => $v, 'label' => $l], array_keys(EventVenueZone::KINDS), EventVenueZone::KINDS)],
                         ['id' => 'capacity', 'showWhen' => ['field' => 'kind', 'equals' => EventVenueZone::KIND_OPEN], 'label' => 'How many people', 'type' => 'number', 'required' => true, 'min' => 1],
-                        ['id' => 'rows', 'showWhen' => $places, 'size' => 12, 'label' => 'Rows (or tables) and seats', 'type' => 'textarea', 'required' => true, 'maxLength' => 2000, 'placeholder' => "A-C: 10\nD-J: 20", 'helperText' => 'Rows: A-C: 10 (rows A to C, 10 seats each). Round tables: 1-10: 8 (tables 1 to 10, 8 chairs each). One line per group.'],
-                        ['id' => 'aisles', 'showWhen' => $numbered, 'label' => 'Aisle after seat', 'type' => 'text', 'maxLength' => 100, 'placeholder' => 'e.g. 5, 15', 'helperText' => 'A gap in each row after these seats.'],
-                        ['id' => 'blocked', 'showWhen' => $places, 'label' => 'Seats nobody can choose', 'type' => 'text', 'maxLength' => 1000, 'placeholder' => 'e.g. A1, B3-B5', 'helperText' => 'Or click them on the seat plan once saved.'],
-                        ['id' => 'row_categories', 'showWhen' => $places, 'label' => 'Rows with another category', 'type' => 'text', 'maxLength' => 500, 'placeholder' => 'e.g. A-C: VIP; J-K: Silver', 'helperText' => 'Those rows\' price category instead.'],
+                        ['id' => 'rows', 'showWhen' => $places, 'size' => 12, 'label' => 'Rows (or tables) and seats', 'type' => 'textarea', 'required' => true, 'maxLength' => 2000, 'placeholder' => "A-C: 10\nD-J: 20", 'helperText' => 'One line per group. Rows: A-C: 10 = rows A, B and C with 10 seats each. Tables: 1-10: 8 = tables 1 to 10 with 8 chairs each.'],
+                        ['id' => 'aisles', 'more' => true, 'showWhen' => $numbered, 'label' => 'Aisle after seat', 'type' => 'text', 'maxLength' => 100, 'placeholder' => 'e.g. 5, 15', 'helperText' => 'A gap in each row after these seats.'],
+                        ['id' => 'blocked', 'more' => true, 'showWhen' => $places, 'label' => 'Seats nobody can choose', 'type' => 'text', 'maxLength' => 1000, 'placeholder' => 'e.g. A1, B3-B5', 'helperText' => 'Or click them on the seat plan once saved.'],
+                        ['id' => 'row_categories', 'more' => true, 'showWhen' => $places, 'label' => 'Rows with another category', 'type' => 'text', 'maxLength' => 500, 'placeholder' => 'e.g. A-C: VIP; J-K: Silver', 'helperText' => 'Those rows\' price category instead.'],
                         ['id' => 'category', 'label' => 'Price category', 'type' => 'text', 'maxLength' => 60, 'placeholder' => 'e.g. Gold', 'helperText' => 'Passes are for a category or a zone.'],
-                        ['id' => 'floor', 'label' => 'Floor', 'type' => 'text', 'maxLength' => 60, 'placeholder' => 'e.g. Ground, Balcony', 'helperText' => 'Leave empty with one floor.'],
-                        ['id' => 'side', 'label' => 'Side', 'type' => 'select', 'options' => [['value' => '', 'label' => 'The whole width'], ...array_map(fn ($v, $l) => ['value' => $v, 'label' => $l], array_keys(EventVenueZone::SIDES), EventVenueZone::SIDES)], 'helperText' => 'Blocks side by side: Left, Centre, Right.'],
-                        ['id' => 'gate', 'label' => 'Entrance', 'type' => 'text', 'maxLength' => 80, 'placeholder' => 'e.g. Gate 2', 'helperText' => 'Shown on the pass of people seated here.'],
-                        ['id' => 'arrangement', 'label' => 'Arrangement', 'type' => 'text', 'maxLength' => 60, 'placeholder' => 'e.g. Theatre, Round tables', 'helperText' => 'Leave empty if the venue is set up one way.'],
+                        ['id' => 'floor', 'more' => true, 'label' => 'Floor', 'type' => 'text', 'maxLength' => 60, 'placeholder' => 'e.g. Ground, Balcony', 'helperText' => 'Leave empty with one floor.'],
+                        ['id' => 'side', 'more' => true, 'label' => 'Side', 'type' => 'select', 'options' => [['value' => '', 'label' => 'The whole width'], ...array_map(fn ($v, $l) => ['value' => $v, 'label' => $l], array_keys(EventVenueZone::SIDES), EventVenueZone::SIDES)], 'helperText' => 'Blocks side by side: Left, Centre, Right.'],
+                        ['id' => 'gate', 'more' => true, 'label' => 'Entrance', 'type' => 'text', 'maxLength' => 80, 'placeholder' => 'e.g. Gate 2', 'helperText' => 'Shown on the pass of people seated here.'],
+                        ['id' => 'arrangement', 'more' => true, 'label' => 'Arrangement', 'type' => 'text', 'maxLength' => 60, 'placeholder' => 'e.g. Theatre, Round tables', 'helperText' => 'Leave empty if the venue is set up one way.'],
                     ],
                 ],
+                // The seats as people will see them, drawn again as the zones are typed (nothing saved).
+                ['id' => 'seat_preview', 'type' => 'preview', 'label' => 'Seat plan', 'url' => '/events/manage/venues/preview', 'size' => 12, 'showIn' => ['create', 'edit']],
             ],
+        ];
+    }
+
+    /**
+     * Ready-made layouts a new venue starts from ("Start from"): each fills the
+     * zones in, to change. Generic shapes of halls, no particular venue.
+     */
+    private static function venueStarts(): array
+    {
+        $numbered = EventVenueZone::KIND_NUMBERED;
+        // Every field of a zone, blank: the layout's own values go over it.
+        $blank = fn (string $name) => ['name' => $name, 'kind' => $numbered, 'rows' => '', 'aisles' => '', 'blocked' => '', 'row_categories' => '', 'category' => '', 'floor' => '', 'side' => '', 'gate' => '', 'arrangement' => '', 'capacity' => ''];
+        $zone = fn (string $name, array $more) => array_merge($blank($name), $more);
+
+        return [
+            ['value' => '', 'label' => 'Nothing: I will add the zones myself'],
+            ['value' => 'hall', 'label' => 'A hall: rows with an aisle in the middle', 'fill' => ['zones' => [
+                $zone('Hall', ['rows' => "A-L: 16", 'aisles' => '8']),
+            ]]],
+            ['value' => 'theatre', 'label' => 'A theatre: three blocks and a balcony, with prices', 'fill' => ['zones' => [
+                $zone('Left block', ['rows' => 'A-H: 6', 'side' => 'left', 'floor' => 'Ground', 'category' => 'Silver']),
+                $zone('Centre block', ['rows' => 'A-H: 10', 'side' => 'centre', 'floor' => 'Ground', 'category' => 'Gold', 'row_categories' => 'A-B: VIP']),
+                $zone('Right block', ['rows' => 'A-H: 6', 'side' => 'right', 'floor' => 'Ground', 'category' => 'Silver']),
+                $zone('Balcony', ['rows' => 'AA-DD: 16', 'aisles' => '8', 'floor' => 'Balcony', 'category' => 'Regular']),
+            ]]],
+            ['value' => 'tables', 'label' => 'Round tables (a dinner or a gala)', 'fill' => ['zones' => [
+                $zone('Tables', ['kind' => EventVenueZone::KIND_TABLES, 'rows' => '1-12: 8']),
+            ]]],
+            ['value' => 'open', 'label' => 'Open: a lawn or standing, no seat numbers', 'fill' => ['zones' => [
+                $zone('Lawn', ['kind' => EventVenueZone::KIND_OPEN, 'capacity' => 200, 'rows' => '']),
+            ]]],
+            ['value' => 'two', 'label' => 'One hall set up two ways: rows, or round tables', 'fill' => ['zones' => [
+                $zone('Hall', ['rows' => 'A-J: 14', 'aisles' => '7', 'arrangement' => 'Theatre']),
+                $zone('Tables', ['kind' => EventVenueZone::KIND_TABLES, 'rows' => '1-10: 8', 'arrangement' => 'Round tables']),
+            ]]],
         ];
     }
 

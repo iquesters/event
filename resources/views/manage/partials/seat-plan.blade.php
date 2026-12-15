@@ -54,7 +54,9 @@
         .ev-table .ev-seat { --s: .72; position: absolute; margin: 0 !important; transform: translate(-50%, -50%); }
     </style>
 
-    @if ($plan)
+    @if ($preview ?? false)
+        <p class="text-muted mb-2">How people will see it when they choose their seats. It changes as you type; save to keep it.</p>
+    @elseif ($plan)
         <p class="text-muted mb-2">How people see {{ $map['venue']['name'] ?? 'the venue' }} when they choose their seats.@if ($toggleUrl) <strong>Click a seat</strong> so nobody can choose it (a camera, a pillar, the sound desk); click it again to free it. Rows, aisles and entrances are in the venue's zones.@else To change it, edit the venue's zones.@endif</p>
     @endif
     <div class="ev-plan-key mb-2" style="--zone: var(--bs-primary)">

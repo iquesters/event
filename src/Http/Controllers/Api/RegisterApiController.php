@@ -111,11 +111,14 @@ class RegisterApiController extends Controller
                     // Schedule: the days they come (when the event asks).
                     'days' => ['nullable', 'array'],
                     'days.*' => ['nullable', 'string', 'max:40'],
+                    // Seating: the seats chosen (one for each person), else the best left.
+                    'seats' => ['nullable', 'array', 'max:'.(EventRegistration::MAX_GUESTS + 1)],
+                    'seats.*' => ['nullable', 'string', 'max:80'],
                 ]);
                 if ($validator->fails()) {
                     return ApiResponse::validationError($validator->errors()->toArray(), $validator->errors()->first());
                 }
-                $registration = $this->registrar->register($user, $event, (int) ($request->input('guests') ?? 0), $request->input('note'), $request->input('days'));
+                $registration = $this->registrar->register($user, $event, (int) ($request->input('guests') ?? 0), $request->input('note'), $request->input('days'), $request->input('seats'));
                 $message = "You're registered.";
             }
         } catch (OrderException $e) {

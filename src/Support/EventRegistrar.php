@@ -24,7 +24,7 @@ class EventRegistrar
      * @throws \DomainException with a message for the person
      * @throws \Illuminate\Validation\ValidationException a day is full, or none chosen
      */
-    public function register(Authenticatable $user, Event $event, int $guests = 0, ?string $note = null, mixed $days = null): EventRegistration
+    public function register(Authenticatable $user, Event $event, int $guests = 0, ?string $note = null, mixed $days = null, mixed $seats = null): EventRegistration
     {
         if (! EventAccess::mayRegister($user, $event)) {
             throw new \DomainException('Only members of '.$event->organisation?->name.' can register.');
@@ -36,7 +36,7 @@ class EventRegistrar
 
         $guests = max(0, min(EventRegistration::MAX_GUESTS, $guests));
 
-        return DB::transaction(function () use ($user, $event, $guests, $note, $days) {
+        return DB::transaction(function () use ($user, $event, $guests, $note, $days, $seats) {
             // Lock the event row: registrations for it are counted one at a time.
             $event = Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
 
@@ -63,8 +63,9 @@ class EventRegistrar
             $registration = $existing
                 ? tap($existing)->update($values)
                 : EventRegistration::create($values + ['event_id' => $event->id, 'user_id' => $user->getAuthIdentifier()]);
-            // Seating: the best seats left, together (no seats left: not registered).
-            $this->seating->sync($registration->setRelation('event', $event));
+            // Seating: the seats chosen (one for each person), else the best left, together
+            // (no seats left: not registered).
+            $this->seating->sync($registration->setRelation('event', $event), is_array($seats) ? $seats : null);
 
             return $registration;
         });

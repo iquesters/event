@@ -370,6 +370,12 @@ class EventSeating
         }
         unset($person);
 
+        // Seats kept for them while choosing but not chosen now go back first, so the best
+        // seats left can be theirs too (their own holds no longer stand in the way).
+        if ($userId && $waiting !== []) {
+            EventPlace::query()->where('event_id', $event->id)->whereNull('registration_id')->where('held_by', $userId)->delete();
+        }
+
         foreach ($waiting as $for => $indexes) {
             $for = (string) $for;
             $seats = $this->best($event, $zones, count($indexes), $for === '' ? null : $for);
@@ -393,15 +399,20 @@ class EventSeating
 
     /**
      * A free registration (no people list) or one whose people changed how they
-     * attend: each person coming in person has a place, nobody else.
+     * attend: each person coming in person has a place, nobody else. With $seatKeys
+     * (a free registration's chosen seats, one for each person coming), those seats.
+     *
+     * @param  ?array<int, string>  $seatKeys
+     *
+     * @throws \DomainException when the seats don't fit the people, or one was taken meanwhile
      */
-    public function sync(EventRegistration $registration): void
+    public function sync(EventRegistration $registration, ?array $seatKeys = null): void
     {
         $event = $registration->event;
         if (! $event || ! $registration->isActive() || ! $this->isOn($event)) {
             return;
         }
-        DB::transaction(function () use ($event, $registration) {
+        DB::transaction(function () use ($event, $registration, $seatKeys) {
             Event::query()->whereKey($event->id)->lockForUpdate()->value('id');
             $people = is_array($registration->people) && $registration->people !== []
                 ? array_values($registration->people)
@@ -411,6 +422,9 @@ class EventSeating
                 $person['ticket_zone'] = $this->zoneOfTicket($event, $person['ticket_product_id'] ?? null);
             }
             unset($person);
+            foreach ($this->seatsFor($event, $seatKeys, array_column($people, 'attend_mode')) as $index => $seat) {
+                $people[$index]['seat_key'] = $seat['key'];
+            }
             $this->take($event, $registration, $people, $registration->user_id ? (int) $registration->user_id : null);
             if (is_array($registration->people) && $registration->people !== []) {
                 $registration->forceFill(['people' => array_map(fn ($p) => array_diff_key($p, ['ticket_zone' => 1]), $people)])->saveQuietly();

@@ -75,6 +75,8 @@ Route::middleware('web')->group(function () use ($ulid) {
             Route::get('/venues/data/{uid}', [EventVenueController::class, 'record'])->where('uid', $ulid)->name('venues.record');
             Route::post('/venues', [EventVenueController::class, 'store'])->name('venues.store');
             Route::put('/venues/{uid}', [EventVenueController::class, 'update'])->where('uid', $ulid)->name('venues.update');
+            // The venue form's live seat plan while typing (nothing saved).
+            Route::post('/venues/preview', [EventVenueController::class, 'preview'])->middleware('throttle:120,1')->name('venues.preview');
             // A venue's seat plan: a section of its record.
             Route::get('/venues/{uid}/plan', [EventVenueController::class, 'plan'])->where('uid', $ulid)->name('venues.plan');
             // A click on a seat of the plan: block it, or free it again.

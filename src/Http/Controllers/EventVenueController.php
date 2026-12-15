@@ -133,6 +133,22 @@ class EventVenueController extends Controller
         ]);
     }
 
+    /**
+     * The venue form's live seat plan (its "preview" field): the zones as typed
+     * so far, drawn as people will see them, with a line for each zone that
+     * can't be drawn yet. Nothing is saved.
+     */
+    public function preview(Request $request): JsonResponse
+    {
+        ['venue' => $venue, 'problems' => $problems] = $this->venues->preview($request->all());
+        $html = $problems ? '<div class="alert alert-warning small py-2 mb-2">'.collect($problems)->map(fn (string $p) => '<div>'.e($p).'</div>')->implode('').'</div>' : '';
+        $html .= $venue->zones->isEmpty()
+            ? '<p class="text-body-secondary small mb-0">Add a zone, or choose a layout to start from, and its seats show here.</p>'
+            : view('event::manage.partials.seat-plan', ['map' => $this->seating->venueMap($venue), 'plan' => true, 'preview' => true])->render();
+
+        return response()->json(['success' => true, 'data' => ['html' => $html, 'problems' => $problems]]);
+    }
+
     /** A click on a seat of the venue's plan: nobody can choose it, or people can again. */
     public function toggleSeat(Request $request, string $uid): JsonResponse
     {

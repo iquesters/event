@@ -51,7 +51,7 @@ A **free** event needs nothing more: people register with their guests.
 
 A **paid** event (needs the commerce and payment modules) has **its own tickets**. Everything else belongs to commerce:
 
-1. **On the event** (Manage events → the event → Edit), tick **Registration is paid**, then **Tickets → Add ticket**, one per price: name, price (0 for free), *how many can be sold* (shows *No limit* when left empty), *what's included* (e.g. Lunch, T-shirt), *only admins can give it* (crew, invited guests). Save: each ticket becomes a product in Commerce → Products. Change a price here any time; orders already made keep theirs. A ticket you remove goes off sale.
+1. **On the event** (Manage events → the event → Edit), tick **People pay to register**, then **Tickets → Add ticket**, one per price: name, price (0 for free), *how many can be sold* (shows *No limit* when left empty), *what's included* (e.g. Lunch, T-shirt), *only admins can give it* (crew, invited guests). Save: each ticket becomes a product in Commerce → Products. Change a price here any time; orders already made keep theirs. A ticket you remove goes off sale.
 2. **In Commerce → Products** (optional):
    - **Combinations**: a *Bundle* with one of the event's tickets inside (e.g. *Pass with membership* = the event's Pass + a membership product at ₹0). It is offered at registration next to the tickets.
    - **Donation**: a *Donation* product (the giver picks the amount). When the organisation has one, registration asks for an optional donation.
@@ -77,7 +77,7 @@ Whether paying also approves a membership is a **community** setting (*approve_p
 
 Tick **Venue and seating** under *Features* to let people choose their seats.
 
-1. **Manage events → Venues → Add a venue**, once per place: its name, address, and its **zones** (blocks), front first. Each zone says:
+1. **Event → Venues → Add a venue**, once per place: its name, address, and its **zones** (blocks), front first. **Start from** a ready-made layout to have the zones filled in for you to change: a hall with an aisle, a theatre with three blocks and a balcony (with prices), round tables, an open lawn, or one hall set up two ways. The **Seat plan** under the zones shows the seats as people will see them and changes as you type; a zone that can't be drawn yet says what it needs. Each zone says (the rarer settings are under *More*, open by themselves when filled in):
    - **Seats**: *Numbered seats in rows*, *Round tables with chairs*, or *Open* (just how many people: a lawn, standing).
    - **Rows (or tables) and seats**, one line per group: `A-C: 10` is rows A, B and C with 10 seats each; a balcony's `AA-DD: 20` is rows AA, BB, CC and DD; for round tables `1-10: 8` is tables 1 to 10 with 8 chairs each. *Aisle after seat* (e.g. `5, 15`) leaves a gap there; *Seats nobody can choose* (e.g. `A1, B3-B5`) keeps seats back.
    - **Price category** (VIP, Gold, Silver, Regular, or any name) and **Rows with another category** (e.g. `A-C: VIP; J-K: Silver`). Each category has its own colour on the plan.

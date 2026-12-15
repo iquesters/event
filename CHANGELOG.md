@@ -5,6 +5,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added (easier venues and events, 15 Dec)
+- **Venue form: Start from a ready-made layout** (a new venue): a hall with an aisle, a theatre with three blocks and a balcony with prices, round tables, an open lawn, or one hall set up two ways. Picking one fills the zones in to change (asked first if zones are already typed).
+- **Venue form: live seat plan.** Under the zones, the seats as people will see them, drawn again a moment after each change (`POST /events/manage/venues/preview`, nothing saved); a zone that can't be drawn yet says what it needs ("Balcony: write its rows, e.g. A-C: 10").
+- **Venue form: shorter zone cards.** Aisles, seats nobody can choose, rows with another category, floor, side, entrance and arrangement are under *More* in each zone (open by themselves when one is filled in).
+
+### Changed (15 Dec)
+- **Organisation is picked** in the new event and new venue forms when you run one organisation only.
+- Clearer words: the Seating step says where to add a venue; *Registration is paid* is now *People pay to register* (with what ticking it does).
+
+### Fixed (review, 15 Dec)
+- **Event days are the event's own dates**, whoever looks: the days of a schedule, its start and end and a day's door place are read in the app's time zone (`LocalTime::typedZone()`), not the viewer's.
+- **A day someone chose is kept** when the event's dates change (it isn't deleted while registrations have it).
+- **Changing a registration counts its own places once**: a day full except for this registration's own people doesn't refuse it.
+- **Free seated events keep the seats chosen** (the app's free registration sends `seats`), and a person's own seats kept while choosing are let go when they get their seats.
+- **Saving a venue keeps its zones** (and people's seats in them): the form sends each zone's id.
+
 ### Changed (you and your guests asked alike)
 - **Setting `mobile_label`** (default *Mobile (WhatsApp)*): the mobile number's label on the registration forms, the same for the person registering and each guest (it was *Mobile (WhatsApp)* for you and *Mobile* for guests). `EventWords::mobile()`. A guest's meal and *in person or online* are buttons, as yours are (they were drop-downs). Run `php artisan event:seed` for the forms.
 - The app form API (`GET /api/event/v1/me/events/{uid}/registration`) uses the app's word for a ticket (setting `ticket_word`, e.g. *Pass*), as the website's forms do.
