@@ -75,8 +75,13 @@ Route::middleware('web')->group(function () use ($ulid) {
             Route::get('/venues/data/{uid}', [EventVenueController::class, 'record'])->where('uid', $ulid)->name('venues.record');
             Route::post('/venues', [EventVenueController::class, 'store'])->name('venues.store');
             Route::put('/venues/{uid}', [EventVenueController::class, 'update'])->where('uid', $ulid)->name('venues.update');
+            // A venue's seat plan: a section of its record.
+            Route::get('/venues/{uid}/plan', [EventVenueController::class, 'plan'])->where('uid', $ulid)->name('venues.plan');
+            // A click on a seat of the plan: block it, or free it again.
+            Route::post('/venues/{uid}/seats', [EventVenueController::class, 'toggleSeat'])->where('uid', $ulid)->name('venues.seats');
             Route::get('/options/venues', [EventVenueController::class, 'venueOptions'])->name('options.venues');
             Route::get('/options/zones', [EventVenueController::class, 'zoneOptions'])->name('options.zones');
+            Route::get('/options/arrangements', [EventVenueController::class, 'arrangementOptions'])->name('options.arrangements');
             Route::get('/{uid}/seats', [EventVenueController::class, 'seats'])->where('uid', $ulid)->name('seats');
 
             // Schedule: days, rooms and sessions (generic tables event-days, event-rooms, event-sessions; forms ScheduleForms).

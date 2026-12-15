@@ -2,16 +2,22 @@
 
 ## For admins
 
-Open **Events → Manage events** and press **New event**. Setting up an event goes in three steps; **Next** checks each step before moving on, and **Back** returns. What you type is kept on this browser until you save, so you can leave and continue later (**Start over** clears it).
+Open **Events → Manage events** and press **New event**. Setting up an event goes in steps, listed down the left; **Next** checks each step before moving on, and **Back** returns. Click a step's name to go straight to it: steps marked *Optional* can be passed by, and if something is still missing on the way, that step opens, marked in red. What you type is kept on this browser until you save, so you can leave and continue later (**Start over** clears it).
 
-1. **Basics:** the title, organisation, type; date and time, venue or online link, and a description; the cover image and colour.
-2. **Tickets:** registration on or off, the number of places (leave empty for no limit) and a "register by" date; for a paid event, the tickets and their prices; feedback.
-3. **Review and publish:** everything you entered, with **Edit** next to each step; then **Who can see it** (members of your organisation, or everyone on a public page) and the **Status**:
+1. **Basics:** the title, organisation, type and a description.
+2. **When and where:** date and time, the venue or online link.
+3. **Page look** (optional): the cover image and colour.
+4. **Features** (optional): what this event needs, e.g. Venue and seating, Days and sessions.
+5. **Seating** (with Venue and seating ticked): the venue whose seats people choose.
+6. **Registration:** registration on or off, the number of places (leave empty for no limit) and a "register by" date.
+7. **Tickets:** for a paid event, the tickets and their prices.
+8. **Feedback** (optional): ask attendees how it went.
+9. **Review and publish:** everything you entered, with **Edit** next to each step; then **Who can see it** (members of your organisation, or everyone on a public page) and the **Status**:
    - **Draft:** only admins see it, while you prepare it;
    - **Published:** members can see it and register;
    - **Cancelled:** it stays visible, marked cancelled, and nobody can register.
 
-Editing an event uses the same steps; every step is open, so click the one you want.
+Editing an event uses the same steps; every step is open, so click the one you want, change it and press **Save** (it is on every step).
 
 **Attendees** lists who registered, with their guests and notes. **Download CSV** gives the same list for Excel.
 
@@ -71,15 +77,20 @@ Whether paying also approves a membership is a **community** setting (*approve_p
 
 Tick **Venue and seating** under *Features* to let people choose their seats.
 
-1. **Manage events → Venues → Add a venue**, once per place: its name, address, and its **zones**, front first.
-   - **Numbered**: rows and seats, one line per group of rows: `A-C: 10` is rows A, B and C with 10 seats each; `1-5: 8` works for numbered rows. *Aisle after seat* (e.g. `5, 15`) leaves a gap there; *Seats nobody can choose* (e.g. `A1, B3-B5`) keeps seats back.
-   - **Open**: just how many people (a lawn, standing), no seat numbers.
-   - **Entrance**: a zone can have its own gate; people see it with their seat.
-2. **On the event**: choose the venue (*Features* step), and give each ticket its **zone** (*Tickets* step). A seat in a zone is that zone's ticket: Stalls ₹800, Balcony ₹500, Lawn ₹300.
-3. **People choose their seats** in the app or on the attendee website: a map of the zones, tap the seats (one per person coming in person). The seats are kept for them for 10 minutes while they fill in the form. If they choose none, or register on this website, everyone gets the best seats left in their ticket's zone, side by side where possible.
+1. **Manage events → Venues → Add a venue**, once per place: its name, address, and its **zones** (blocks), front first. Each zone says:
+   - **Seats**: *Numbered seats in rows*, *Round tables with chairs*, or *Open* (just how many people: a lawn, standing).
+   - **Rows (or tables) and seats**, one line per group: `A-C: 10` is rows A, B and C with 10 seats each; a balcony's `AA-DD: 20` is rows AA, BB, CC and DD; for round tables `1-10: 8` is tables 1 to 10 with 8 chairs each. *Aisle after seat* (e.g. `5, 15`) leaves a gap there; *Seats nobody can choose* (e.g. `A1, B3-B5`) keeps seats back.
+   - **Price category** (VIP, Gold, Silver, Regular, or any name) and **Rows with another category** (e.g. `A-C: VIP; J-K: Silver`). Each category has its own colour on the plan.
+   - **Floor** (Ground, Balcony) and **Side** (Left, Centre, Right): blocks on one floor sit side by side; each floor is a tab for attendees. Leave both empty for a simple hall.
+   - **Entrance**: a zone's own gate; people see it with their seat.
+   - **Arrangement** (Theatre, Banquet): only for a venue set up in more than one way. Zone names must differ within one arrangement.
+
+   Saved, the venue shows its **Seat plan**: the stage, each arrangement, floors one above the other and blocks side by side, chairs coloured by category, round tables with their chairs, as people will see it. **Click a chair** on the plan so nobody can choose it (click again to free it); a seat someone already has at an event can't be blocked.
+2. **On the event**: choose the venue on the *Seating* step and, for a venue set up in more than one way, its **Arrangement** (empty: its first). Give each ticket the **seats it is for** (*Tickets* step): a price category (*VIP seats*: every VIP seat, whichever block) or a zone. A seat there is that ticket: VIP ₹2000, Gold ₹1200, Silver ₹800. *Any seat* covers seats with no ticket of their own.
+3. **People choose their seats** in the app or on the attendee website: each category with its price, a tab for each floor, the blocks side by side, then the seats; a block further back or upstairs says which way the stage is. At round tables they tap a chair, or the table to take its free chairs. They tap one seat per person coming in person; the seats are kept for them for 10 minutes while they fill in the form. If they choose none, or register on this website, everyone gets the best seats left for their ticket, side by side where possible.
 4. **Seats** (the event's links) shows the map with who sits where. Their pass, the event page and check-in show each person's seat and entrance.
 
-Once people have seats, the event's venue can't change, and a zone with people's seats can't be removed or lose those seats. Cancelling a registration, or someone moving to online, frees their seats.
+Once people have seats, the event's venue and arrangement can't change, and a zone with people's seats can't be removed or lose those seats. A zone can't move to another arrangement while an event uses it. Cancelling a registration, or someone moving to online, frees their seats.
 
 ## Days and sessions
 

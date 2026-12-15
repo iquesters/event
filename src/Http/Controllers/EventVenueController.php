@@ -65,7 +65,7 @@ class EventVenueController extends Controller
     {
         $data = $request->validate($this->venues->rules(EventAccess::manageableOrganisationIds($request->user())), $this->venues->messages());
         $venue = $this->venues->save(null, $data, (int) $request->user()->id);
-        session()->flash('success', "{$venue->name} saved. Choose it for an event under Features (Venue and seating).");
+        session()->flash('success', "{$venue->name} saved. To use it, tick Venue and seating under an event's Features, then choose it under Seating.");
 
         return response()->json(['success' => true, 'message' => 'Venue saved.', 'redirect_url' => route('events.manage.venues')], 201);
     }
@@ -90,15 +90,65 @@ class EventVenueController extends Controller
         ]]);
     }
 
-    /** Each ticket's "Zone (seating)": every zone of those venues, as "Venue: Zone". */
-    public function zoneOptions(Request $request): JsonResponse
+    /** The event form's "Arrangement": each venue set up in more than one way, as "Venue: Theatre". */
+    public function arrangementOptions(Request $request): JsonResponse
     {
         $venues = $this->mine($request)->where('status', EventVenue::STATUS_ACTIVE)->orderBy('name')->get();
 
         return response()->json(['success' => true, 'data' => [
-            ['value' => '', 'label' => 'Any zone'],
-            ...$venues->flatMap(fn (EventVenue $v) => $v->zones->map(fn (EventVenueZone $z) => ['value' => $z->uid, 'label' => "{$v->name}: {$z->name}"]))->all(),
+            ['value' => '', 'label' => 'Its first (or only) arrangement'],
+            ...$venues->flatMap(fn (EventVenue $v) => count($all = EventVenues::arrangements($v)) > 1
+                ? array_map(fn (string $a) => ['value' => $a, 'label' => "{$v->name}: {$a}"], $all)
+                : [])->values()->all(),
         ]]);
+    }
+
+    /** Each ticket's "Seats it is for": the price categories and the zones of those venues ("Venue: Gold seats", "Venue: Stalls"). */
+    public function zoneOptions(Request $request): JsonResponse
+    {
+        $venues = $this->mine($request)->where('status', EventVenue::STATUS_ACTIVE)->orderBy('name')->get();
+        $options = [['value' => '', 'label' => 'Any seat']];
+        foreach ($venues as $v) {
+            $several = count(EventVenues::arrangements($v)) > 1;
+            foreach ($v->zones->flatMap(fn (EventVenueZone $z) => $z->categories())->unique(fn ($c) => mb_strtolower($c)) as $category) {
+                $options[] = ['value' => 'cat:'.$category, 'label' => "{$v->name}: {$category} seats"];
+            }
+            foreach ($v->zones as $z) {
+                $options[] = ['value' => $z->uid, 'label' => "{$v->name}: {$z->name}".($several ? " ({$z->arrangementName()})" : '')];
+            }
+        }
+
+        return response()->json(['success' => true, 'data' => $options]);
+    }
+
+    /** A venue's seat plan (a section of its record): what was drawn, as people will see it; a click on a seat blocks it or frees it. */
+    public function plan(Request $request, string $uid): View
+    {
+        $venue = $this->find($request, $uid);
+
+        return view('event::manage.partials.seat-plan', [
+            'map' => $this->seating->venueMap($venue),
+            'plan' => true,
+            'toggleUrl' => route('events.manage.venues.seats', $venue->uid),
+        ]);
+    }
+
+    /** A click on a seat of the venue's plan: nobody can choose it, or people can again. */
+    public function toggleSeat(Request $request, string $uid): JsonResponse
+    {
+        $venue = $this->find($request, $uid);
+        $data = $request->validate([
+            'zone' => ['required', 'string', 'max:64'],
+            'row' => ['required', 'string', 'max:3'],
+            'number' => ['required', 'integer', 'min:1', 'max:200'],
+        ]);
+        $result = $this->venues->toggleSeat($venue, $data['zone'], $data['row'], (int) $data['number'], (int) $request->user()->id);
+
+        return response()->json([
+            'success' => true,
+            'message' => $result['blocked'] ? "{$result['label']}: nobody can choose it now." : "{$result['label']}: people can choose it again.",
+            'data' => $result,
+        ]);
     }
 
     /** An event's seats: who sits where, and what is left. */

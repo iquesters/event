@@ -90,7 +90,8 @@ class EventTables
         return [
             'entity' => 'event_venues',
             'data_url' => '/events/manage/venues/data',
-            'record' => [['form' => EventForms::VENUE, 'mode' => 'view']],
+            // The venue, then its seat plan: the zones, rows and seat numbers as people will see them.
+            'record' => [['form' => EventForms::VENUE, 'mode' => 'view'], ['html' => '/events/manage/venues/{uid}/plan', 'title' => 'Seat plan']],
             'dt-options' => [
                 'columns' => [
                     ['data' => 'name', 'title' => 'Venue', 'visible' => true, 'link' => true, 'form-schema-uid' => EventForms::VENUE],

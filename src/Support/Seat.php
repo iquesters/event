@@ -37,6 +37,33 @@ final class Seat
         return $this->row !== null;
     }
 
+    /** Its price category (its row's, else its zone's), e.g. "Gold". */
+    public function category(): ?string
+    {
+        return $this->zone->categoryOf($this->row);
+    }
+
+    /**
+     * A pass is for it: a pass for any seat (null), for its zone (the zone's uid)
+     * or for its price category ("cat:Gold").
+     */
+    public function fits(?string $for): bool
+    {
+        return self::fitsFor($for, $this->zone->uid, $this->category());
+    }
+
+    /** The same for a seat known by its zone's uid and its category (e.g. from the seat map). */
+    public static function fitsFor(?string $for, string $zoneUid, ?string $category): bool
+    {
+        $for = trim((string) $for);
+
+        return match (true) {
+            $for === '' => true,
+            str_starts_with($for, 'cat:') => $category !== null && strcasecmp(substr($for, 4), $category) === 0,
+            default => strtolower($for) === strtolower($zoneUid),
+        };
+    }
+
     public function isBlocked(): bool
     {
         return $this->isNumbered() && $this->zone->layout()->isBlocked($this->row, $this->number);
@@ -47,11 +74,12 @@ final class Seat
         return $this->zone->uid.($this->isNumbered() ? "/{$this->row}/{$this->number}" : '');
     }
 
-    /** "A12"; a numbered row: "3-12"; '' in an open zone. */
+    /** "A12"; a numbered row: "3-12"; at a table: "Table 3, seat 5"; '' in an open zone. */
     public function number(): string
     {
         return match (true) {
             ! $this->isNumbered() => '',
+            $this->zone->isTables() => "Table {$this->row}, seat {$this->number}",
             ctype_digit($this->row) => "{$this->row}-{$this->number}",
             default => $this->row.$this->number,
         };

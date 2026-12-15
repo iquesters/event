@@ -19,7 +19,7 @@
     <div class="collapse" id="add-venue">
         <div class="card border-0 shadow-sm">
             <div class="card-body">
-                @include('userinterface::components.form', ['id' => $formId, 'formData' => json_encode(['status' => 'active', 'zones' => [['kind' => 'numbered']]])])
+                @include('userinterface::components.form', ['id' => $formId, 'form_mode' => 'create', 'formData' => json_encode(['status' => 'active', 'zones' => [['kind' => 'numbered']]])])
             </div>
         </div>
     </div>

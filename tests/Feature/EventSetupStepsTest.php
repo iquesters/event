@@ -14,12 +14,23 @@ class EventSetupStepsTest extends TestCase
     {
         $schema = EventForms::details();
         $this->assertSame('steps', $schema['layout']);
+        // One node per part down the left.
+        $this->assertSame('side', $schema['stepsNav']);
 
         $sections = array_values(array_filter($schema['fields'], fn ($f) => ($f['type'] ?? null) === 'section'));
         $steps = array_values(array_unique(array_map(fn ($f) => $f['step'] ?? $f['id'], $sections)));
-        // No Features step while no pack is built: there would be nothing to choose.
-        $expected = EventFeatures::available() === [] ? ['basics', 'tickets', 'publish'] : ['basics', 'features', 'tickets', 'publish'];
-        $this->assertSame($expected, $steps);
+        // No Features step while no pack is built: there would be nothing to choose. Seating:
+        // with Venue and seating built, its own step, shown while that pack is ticked.
+        $packs = EventFeatures::available() === [] ? [] : ['features'];
+        if (in_array(EventFeatures::VENUE, EventFeatures::available(), true)) {
+            $packs[] = 'seating';
+            $this->assertSame(['field' => 'features', 'equals' => EventFeatures::VENUE], collect($sections)->firstWhere('id', 'seating')['showWhen']);
+        }
+        $this->assertSame(['basics', 'when', 'look', ...$packs, 'registration', 'tickets', 'feedback', 'publish'], $steps);
+
+        // The steps people may pass by say so.
+        $optional = collect($sections)->filter(fn ($f) => ($f['optional'] ?? false) === true)->pluck('step')->unique()->values()->all();
+        $this->assertSame(['look', ...$packs, 'feedback'], $optional);
 
         // Review and publish: the summary, then who sees it and its status (a new event starts as a draft).
         $publish = collect($sections)->firstWhere('id', 'publish');

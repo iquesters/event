@@ -236,21 +236,22 @@ class EventProducts
      *   unless they already have that membership ($hasMembership);
      * - else their only ticket.
      *
-     * A seat chosen in a zone (seating) narrows it to the tickets for that zone.
+     * A seat chosen (seating: its zone's uid and its category) narrows it to the
+     * tickets for that zone or that category, else those for any seat.
      *
      * @param  callable(int $membershipProductId): bool  $hasMembership
      * @return array an entry of tickets()
      *
      * @throws \DomainException with a message for the person
      */
-    public static function choose(Event $event, string $ageGroup, bool $member, ?int $chosenId, bool $admin, callable $hasMembership, string $who, ?string $mode = null, ?string $zone = null): array
+    public static function choose(Event $event, string $ageGroup, bool $member, ?int $chosenId, bool $admin, callable $hasMembership, string $who, ?string $mode = null, ?array $seat = null): array
     {
         // In person and online: only the tickets for how they attend.
         $mode = $event->isHybrid() ? $mode : null;
         $own = self::ticketsFor($event, $ageGroup, $admin, $mode);
-        // Their seat's zone: its own tickets, else those for any zone.
-        if ($zone !== null) {
-            $forZone = array_values(array_filter($own, fn ($t) => ($t['zone'] ?? null) === $zone));
+        // Their seat: its own tickets (its zone's, its category's), else those for any seat.
+        if ($seat !== null && ($seat['zone'] ?? null) !== null) {
+            $forZone = array_values(array_filter($own, fn ($t) => ! empty($t['zone']) && Seat::fitsFor($t['zone'], $seat['zone'], $seat['category'] ?? null)));
             $own = $forZone !== [] ? $forZone : array_values(array_filter($own, fn ($t) => empty($t['zone'])));
             if ($own === []) {
                 throw new \DomainException(self::word("{$who}: that seat isn't for ".($ageGroup === 'child' ? 'a child' : 'an adult')."'s ticket: choose a seat in another part of the venue."));

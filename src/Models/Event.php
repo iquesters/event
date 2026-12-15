@@ -82,6 +82,7 @@ class Event extends Model
         'features',
         'ask_days',
         'venue_id',
+        'venue_arrangement',
         'created_by',
         'updated_by',
     ];

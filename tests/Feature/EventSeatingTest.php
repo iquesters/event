@@ -7,6 +7,7 @@ use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventPlace;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Models\EventVenue;
+use Iquesters\Event\Support\SeatLayout;
 use Iquesters\Event\Tests\TestCase;
 use Iquesters\Organisation\Models\Organisation;
 
@@ -82,7 +83,159 @@ class EventSeatingTest extends TestCase
             'organisation_id' => $other->id, 'name' => 'Theirs', 'zones' => [['name' => 'Lawn', 'kind' => 'open', 'capacity' => 10]],
         ])->assertStatus(422)->assertJsonValidationErrors('organisation_id');
 
-        $this->actingAs($this->admin)->get('/events/manage/venues')->assertOk()->assertSee('Venues');
+        // "Add a venue" opens the form to create one (POST), not to edit (PUT with no venue).
+        $this->actingAs($this->admin)->get('/events/manage/venues')->assertOk()->assertSee('Venues')->assertSee('data-form-mode="create"', false);
+    }
+
+    public function test_a_theatre_with_a_balcony_and_its_seat_plan(): void
+    {
+        // Stalls in three blocks (aisles after seats 6 and 18), two seats kept back; the
+        // balcony's rows AA, BB, CC, DD as theatres name them; standing at the back.
+        $this->actingAs($this->admin)->postJson('/events/manage/venues', [
+            'organisation_id' => $this->club->id, 'name' => 'Town Theatre', 'zones' => [
+                ['name' => 'Stalls', 'gate' => 'Gate 1', 'kind' => 'numbered', 'rows' => 'A-H: 24', 'aisles' => '6, 18', 'blocked' => 'A1, A24'],
+                ['name' => 'Balcony', 'gate' => 'Gate 2', 'kind' => 'numbered', 'rows' => 'AA-DD: 20', 'aisles' => '10'],
+                ['name' => 'Standing', 'kind' => 'open', 'capacity' => 40],
+            ],
+        ])->assertCreated();
+
+        $venue = EventVenue::query()->where('name', 'Town Theatre')->firstOrFail();
+        $this->assertSame(['AA', 'BB', 'CC', 'DD'], array_keys($venue->zones[1]->layout()->rows));
+        $this->assertSame(['AA', 'AB', 'AC'], array_keys(SeatLayout::parse('AA-AC: 5')->rows));
+        $this->assertSame([190, 80, 40], $venue->zones->map->capacity()->all());
+
+        // Its seat plan (a section of the venue's record): the stage, each zone with its entrance and seats.
+        $this->actingAs($this->admin)->get("/events/manage/venues/{$venue->uid}/plan")->assertOk()
+            ->assertSeeTextInOrder(['Stage', 'Stalls', 'Entrance: Gate 1', '190 seats in 8 rows', 'Balcony', '80 seats in 4 rows', 'Standing', '40 places'])
+            ->assertSee('A1 · nobody can choose it');
+        // Only venues of the organisations managed: another club's admin doesn't find it.
+        $this->actingAs($this->memberOf($this->makeOrganisation('Beta Club'), 'admin'))->get("/events/manage/venues/{$venue->uid}/plan")->assertNotFound();
+    }
+
+    public function test_an_organiser_clicks_seats_on_the_venue_plan_so_nobody_can_choose_them(): void
+    {
+        $venue = $this->venue(); // Stalls A-B: 4, A1 kept back
+        $stalls = $venue->zones[0];
+        $click = fn (string $row, int $n, $who = null) => $this->actingAs($who ?? $this->admin)->postJson("/events/manage/venues/{$venue->uid}/seats", ['zone' => $stalls->uid, 'row' => $row, 'number' => $n]);
+
+        // The plan's seats are buttons that save at once.
+        $this->actingAs($this->admin)->get("/events/manage/venues/{$venue->uid}/plan")->assertOk()
+            ->assertSee('data-toggle-url', false)->assertSee('data-row="B" data-n="2"', false)->assertSee('Click a seat');
+
+        // B2, then B3: the zone's list is written as an organiser would, and fewer seats are left.
+        $click('B', 2)->assertOk()->assertJsonPath('data.blocked', true)->assertJsonPath('data.text', 'A1, B2')->assertJsonPath('data.capacity', 6)
+            ->assertJsonPath('message', 'Stalls B2: nobody can choose it now.');
+        $click('b', 3)->assertOk()->assertJsonPath('data.text', 'A1, B2-B3')->assertJsonPath('data.capacity', 5);
+        // B2 again: people can choose it again.
+        $click('B', 2)->assertOk()->assertJsonPath('data.blocked', false)->assertJsonPath('data.text', 'A1, B3')->assertJsonPath('message', 'Stalls B2: people can choose it again.');
+        // The whole row: written as the row's name. The venue's record (its form) says so too.
+        $click('B', 1);
+        $click('B', 2);
+        $click('B', 4)->assertJsonPath('data.text', 'A1, B')->assertJsonPath('data.capacity', 3);
+        $this->assertSame('A1, B', $this->data($this->actingAs($this->admin)->getJson("/events/manage/venues/data/{$venue->uid}"))['zones'][0]['blocked']);
+        $this->assertSame('A1, B', $stalls->fresh()->blocked);
+        $click('B', 1);
+        $click('B', 2);
+        $click('B', 3);
+        $click('B', 4)->assertJsonPath('data.text', 'A1');
+
+        // A numbered row's seats one by one.
+        $this->assertSame('2-3, 2-4', SeatLayout::parse('1-2: 5', null, '2-3')->blockedWith('2', 4, true));
+
+        // A seat someone has at an event stays theirs; one kept for someone registering goes back.
+        $event = $this->event($venue);
+        $rahul = $this->makeUser();
+        $this->actingAs($rahul, 'sanctum')->postJson('/api/event/v1/me/events/'.$event->uid.'/register', $this->people(0, ['seats' => ["{$stalls->uid}/A/3"]]))->assertOk();
+        $click('A', 3)->assertStatus(422)->assertJsonPath('errors.seat.0', "Stalls A3 is someone's seat at an event: it can't be blocked.");
+        $priya = $this->makeUser();
+        $this->actingAs($priya, 'sanctum')->postJson('/api/event/v1/me/events/'.$event->uid.'/seats/hold', ['seats' => ["{$stalls->uid}/A/2"]])->assertOk();
+        $click('A', 2)->assertOk()->assertJsonPath('data.blocked', true);
+        $this->assertSame(0, EventPlace::query()->whereNull('registration_id')->where('held_by', $priya->id)->count());
+        $this->assertSame([1, 2], $this->data($this->getJson('/api/event/v1/public/events/'.$event->uid.'/seats'))['zones'][0]['rows'][0]['blocked']);
+
+        // No such seat; another club's admin doesn't find the venue.
+        $click('C', 1)->assertStatus(422)->assertJsonValidationErrors('seat');
+        $click('B', 1, $this->memberOf($this->makeOrganisation('Beta Club'), 'admin'))->assertNotFound();
+    }
+
+    public function test_a_theatre_set_up_two_ways_with_floors_blocks_categories_and_round_tables(): void
+    {
+        // Theatre: the ground floor in three blocks side by side (centre rows A-B are VIP,
+        // the rest Gold; the side blocks Silver), a balcony above (Regular). Banquet: round tables.
+        $this->actingAs($this->admin)->postJson('/events/manage/venues', [
+            'organisation_id' => $this->club->id, 'name' => 'Grand Theatre', 'zones' => [
+                ['arrangement' => 'Theatre', 'name' => 'Left', 'floor' => 'Ground', 'side' => 'left', 'kind' => 'numbered', 'rows' => 'A-D: 4', 'category' => 'Silver'],
+                ['arrangement' => 'Theatre', 'name' => 'Centre', 'floor' => 'Ground', 'side' => 'centre', 'kind' => 'numbered', 'rows' => 'A-D: 6', 'category' => 'Gold', 'row_categories' => 'A-B: VIP'],
+                ['arrangement' => 'Theatre', 'name' => 'Right', 'floor' => 'Ground', 'side' => 'right', 'kind' => 'numbered', 'rows' => 'A-D: 4', 'category' => 'Silver'],
+                ['arrangement' => 'Theatre', 'name' => 'Balcony', 'floor' => 'Balcony', 'kind' => 'numbered', 'rows' => 'AA-BB: 8', 'category' => 'Regular'],
+                ['arrangement' => 'Banquet', 'name' => 'Hall', 'kind' => 'tables', 'rows' => '1-3: 6', 'category' => 'Gold', 'row_categories' => '1: VIP'],
+            ],
+        ])->assertCreated();
+        $venue = EventVenue::query()->with('zones')->where('name', 'Grand Theatre')->sole();
+        [$left, $centre, , $balcony, $hall] = $venue->zones->all();
+        $this->assertSame(['Theatre', 'Banquet'], \Iquesters\Event\Services\EventVenues::arrangements($venue));
+        $this->assertSame([16, 24, 16, 16, 18], $venue->zones->map->capacity()->all());
+        $this->assertSame(['VIP', 'Gold', 'VIP'], [$centre->categoryOf('A'), $centre->categoryOf('C'), $hall->categoryOf('1')]);
+        $this->assertSame('Hall Table 2, seat 4', (new \Iquesters\Event\Support\Seat($hall, '2', 4))->label());
+
+        // A name once in each arrangement; a category isn't written like a pass value; rows' categories are checked.
+        $bad = fn (array $zone) => $this->actingAs($this->admin)->postJson('/events/manage/venues', ['organisation_id' => $this->club->id, 'name' => 'Bad', 'zones' => [
+            ['name' => 'Stalls', 'kind' => 'numbered', 'rows' => 'A-B: 4'], $zone,
+        ]]);
+        $bad(['name' => 'stalls', 'kind' => 'numbered', 'rows' => 'A: 2'])->assertStatus(422)->assertJsonValidationErrors('zones.1.name');
+        $this->actingAs($this->admin)->postJson('/events/manage/venues', ['organisation_id' => $this->club->id, 'name' => 'Fine', 'zones' => [
+            ['name' => 'Stalls', 'kind' => 'numbered', 'rows' => 'A-B: 4'], ['arrangement' => 'Concert', 'name' => 'Stalls', 'kind' => 'open', 'capacity' => 50],
+        ]])->assertCreated();
+        $bad(['name' => 'Box', 'kind' => 'numbered', 'rows' => 'A: 2', 'row_categories' => 'Z: VIP'])->assertStatus(422)->assertJsonValidationErrors('zones.1.row_categories');
+
+        // The plan: both arrangements, the floors, the blocks side by side, the tables, the categories.
+        $this->actingAs($this->admin)->get("/events/manage/venues/{$venue->uid}/plan")->assertOk()
+            ->assertSeeTextInOrder(['Set up as Theatre', 'Ground', 'Left', 'Centre', 'Right', 'Balcony', 'Set up as Banquet', 'Hall', '18 seats at 3 tables'])
+            ->assertSee('class="ev-plan-band"', false)->assertSee('Table 2, seat 4');
+
+        // The event: the venue set up as Theatre; passes for VIP, Gold, Silver and Regular seats.
+        $tickets = [['name' => 'VIP', 'price' => 2000, 'for' => 'everyone', 'zone' => 'cat:VIP'], ['name' => 'Gold', 'price' => 1200, 'for' => 'everyone', 'zone' => 'cat:Gold'],
+            ['name' => 'Silver', 'price' => 800, 'for' => 'everyone', 'zone' => 'cat:Silver'], ['name' => 'Regular', 'price' => 500, 'for' => 'everyone', 'zone' => 'cat:Regular']];
+        $event = fn (array $extra) => $this->actingAs($this->admin)->postJson('/events/manage', $extra + [
+            'organisation_id' => $this->club->id, 'title' => 'Gala', 'status' => 'published', 'visibility' => 'public',
+            'starts_at' => now()->addMonth()->setTime(18, 0)->format('Y-m-d\TH:i'), 'venue' => 'Grand Theatre', 'registration_open' => true, 'is_paid' => true,
+            'features' => ['venue'], 'venue_id' => $venue->id, 'tickets' => $tickets,
+        ]);
+        $event(['venue_arrangement' => 'Concert'])->assertStatus(422)->assertJsonValidationErrors('venue_arrangement');
+        $event(['venue_arrangement' => 'Theatre', 'tickets' => [['name' => 'Platinum', 'price' => 3000, 'for' => 'everyone', 'zone' => 'cat:Platinum']]])->assertStatus(422)->assertJsonValidationErrors('tickets.0.zone');
+        $event(['venue_arrangement' => 'theatre'])->assertCreated();
+        $gala = Event::query()->where('title', 'Gala')->sole();
+        $this->assertNull($gala->venue_arrangement); // its first arrangement: kept as none
+
+        // The options: each arrangement, each category and zone.
+        $this->assertContains(['value' => 'Banquet', 'label' => 'Grand Theatre: Banquet'], $this->actingAs($this->admin)->getJson('/events/manage/options/arrangements')->json('data'));
+        $this->assertContains(['value' => 'cat:VIP', 'label' => 'Grand Theatre: VIP seats'], $this->actingAs($this->admin)->getJson('/events/manage/options/zones')->json('data'));
+
+        // The map people see: the Theatre's zones only, their floors and sides, the categories with colours and prices.
+        $map = $this->data($this->getJson('/api/event/v1/public/events/'.$gala->uid.'/seats')->assertOk());
+        $this->assertSame(['Left', 'Centre', 'Right', 'Balcony'], array_column($map['zones'], 'name'));
+        $this->assertSame([['Ground', 'left'], ['Balcony', null]], [[$map['zones'][0]['floor'], $map['zones'][0]['side']], [$map['zones'][3]['floor'], $map['zones'][3]['side']]]);
+        $this->assertSame(['Silver', 'Gold', 'VIP', 'Regular'], array_column($map['categories'], 'name'));
+        $this->assertSame(['#64748b', '#ca8a04', '#dc2626', '#2563eb'], array_column($map['categories'], 'color'));
+        $this->assertSame([['name' => 'VIP', 'price' => 2000]], array_map(fn ($t) => ['name' => $t['name'], 'price' => (int) $t['price']], $map['categories'][2]['tickets']));
+        $this->assertSame(['VIP', 'VIP', null, null], array_map(fn ($r) => $r['category'] ?? null, $map['zones'][1]['rows']));
+        $this->assertSame(['VIP', 'Gold'], array_column($map['zones'][1]['tickets'], 'name'));
+
+        // A seat decides the pass: centre A3 is VIP, centre C3 Gold, the balcony Regular.
+        $rahul = $this->makeUser();
+        $quote = $this->data($this->actingAs($rahul, 'sanctum')->postJson('/api/event/v1/me/events/'.$gala->uid.'/quote', $this->people(2, ['seats' => ["{$centre->uid}/A/3", "{$centre->uid}/C/3", "{$balcony->uid}/AA/1"]])));
+        $this->assertSame(2000 + 1200 + 500, (int) $quote['total']);
+        $this->actingAs($rahul, 'sanctum')->postJson('/api/event/v1/me/events/'.$gala->uid.'/register', $this->people(2, ['seats' => ["{$centre->uid}/A/3", "{$centre->uid}/C/3", "{$balcony->uid}/AA/1"]]))->assertOk();
+        $registration = EventRegistration::query()->sole();
+        $this->assertSame(['VIP', 'Gold', 'Regular'], array_column(array_values($registration->people), 'ticket'));
+
+        // Someone with Silver passes and no seats chosen: they get Silver seats (a side block), front first.
+        $priya = $this->makeUser();
+        $silver = collect($gala->fresh()->paid_settings['tickets'])->firstWhere('name', 'Silver');
+        $this->actingAs($priya, 'sanctum')->postJson('/api/event/v1/me/events/'.$gala->uid.'/register', $this->people(1, ['name' => 'Priya Das', 'email' => 'priya@example.test', 'ticket' => $silver['product_id'], 'guests' => [['name' => 'Guest A', 'relation' => array_key_first(EventRegistration::RELATIONS), 'gender' => 'female', 'age_group' => 'adult', 'meal' => 'veg', 'ticket' => $silver['product_id']]]]))->assertOk();
+        $places = EventPlace::query()->where('registration_id', '!=', $registration->id)->with('zone')->get();
+        $this->assertSame(2, $places->count());
+        $this->assertSame([['Left', 'Silver']], $places->map(fn ($p) => [$p->zone->name, $p->seat()->category()])->unique()->values()->all());
     }
 
     public function test_people_choose_their_seats_in_the_app_and_the_ticket_follows_the_zone(): void

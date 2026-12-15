@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Schema;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventPlace;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Models\EventVenue;
 use Iquesters\Event\Models\EventVenueZone;
 use Iquesters\Event\Support\EventFeatures;
 use Iquesters\Event\Support\EventProducts;
@@ -21,8 +22,12 @@ use Iquesters\Foundation\System\Traits\Loggable;
  *
  * - the seat map people choose from (map), seats kept for a few minutes while
  *   they register (hold), and their places once registered (take);
- * - a seat decides the ticket: a ticket may be for one zone (paid_settings
- *   tickets[].zone), so choosing a Balcony seat is choosing the Balcony ticket;
+ * - a seat decides the ticket: a ticket may be for one zone or one price
+ *   category (paid_settings tickets[].zone: the zone's uid, or "cat:Gold"), so
+ *   choosing a Gold seat is choosing the Gold ticket;
+ * - a venue may be set up in more than one way (its arrangements: Theatre,
+ *   Round tables); an event uses one (events.venue_arrangement, none: the first),
+ *   with its floors, blocks side by side, rows, tables and open areas;
  * - nobody chose (the members' website, an older app, an admin adding someone,
  *   a free event): the best seats left, together, in the zone of their ticket;
  * - a cancelled registration's places are free again (release).
@@ -47,16 +52,121 @@ class EventSeating
             && EventFeatures::on($event, EventFeatures::VENUE) && $this->zones($event)->isNotEmpty();
     }
 
-    /** @return Collection<int, EventVenueZone> the event's venue's zones, front to back */
+    /** @return Collection<int, EventVenueZone> the zones of the event's venue as it is set up for it (its arrangement), front to back */
     public function zones(Event $event): Collection
     {
         if (! $event->venue_id) {
             return collect();
         }
+        if ($event->relationLoaded('seatingZones')) {
+            return $event->getRelation('seatingZones');
+        }
+        $all = EventVenueZone::query()->where('venue_id', $event->venue_id)->orderBy('sort')->orderBy('id')->get();
+        $arrangement = trim((string) $event->venue_arrangement) ?: $all->first()?->arrangementName();
+        $zones = $all->filter(fn (EventVenueZone $z) => strcasecmp($z->arrangementName(), (string) $arrangement) === 0)->values();
+        $event->setRelation('seatingZones', $zones);
 
-        return $event->relationLoaded('seatingZones')
-            ? $event->getRelation('seatingZones')
-            : tap(EventVenueZone::query()->where('venue_id', $event->venue_id)->orderBy('sort')->orderBy('id')->get(), fn ($zones) => $event->setRelation('seatingZones', $zones));
+        return $zones;
+    }
+
+    /**
+     * Each price category's colour on the seat map: the usual names their usual
+     * colours (VIP red, Gold gold, Silver grey…), others in turn.
+     *
+     * @param  string[]  $names
+     * @return array<string, string> name => colour
+     */
+    public static function categoryColors(array $names): array
+    {
+        $known = ['vip' => '#dc2626', 'platinum' => '#0f766e', 'diamond' => '#0891b2', 'gold' => '#ca8a04', 'silver' => '#64748b', 'bronze' => '#b45309',
+            'premium' => '#be185d', 'regular' => '#2563eb', 'standard' => '#2563eb', 'general' => '#16a34a', 'economy' => '#65a30d'];
+        $others = ['#0891b2', '#16a34a', '#db2777', '#ea580c', '#4f46e5', '#65a30d', '#0f766e', '#b45309'];
+        $out = [];
+        $i = 0;
+        foreach ($names as $name) {
+            $out[$name] ??= $known[mb_strtolower(trim($name))] ?? $others[$i++ % count($others)];
+        }
+
+        return $out;
+    }
+
+    /** A zone's place on the map: arrangement, floor, side, kind, category. */
+    private function placeOfZone(EventVenueZone $zone): array
+    {
+        return [
+            'arrangement' => $zone->arrangementName(),
+            'floor' => trim((string) $zone->floor) ?: null,
+            'side' => $zone->side ?: null,
+            'kind' => $zone->kind,
+            'tables' => $zone->isTables(),
+            'category' => $zone->categoryOf(),
+        ];
+    }
+
+    /** The price categories of these zones, in order, with their colours (and, for an event, their tickets' lowest price). */
+    private function categoriesOf(Collection $zones, ?Collection $tickets = null): array
+    {
+        $names = $zones->flatMap(fn (EventVenueZone $z) => $z->categories())->unique(fn ($c) => mb_strtolower($c))->values()->all();
+        $colors = self::categoryColors($names);
+
+        return array_map(function (string $name) use ($colors, $tickets) {
+            $own = $tickets?->filter(fn ($t) => strcasecmp((string) ($t['zone'] ?? ''), 'cat:'.$name) === 0);
+
+            return array_filter([
+                'name' => $name,
+                'color' => $colors[$name],
+                'tickets' => $own?->map(fn ($t) => ['name' => $t['name'], 'price' => $t['product']->priceNow()])->values()->all(),
+            ], fn ($v) => $v !== null);
+        }, $names);
+    }
+
+    /** A row's own category, when it differs from its zone's. */
+    private function rowCategory(EventVenueZone $zone, string $label): ?string
+    {
+        $own = $zone->layout()->categoryOf($label);
+
+        return $own !== null && $own !== $zone->categoryOf() ? $own : null;
+    }
+
+    /**
+     * A venue's plan as the organiser drew it, for checking it: its zones front
+     * first, each with its rows, aisles and the seats nobody can choose (no
+     * event, so nothing is taken). The same shape as map().
+     */
+    public function venueMap(EventVenue $venue): array
+    {
+        return [
+            'venue' => ['name' => $venue->name, 'address' => $venue->address, 'city' => $venue->city],
+            'hold_minutes' => self::HOLD_MINUTES,
+            'arrangements' => EventVenues::arrangements($venue),
+            'categories' => $this->categoriesOf($venue->zones),
+            'zones' => $venue->zones->map(function (EventVenueZone $zone) {
+                $row = [
+                    'uid' => $zone->uid,
+                    'name' => $zone->name,
+                    'gate' => $zone->gate,
+                    'color' => $zone->color(),
+                    'numbered' => $zone->isNumbered(),
+                    'capacity' => $zone->capacity(),
+                    'left' => $zone->capacity(),
+                    'tickets' => [],
+                ] + $this->placeOfZone($zone);
+                if (! $zone->isNumbered()) {
+                    return $row;
+                }
+                $layout = $zone->layout();
+
+                return $row + [
+                    'aisles' => $layout->aisles,
+                    'rows' => collect($layout->rows)->map(fn (int $count, $label) => array_filter([
+                        'label' => (string) $label,
+                        'count' => $count,
+                        'blocked' => $layout->blockedIn((string) $label),
+                        'category' => $this->rowCategory($zone, (string) $label),
+                    ], fn ($v) => $v !== null))->values()->all(),
+                ];
+            })->values()->all(),
+        ];
     }
 
     /**
@@ -70,13 +180,20 @@ class EventSeating
         $tickets = collect(EventProducts::tickets($event))->reject(fn ($t) => $t['bundle']);
         $taken = $this->takenPlaces($event)->groupBy('zone_id');
 
+        $zones = $this->zones($event);
+
         return [
             'venue' => $event->seatingVenue ? ['name' => $event->seatingVenue->name, 'address' => $event->seatingVenue->address, 'city' => $event->seatingVenue->city] : null,
             'hold_minutes' => self::HOLD_MINUTES,
-            'zones' => $this->zones($event)->map(function (EventVenueZone $zone) use ($tickets, $taken, $viewerId, $names) {
+            'arrangement' => $zones->first()?->arrangementName(),
+            'categories' => $this->categoriesOf($zones, $tickets),
+            'zones' => $zones->map(function (EventVenueZone $zone) use ($tickets, $taken, $viewerId, $names) {
                 $places = $taken->get($zone->id, collect());
                 $mine = fn (EventPlace $p) => $viewerId && ((int) $p->held_by === $viewerId || (int) $p->registration?->user_id === $viewerId);
-                $forZone = $tickets->filter(fn ($t) => ($t['zone'] ?? null) === $zone->uid);
+                // The tickets for seats here: for this zone, or for one of its categories.
+                $categories = array_map('mb_strtolower', $zone->categories());
+                $forZone = $tickets->filter(fn ($t) => ($t['zone'] ?? null) === $zone->uid
+                    || (str_starts_with((string) ($t['zone'] ?? ''), 'cat:') && in_array(mb_strtolower(substr($t['zone'], 4)), $categories, true)));
                 $row = [
                     'uid' => $zone->uid,
                     'name' => $zone->name,
@@ -87,7 +204,7 @@ class EventSeating
                     'left' => max(0, $zone->capacity() - $places->count()),
                     // The tickets for seats here (none: the person's own ticket, as without seating).
                     'tickets' => $forZone->map(fn ($t) => ['name' => $t['name'], 'price' => $t['product']->priceNow()])->values()->all(),
-                ];
+                ] + $this->placeOfZone($zone);
                 if (! $zone->isNumbered()) {
                     return $row + ['mine' => $places->filter($mine)->count()];
                 }
@@ -103,6 +220,7 @@ class EventSeating
                         'blocked' => $layout->blockedIn((string) $label),
                         'mine' => $byRow->get((string) $label, collect())->filter($mine)->pluck('seat_number')->sort()->values()->all(),
                         'names' => $names ? $byRow->get((string) $label, collect())->mapWithKeys(fn (EventPlace $p) => [$p->seat_number => $this->whoSits($p)])->all() : null,
+                        'category' => $this->rowCategory($zone, (string) $label),
                     ], fn ($v) => $v !== null))->values()->all(),
                 ];
             })->values()->all(),
@@ -150,7 +268,7 @@ class EventSeating
      * go to the people coming in person, in order (the registrant, then the guests).
      *
      * @param  array<int, string>  $modes  person => how they attend
-     * @return array<int, array{key: string, zone: string}> person => their seat
+     * @return array<int, array{key: string, zone: string, category: ?string}> person => their seat
      *
      * @throws \DomainException when the seats don't fit the people
      */
@@ -176,7 +294,7 @@ class EventSeating
             if (in_array($seat->key(), array_column($out, 'key'), true) && $seat->isNumbered()) {
                 throw new \DomainException("Seat {$seat->label()} is chosen twice.");
             }
-            $out[$person] = ['key' => $seat->key(), 'zone' => $seat->zone->uid];
+            $out[$person] = ['key' => $seat->key(), 'zone' => $seat->zone->uid, 'category' => $seat->category()];
         }
 
         return $out;
@@ -218,7 +336,7 @@ class EventSeating
             }
             // Changing a registration: a person keeps the seat they had, when it still fits their ticket.
             $again = $kept[$index] ?? null;
-            if ($again && (! ($person['ticket_zone'] ?? null) || $person['ticket_zone'] === $again->zone->uid) && $this->claim($event, $registration, $index, $again, $userId)) {
+            if ($again && $again->fits($person['ticket_zone'] ?? null) && $this->claim($event, $registration, $index, $again, $userId)) {
                 $this->mark($person, $again);
 
                 continue;
@@ -227,10 +345,15 @@ class EventSeating
         }
         unset($person);
 
-        foreach ($waiting as $zoneUid => $indexes) {
-            $seats = $this->best($event, $zoneUid === '' ? $zones : $zones->where('uid', $zoneUid), count($indexes));
+        foreach ($waiting as $for => $indexes) {
+            $for = (string) $for;
+            $seats = $this->best($event, $zones, count($indexes), $for === '' ? null : $for);
             if (count($seats) < count($indexes)) {
-                $where = $zoneUid === '' ? '' : ' in '.$zones->firstWhere('uid', $zoneUid)?->name;
+                $where = match (true) {
+                    $for === '' => '',
+                    str_starts_with($for, 'cat:') => ' in '.substr($for, 4),
+                    default => ' in '.$zones->firstWhere('uid', $for)?->name,
+                };
                 throw new \DomainException(count($seats) === 0 ? "No seats are left{$where}." : 'Only '.count($seats).' '.(count($seats) === 1 ? 'seat is' : 'seats are')." left{$where}.");
             }
             foreach ($indexes as $i => $index) {
@@ -322,18 +445,25 @@ class EventSeating
         return array_map(fn (Seat $seat) => $seat->label().($seat->zone->gate ? " ({$seat->zone->gate})" : ''), $this->placesOf($registration));
     }
 
-    /** The best free seats, together when they can be: a row with room for all, else the first ones free. @return Seat[] */
-    private function best(Event $event, Collection $zones, int $count): array
+    /**
+     * The best free seats a ticket is for ($for: a zone's uid, "cat:Gold", or any),
+     * together when they can be: a row (a table) with room for all, else the
+     * first ones free, front zones first. @return Seat[]
+     */
+    private function best(Event $event, Collection $zones, int $count, ?string $for = null): array
     {
         $taken = $this->takenPlaces($event);
         $found = [];
         foreach ($zones as $zone) {
             $inZone = $taken->where('zone_id', $zone->id);
+            if (! $zone->isNumbered() && ! Seat::fitsFor($for, $zone->uid, $zone->categoryOf())) {
+                continue;
+            }
             if (! $zone->isNumbered()) {
                 $room = min($count - count($found), max(0, $zone->capacity() - $inZone->count()));
                 array_push($found, ...array_fill(0, $room, new Seat($zone)));
             } else {
-                $free = $this->freeSeats($zone, $inZone);
+                $free = array_filter(array_map(fn (array $seats) => array_values(array_filter($seats, fn (Seat $s) => $s->fits($for))), $this->freeSeats($zone, $inZone)));
                 $need = $count - count($found);
                 $together = $this->together($zone, $free, $need);
                 array_push($found, ...($together ?? array_slice(array_merge(...array_values($free) ?: [[]]), 0, $need)));

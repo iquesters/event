@@ -20,7 +20,9 @@ use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventPlace;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Models\EventVenue;
+use Iquesters\Event\Models\EventVenueZone;
 use Iquesters\Event\Services\EventSchedule;
+use Iquesters\Event\Services\EventVenues;
 use Iquesters\Event\Support\EventAccess;
 use Iquesters\Event\Support\EventFeatures;
 use Iquesters\Event\Support\EventForms;
@@ -131,7 +133,7 @@ class EventManageController extends Controller
         $validated = $this->validated($request);
         [$data, $paid] = $this->splitPaid($validated, null);
         $data['features'] = EventFeatures::fromInput($request->input('features', []));
-        [$data['venue_id'], $validated['tickets']] = $this->seating($data, $validated['tickets'] ?? [], null);
+        [$data['venue_id'], $data['venue_arrangement'], $validated['tickets']] = $this->seating($data, $validated['tickets'] ?? [], null);
         $event = Event::create($data + ['paid_settings' => $paid, 'created_by' => $request->user()->id, 'updated_by' => $request->user()->id]);
         $this->saveCover($event, $request);
         $this->afterSave($event, (int) $request->user()->id, $validated['tickets'] ?? []);
@@ -146,7 +148,7 @@ class EventManageController extends Controller
         $validated = $this->validated($request);
         [$data, $paid] = $this->splitPaid($validated, $event);
         $data['features'] = EventFeatures::fromInput($request->input('features', []), $event);
-        [$data['venue_id'], $validated['tickets']] = $this->seating($data, $validated['tickets'] ?? [], $event);
+        [$data['venue_id'], $data['venue_arrangement'], $validated['tickets']] = $this->seating($data, $validated['tickets'] ?? [], $event);
         $event->update($data + ['paid_settings' => $paid, 'updated_by' => $request->user()->id]);
         $this->saveCover($event, $request);
         $this->afterSave($event, (int) $request->user()->id, $validated['tickets'] ?? []);
@@ -551,6 +553,7 @@ class EventManageController extends Controller
             'status_label' => $event->statusLabel(),
             'features' => EventFeatures::of($event),
             'venue_id' => $event->venue_id,
+            'venue_arrangement' => $event->venue_arrangement,
             'registration_open' => $event->registration_open,
             'capacity' => $event->capacity,
             'registration_closes_at' => $event->inputTime('registration_closes_at'),
@@ -625,6 +628,7 @@ class EventManageController extends Controller
             ...EarlyBird::rules('tickets.*.'),
             // Venue and seating: the saved venue, and the zone each ticket is for.
             'venue_id' => ['nullable', 'integer'],
+            'venue_arrangement' => ['nullable', 'string', 'max:60'],
             'tickets.*.zone' => ['nullable', 'string', 'max:40'],
             // The feature packs (Choose features); only built packs are kept (EventFeatures::fromInput).
             'features' => ['nullable', 'array', 'max:20'],
@@ -706,10 +710,12 @@ class EventManageController extends Controller
 
     /**
      * Venue and seating: the venue (only with the pack ticked, at an in-person
-     * event; one of the organisation's), and each ticket's zone (of that venue).
-     * Once people have seats, the venue stays.
+     * event; one of the organisation's), the arrangement it is set up in (one of
+     * its own; none: its first), and what each ticket is for: a zone of that
+     * arrangement, or one of its price categories ("cat:Gold"). Once people have
+     * seats, the venue and its arrangement stay.
      *
-     * @return array{0: ?int, 1: array} [venue id, the tickets]
+     * @return array{0: ?int, 1: ?string, 2: array} [venue id, arrangement, the tickets]
      */
     private function seating(array $data, array $tickets, ?Event $event): array
     {
@@ -719,17 +725,31 @@ class EventManageController extends Controller
         if ($id && ! $venue) {
             throw ValidationException::withMessages(['venue_id' => 'Choose a venue of this organisation.']);
         }
-        if ($event && $event->venue_id && (int) $event->venue_id !== $id
-            && EventPlace::query()->where('event_id', $event->id)->whereNotNull('registration_id')->exists()) {
-            throw ValidationException::withMessages(['venue_id' => 'People have seats at '.($event->seatingVenue?->name ?? 'the venue').': it can\'t change now.']);
+        $arrangements = $venue ? EventVenues::arrangements($venue) : [];
+        $arrangement = $venue ? (trim((string) ($data['venue_arrangement'] ?? '')) ?: null) : null;
+        if ($arrangement !== null) {
+            $match = collect($arrangements)->first(fn ($a) => strcasecmp($a, $arrangement) === 0);
+            if ($match === null) {
+                throw ValidationException::withMessages(['venue_arrangement' => "{$venue->name} isn't set up as {$arrangement}: choose one of ".implode(', ', $arrangements).'.']);
+            }
+            $arrangement = $match === $arrangements[0] ? null : $match; // its first: kept as none
         }
-        $zones = $venue ? $venue->zones->pluck('uid')->all() : [];
+        if ($event && $event->venue_id && ((int) $event->venue_id !== $id || $event->venue_arrangement !== $arrangement)
+            && EventPlace::query()->where('event_id', $event->id)->whereNotNull('registration_id')->exists()) {
+            throw ValidationException::withMessages([((int) $event->venue_id !== $id ? 'venue_id' : 'venue_arrangement') => 'People have seats at '.($event->seatingVenue?->name ?? 'the venue').': it can\'t change now.']);
+        }
+        $inUse = $venue ? $venue->zones->filter(fn (EventVenueZone $z) => $z->arrangementName() === ($arrangement ?? $arrangements[0])) : collect();
+        $zones = $inUse->pluck('uid')->all();
+        $categories = $inUse->flatMap(fn (EventVenueZone $z) => $z->categories())->map(fn ($c) => mb_strtolower($c))->unique()->all();
         $errors = [];
         foreach ($tickets as $i => &$ticket) {
             $zone = $ticket['zone'] ?? null;
-            if ($zone && ! in_array($zone, $zones, true)) {
+            $fits = $zone && (str_starts_with($zone, 'cat:') ? in_array(mb_strtolower(substr($zone, 4)), $categories, true) : in_array($zone, $zones, true));
+            if ($zone && ! $fits) {
                 if ($venue) {
-                    $errors["tickets.{$i}.zone"] = "That zone isn't in {$venue->name}.";
+                    $errors["tickets.{$i}.zone"] = str_starts_with($zone, 'cat:')
+                        ? 'No seats of '.$venue->name.' are '.substr($zone, 4).'.'
+                        : "That zone isn't in {$venue->name}".(count($arrangements) > 1 ? ' as '.($arrangement ?? $arrangements[0]) : '').'.';
                 }
                 $ticket['zone'] = null; // no seating: no zones
             }
@@ -739,7 +759,7 @@ class EventManageController extends Controller
             throw ValidationException::withMessages($errors);
         }
 
-        return [$venue?->id, $tickets];
+        return [$venue?->id, $arrangement, $tickets];
     }
 
     /** @return int[] the organisations shown: the one worked in, if any, else all managed */

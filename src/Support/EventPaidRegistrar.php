@@ -434,7 +434,7 @@ class EventPaidRegistrar
     /** The people as saved: without what only registering needed. */
     private static function kept(array $people): array
     {
-        return array_map(fn (array $p) => array_diff_key($p, ['seat_zone' => 1, 'seat_key' => 1, 'ticket_zone' => 1]), $people);
+        return array_map(fn (array $p) => array_diff_key($p, ['seat_zone' => 1, 'seat_category' => 1, 'seat_key' => 1, 'ticket_zone' => 1]), $people);
     }
 
     /** "Added Amit; removed Bina" (by name; people keep their place by name and role). */
@@ -578,7 +578,7 @@ class EventPaidRegistrar
             $email = ($e = mb_strtolower(trim((string) $person['email']))) !== '' ? $e : null;
             try {
                 $ticket = EventProducts::choose($event, $person['age_group'], $person['member'], null, false,
-                    fn (int $membershipId) => $this->hasMembership($membershipId, $index === 0 ? $userId : null, $email), $person['who'], $person['mode'], $seats[$index]['zone'] ?? null);
+                    fn (int $membershipId) => $this->hasMembership($membershipId, $index === 0 ? $userId : null, $email), $person['who'], $person['mode'], $seats[$index] ?? null);
                 $lines[] = ['who' => $person['who'], 'ticket' => $ticket['name'], 'price' => $ticket['product']->priceNow(), 'discount' => 0.0];
                 $items[] = ['product' => $ticket['product'], 'meta' => ['person' => $index]];
             } catch (\DomainException) {
@@ -706,6 +706,7 @@ class EventPaidRegistrar
         foreach ($this->seating->seatsFor($event, $data['seats'] ?? null, array_column($people, 'attend_mode')) as $index => $seat) {
             $people[$index]['seat_key'] = $seat['key'];
             $people[$index]['seat_zone'] = $seat['zone'];
+            $people[$index]['seat_category'] = $seat['category'];
         }
 
         return $people;
@@ -731,10 +732,10 @@ class EventPaidRegistrar
                 fn (int $membershipId) => $this->hasMembership($membershipId, $index === 0 ? $userId : null, $person['email']),
                 $person['name'],
                 $person['attend_mode'] ?? $mode,
-                $person['seat_zone'] ?? null,
+                isset($person['seat_zone']) ? ['zone' => $person['seat_zone'], 'category' => $person['seat_category'] ?? null] : null,
             );
             $person['ticket'] = $ticket['name'];
-            // Seating: someone without a chosen seat sits in their ticket's zone.
+            // Seating: someone without a chosen seat sits where their ticket is for (a zone, a category).
             $person['ticket_zone'] = $ticket['zone'] ?? null;
             // Its product: to check it still fits when they change how they attend.
             $person['ticket_product_id'] = (int) $ticket['product']->id;
