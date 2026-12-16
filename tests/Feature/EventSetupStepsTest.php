@@ -19,12 +19,15 @@ class EventSetupStepsTest extends TestCase
 
         $sections = array_values(array_filter($schema['fields'], fn ($f) => ($f['type'] ?? null) === 'section'));
         $steps = array_values(array_unique(array_map(fn ($f) => $f['step'] ?? $f['id'], $sections)));
-        // No Features step while no pack is built: there would be nothing to choose. Seating:
-        // with Venue and seating built, its own step, shown while that pack is ticked.
+        // No Features step while no pack is built: there would be nothing to choose. Seating: the
+        // saved venue and how it is set up are chosen in When and where (in person), not a step.
         $packs = EventFeatures::available() === [] ? [] : ['features'];
         if (in_array(EventFeatures::VENUE, EventFeatures::available(), true)) {
-            $packs[] = 'seating';
-            $this->assertSame(['field' => 'features', 'equals' => EventFeatures::VENUE], collect($sections)->firstWhere('id', 'seating')['showWhen']);
+            $ids = array_column($schema['fields'], 'id');
+            $this->assertNull(collect($sections)->firstWhere('id', 'seating'));
+            $this->assertGreaterThan(array_search('when', $ids, true), array_search('venue_id', $ids, true));
+            $this->assertLessThan(array_search('venue', $ids, true), array_search('venue_id', $ids, true));
+            $this->assertSame(['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], collect($schema['fields'])->firstWhere('id', 'venue_id')['showWhen']);
         }
         $this->assertSame(['basics', 'when', 'look', ...$packs, 'registration', 'tickets', 'feedback', 'publish'], $steps);
 

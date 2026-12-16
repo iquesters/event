@@ -18,7 +18,13 @@ class EventVenue extends Model
 
     protected $table = 'event_venues';
 
-    protected $fillable = ['uid', 'organisation_id', 'name', 'address', 'city', 'maps_url', 'status', 'created_by', 'updated_by'];
+    protected $fillable = ['uid', 'organisation_id', 'name', 'address', 'city', 'maps_url', 'plans', 'status', 'created_by', 'updated_by'];
+
+    /** Each arrangement's plan: arrangement name => ['stage' => [x, y, w, angle, shape, label]] (see stage()). */
+    protected $casts = ['plans' => 'array'];
+
+    /** Stage shapes: at the front (an arc), a thrust stage into the seats, or in the middle (arena). */
+    public const STAGE_SHAPES = ['front' => 'At the front', 'thrust' => 'Into the seats (thrust)', 'arena' => 'In the middle (arena)'];
 
     protected $attributes = ['status' => self::STATUS_ACTIVE];
 
@@ -40,6 +46,24 @@ class EventVenue extends Model
     public function events(): HasMany
     {
         return $this->hasMany(Event::class, 'venue_id');
+    }
+
+    /**
+     * An arrangement's stage on its plan, when the organiser placed it: x, y (its middle, in
+     * seat widths), w (its width), angle, shape (STAGE_SHAPES) and label; null: at the front.
+     *
+     * @return array{x: float, y: float, w: float, angle: int, shape: string, label: string}|null
+     */
+    public function stage(string $arrangement): ?array
+    {
+        $stage = $this->plans[$arrangement]['stage'] ?? null;
+
+        return is_array($stage) && isset($stage['x'], $stage['y']) ? [
+            'x' => (float) $stage['x'], 'y' => (float) $stage['y'], 'w' => (float) ($stage['w'] ?? 20),
+            'angle' => (int) ($stage['angle'] ?? 0),
+            'shape' => array_key_exists($stage['shape'] ?? '', self::STAGE_SHAPES) ? $stage['shape'] : 'front',
+            'label' => trim((string) ($stage['label'] ?? '')) ?: 'Stage',
+        ] : null;
     }
 
     /** How many people it holds, all its zones together. */

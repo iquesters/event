@@ -382,16 +382,24 @@ class PublicEvents
         return count(array_unique(self::paidPrices($event))) > 1 ? 'From '.$amount : $amount;
     }
 
-    /** @return array<int, float> the prices above zero of the tickets on sale */
+    /**
+     * @return array<int, float> the prices above zero of the tickets on sale; none on sale (a
+     * past event): the prices its tickets had, so its card says "₹600", not just "Paid"
+     */
     private static function paidPrices(Event $event): array
     {
         try {
             $prices = array_map('floatval', array_column(EventPaidRegistrar::prices($event), 'price'));
         } catch (\Throwable) {
-            return [];
+            $prices = [];
+        }
+        $prices = array_values(array_filter($prices, fn (float $p) => $p > 0));
+        if ($prices === []) {
+            $had = array_map('floatval', array_column((array) ($event->paid_settings['tickets'] ?? []), 'price'));
+            $prices = array_values(array_filter($had, fn (float $p) => $p > 0));
         }
 
-        return array_values(array_filter($prices, fn (float $p) => $p > 0));
+        return $prices;
     }
 
     /** @return array<int, string> event id => the viewer's active registration's status */

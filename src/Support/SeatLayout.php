@@ -14,6 +14,8 @@ use InvalidArgumentException;
  *   aisles   "5, 15": an aisle after seats 5 and 15
  *   blocked  "A1, B3-B5, F": seats (or a whole row) nobody can choose
  *   categories  "A-C: VIP; D-H: Gold": the price category of rows (others: the zone's)
+ *   offsets  "B: 1; C-D: 2": rows that start further in, by so many seats (a row
+ *            shorter at one end, a block that narrows)
  *
  * Round tables are written the same way, each table a row: "1-10: 8" is tables
  * 1 to 10 with 8 chairs each.
@@ -29,11 +31,12 @@ final class SeatLayout
      * @param  int[]  $aisles
      * @param  array<string, array<int, true>>  $blocked  row label => seat number => true
      * @param  array<string, string>  $rowCategories  row label => its price category
+     * @param  array<string, int>  $rowOffsets  row label => how many seats further in it starts
      */
-    private function __construct(public readonly array $rows, public readonly array $aisles, private readonly array $blocked, public readonly array $rowCategories = []) {}
+    private function __construct(public readonly array $rows, public readonly array $aisles, private readonly array $blocked, public readonly array $rowCategories = [], public readonly array $rowOffsets = []) {}
 
     /** @throws InvalidArgumentException with a message for the organiser */
-    public static function parse(?string $rows, ?string $aisles = null, ?string $blocked = null, ?string $categories = null): self
+    public static function parse(?string $rows, ?string $aisles = null, ?string $blocked = null, ?string $categories = null, ?string $offsets = null): self
     {
         $counts = [];
         foreach (preg_split('/[\r\n;]+/', (string) $rows, -1, PREG_SPLIT_NO_EMPTY) as $line) {
@@ -64,13 +67,19 @@ final class SeatLayout
         $aisles = array_values(array_unique(array_map('intval', $found[0])));
         sort($aisles);
 
-        return new self($counts, $aisles, self::blockedSeats($counts, (string) $blocked), self::categoriesOf($counts, (string) $categories));
+        return new self($counts, $aisles, self::blockedSeats($counts, (string) $blocked), self::categoriesOf($counts, (string) $categories), self::offsetsOf($counts, (string) $offsets));
     }
 
     /** A row's own price category, if it has one. */
     public function categoryOf(string $row): ?string
     {
         return $this->rowCategories[$row] ?? null;
+    }
+
+    /** How many seats further in a row starts (0: at the block's edge). */
+    public function offsetOf(string $row): int
+    {
+        return $this->rowOffsets[$row] ?? 0;
     }
 
     public function has(string $row, int $number): bool
@@ -193,6 +202,31 @@ final class SeatLayout
                         throw new InvalidArgumentException("\"{$line}\": there is no row {$label}.");
                     }
                     $out[$label] = trim($m[2]);
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /** "B: 1; C-D: 2" as row => seats further in. @return array<string, int> */
+    private static function offsetsOf(array $rows, string $text): array
+    {
+        $out = [];
+        foreach (preg_split('/[\r\n;]+/', $text, -1, PREG_SPLIT_NO_EMPTY) as $line) {
+            $line = trim($line);
+            if ($line === '') {
+                continue;
+            }
+            if (! preg_match('/^([A-Za-z0-9 ,-]+?)\s*[:=]\s*(\d{1,2})$/', $line, $m)) {
+                throw new InvalidArgumentException("\"{$line}\": write the rows, a colon and how many seats further in they start, e.g. A-B: 2.");
+            }
+            foreach (explode(',', $m[1]) as $part) {
+                foreach (self::labels(trim($part), $line) as $label) {
+                    if (! isset($rows[$label])) {
+                        throw new InvalidArgumentException("\"{$line}\": there is no row {$label}.");
+                    }
+                    $out[$label] = (int) $m[2];
                 }
             }
         }

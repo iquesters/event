@@ -14,6 +14,7 @@ use Iquesters\Event\Services\EventVenues;
 use Iquesters\Event\Support\EventAccess;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventTables;
+use Iquesters\Event\Support\SeatLayout;
 use Iquesters\Foundation\System\Http\ApiResponse;
 
 /**
@@ -33,6 +34,47 @@ class EventVenueController extends Controller
             'table' => EventTables::ensureVenues(),
             'dataUrl' => route('events.manage.venues.data', [], false),
         ]);
+    }
+
+    /** Add a venue: its own page (its address), the zones beside the live seat plan. */
+    public function create(Request $request): View
+    {
+        return view('event::manage.venue-form', ['formId' => EventForms::VENUE, 'venue' => null, 'formData' => ['status' => EventVenue::STATUS_ACTIVE, 'zones' => [['kind' => EventVenueZone::KIND_NUMBERED]]]]);
+    }
+
+    /** Edit a venue, likewise (the plan's seats are clicked here, saved with the form). */
+    public function edit(Request $request, string $uid): View
+    {
+        $venue = $this->find($request, $uid);
+
+        return view('event::manage.venue-form', ['formId' => EventForms::VENUE, 'venue' => $venue, 'formData' => $this->venues->row($venue)]);
+    }
+
+    /**
+     * A seat clicked on the venue form's live plan: the zone's "Seats nobody can choose" with
+     * that seat added or taken away, as the organiser would write it (nothing saved).
+     */
+    public function blockedText(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'rows' => ['required', 'string', 'max:2000'],
+            'blocked' => ['nullable', 'string', 'max:1000'],
+            'row' => ['required', 'string', 'max:3'],
+            'number' => ['required', 'integer', 'min:1', 'max:200'],
+        ]);
+        try {
+            $layout = SeatLayout::parse($data['rows'], null, $data['blocked'] ?? null);
+        } catch (\InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
+        $row = strtoupper(trim($data['row']));
+        $n = (int) $data['number'];
+        if (! $layout->has($row, $n)) {
+            return response()->json(['success' => false, 'message' => 'There is no such seat.'], 422);
+        }
+        $blocked = ! $layout->isBlocked($row, $n);
+
+        return response()->json(['success' => true, 'data' => ['text' => $layout->blockedWith($row, $n, $blocked), 'blocked' => $blocked]]);
     }
 
     public function data(Request $request): JsonResponse
@@ -75,7 +117,11 @@ class EventVenueController extends Controller
         $venue = $this->find($request, $uid);
         $data = $request->validate($this->venues->rules(EventAccess::manageableOrganisationIds($request->user())), $this->venues->messages());
 
-        return response()->json(['success' => true, 'message' => 'Venue saved.', 'data' => $this->venues->row($this->venues->save($venue, $data, (int) $request->user()->id))]);
+        $venue = $this->venues->save($venue, $data, (int) $request->user()->id);
+        session()->flash('success', "{$venue->name} saved.");
+
+        // The edit page goes back to the venues (the list shows the change).
+        return response()->json(['success' => true, 'message' => 'Venue saved.', 'data' => $this->venues->row($venue), 'redirect_url' => route('events.manage.venues')]);
     }
 
     /** The event form's "Seating: the venue": venues in use, of the organisations managed. */
@@ -84,9 +130,14 @@ class EventVenueController extends Controller
         $venues = $this->mine($request)->where('status', EventVenue::STATUS_ACTIVE)->orderBy('name')->get();
         $several = $venues->pluck('organisation_id')->unique()->count() > 1;
 
+        // Choosing one fills the event's place in (its name, address, city and Maps link).
         return response()->json(['success' => true, 'data' => [
-            ['value' => '', 'label' => 'No seating'],
-            ...$venues->map(fn (EventVenue $v) => ['value' => (int) $v->id, 'label' => $v->name.($several ? ' ('.$v->organisation?->name.')' : '')])->all(),
+            ['value' => '', 'label' => 'None: I type the place below'],
+            ...$venues->map(fn (EventVenue $v) => [
+                'value' => (int) $v->id,
+                'label' => $v->name.($several ? ' ('.$v->organisation?->name.')' : ''),
+                'fill' => array_filter(['venue' => $v->name, 'address' => $v->address, 'city' => $v->city, 'maps_url' => $v->maps_url], fn ($value) => trim((string) $value) !== ''),
+            ])->all(),
         ]]);
     }
 
@@ -106,6 +157,10 @@ class EventVenueController extends Controller
     /** Each ticket's "Seats it is for": the price categories and the zones of those venues ("Venue: Gold seats", "Venue: Stalls"). */
     public function zoneOptions(Request $request): JsonResponse
     {
+        // The event's venue chosen in When and where (?venue=, ?arrangement=): only its seats, as set up.
+        if ($request->has('venue')) {
+            return $this->zonesOfVenue($request, (int) $request->query('venue'), trim((string) $request->query('arrangement', '')));
+        }
         $venues = $this->mine($request)->where('status', EventVenue::STATUS_ACTIVE)->orderBy('name')->get();
         $options = [['value' => '', 'label' => 'Any seat']];
         foreach ($venues as $v) {
@@ -121,15 +176,36 @@ class EventVenueController extends Controller
         return response()->json(['success' => true, 'data' => $options]);
     }
 
+    /** A pass's seats at one venue, as set up for the event: its price categories, then its blocks. */
+    private function zonesOfVenue(Request $request, int $venueId, string $arrangement): JsonResponse
+    {
+        $venue = $venueId > 0 ? $this->mine($request)->whereKey($venueId)->first() : null;
+        if (! $venue) {
+            return response()->json(['success' => true, 'data' => [['value' => '', 'label' => 'Any seat (choose the venue in When and where first)']]]);
+        }
+        $arrangements = EventVenues::arrangements($venue);
+        $chosen = collect($arrangements)->first(fn ($a) => $arrangement !== '' && strcasecmp($a, $arrangement) === 0) ?? $arrangements[0] ?? null;
+        $zones = $venue->zones->filter(fn (EventVenueZone $z) => $z->arrangementName() === $chosen);
+        $options = [['value' => '', 'label' => 'Any seat']];
+        foreach ($zones->flatMap(fn (EventVenueZone $z) => $z->categories())->unique(fn ($c) => mb_strtolower($c)) as $category) {
+            $options[] = ['value' => 'cat:'.$category, 'label' => "{$category} seats"];
+        }
+        foreach ($zones as $z) {
+            $options[] = ['value' => $z->uid, 'label' => "Block: {$z->name}"];
+        }
+
+        return response()->json(['success' => true, 'data' => $options]);
+    }
+
     /** A venue's seat plan (a section of its record): what was drawn, as people will see it; a click on a seat blocks it or frees it. */
     public function plan(Request $request, string $uid): View
     {
         $venue = $this->find($request, $uid);
 
+        // Read-only here: seats are clicked on the venue's edit page (Edit), and saved with it.
         return view('event::manage.partials.seat-plan', [
             'map' => $this->seating->venueMap($venue),
             'plan' => true,
-            'toggleUrl' => route('events.manage.venues.seats', $venue->uid),
         ]);
     }
 
@@ -144,7 +220,7 @@ class EventVenueController extends Controller
         $html = $problems ? '<div class="alert alert-warning small py-2 mb-2">'.collect($problems)->map(fn (string $p) => '<div>'.e($p).'</div>')->implode('').'</div>' : '';
         $html .= $venue->zones->isEmpty()
             ? '<p class="text-body-secondary small mb-0">Add a zone, or choose a layout to start from, and its seats show here.</p>'
-            : view('event::manage.partials.seat-plan', ['map' => $this->seating->venueMap($venue), 'plan' => true, 'preview' => true])->render();
+            : view('event::manage.partials.seat-plan', ['map' => $this->seating->venueMap($venue), 'plan' => true, 'preview' => true, 'editable' => true])->render();
 
         return response()->json(['success' => true, 'data' => ['html' => $html, 'problems' => $problems]]);
     }
@@ -165,6 +241,26 @@ class EventVenueController extends Controller
             'message' => $result['blocked'] ? "{$result['label']}: nobody can choose it now." : "{$result['label']}: people can choose it again.",
             'data' => $result,
         ]);
+    }
+
+    /**
+     * The layout editor's data: the venue's plan (every arrangement's blocks, with where they
+     * are placed, their rows and the stages), as the seat maps get it.
+     */
+    public function layoutData(Request $request, string $uid): JsonResponse
+    {
+        $venue = $this->find($request, $uid);
+
+        return response()->json(['success' => true, 'data' => ['uid' => $venue->uid, 'stage_shapes' => EventVenue::STAGE_SHAPES] + $this->seating->venueMap($venue)]);
+    }
+
+    /** The layout editor's Save: one arrangement's blocks where they were dragged, and its stage. */
+    public function saveLayout(Request $request, string $uid): JsonResponse
+    {
+        $venue = $this->find($request, $uid);
+        $this->venues->saveLayout($venue, $request->validate($this->venues->layoutRules()), (int) $request->user()->id);
+
+        return response()->json(['success' => true, 'message' => 'Layout saved.', 'data' => $this->seating->venueMap($venue->fresh('zones'))]);
     }
 
     /** An event's seats: who sits where, and what is left. */

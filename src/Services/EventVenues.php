@@ -49,6 +49,12 @@ class EventVenues
             'zones.*.aisles' => ['nullable', 'string', 'max:100'],
             'zones.*.blocked' => ['nullable', 'string', 'max:1000'],
             'zones.*.row_categories' => ['nullable', 'string', 'max:500'],
+            // Placed on the plan (the layout editor; the form keeps what it doesn't send).
+            'zones.*.pos_x' => ['nullable', 'numeric', 'min:-1000', 'max:10000'],
+            'zones.*.pos_y' => ['nullable', 'numeric', 'min:-1000', 'max:10000'],
+            'zones.*.angle' => ['nullable', 'integer', 'min:-180', 'max:180'],
+            'zones.*.row_offsets' => ['nullable', 'string', 'max:500'],
+            'zones.*.curve' => ['nullable', Rule::in(['', ...array_keys(EventVenueZone::CURVES)])],
         ];
     }
 
@@ -87,20 +93,23 @@ class EventVenues
                 $errors["zones.{$i}.arrangement"] ??= "{$zone->name} is used by an event as part of {$zone->arrangementName()}: it stays there.";
             }
         }
-        $kept = array_filter(array_column($rows, 'uid'));
-        foreach ($existing->except($kept) as $gone) {
-            if ($this->seated($gone)->exists()) {
-                $errors['zones'] = "{$gone->name} has people's seats at an event: it can't be removed.";
+        $kept = array_values(array_filter(array_column($rows, 'uid')));
+        // The zones the form no longer has. (Not except(): on models it compares their ids, not these uids.)
+        $gone = $existing->filter(fn (EventVenueZone $zone) => ! in_array($zone->uid, $kept, true));
+        foreach ($gone as $zone) {
+            if ($this->seated($zone)->exists()) {
+                $errors['zones'] = "{$zone->name} has people's seats at an event: it can't be removed.";
             }
         }
         if ($errors) {
             throw ValidationException::withMessages($errors);
         }
 
-        $venue = DB::transaction(function () use ($venue, $data, $rows, $existing, $kept, $by) {
+        $removed = $existing->filter(fn (EventVenueZone $zone) => ! in_array($zone->uid, $kept, true));
+        $venue = DB::transaction(function () use ($venue, $data, $rows, $existing, $removed, $by) {
             $values = array_intersect_key($data, array_flip(['organisation_id', 'name', 'address', 'city', 'maps_url'])) + ['status' => $data['status'] ?? EventVenue::STATUS_ACTIVE, 'updated_by' => $by];
             $venue ? $venue->update($values) : $venue = EventVenue::create($values + ['created_by' => $by]);
-            $existing->except($kept)->each->delete();
+            $removed->each->delete();
             foreach ($rows as $sort => $row) {
                 $zoneValues = $this->zoneValues($row) + ['sort' => $sort];
                 $zone = $existing->get($row['uid'] ?? '');
@@ -137,9 +146,11 @@ class EventVenues
                 'capacity' => min(100000, max(0, (int) $str($raw, 'capacity', 7))),
                 'side' => array_key_exists($side, EventVenueZone::SIDES) ? $side : '',
             ];
-            foreach (['rows' => 2000, 'aisles' => 100, 'blocked' => 1000, 'row_categories' => 500, 'arrangement' => 60, 'gate' => 80, 'floor' => 60, 'category' => 60] as $key => $max) {
+            foreach (['rows' => 2000, 'aisles' => 100, 'blocked' => 1000, 'row_categories' => 500, 'arrangement' => 60, 'gate' => 80, 'floor' => 60, 'category' => 60, 'row_offsets' => 500, 'curve' => 10] as $key => $max) {
                 $row[$key] = $str($raw, $key, $max);
             }
+            $row['curve'] = array_key_exists($row['curve'], EventVenueZone::CURVES) ? $row['curve'] : '';
+            $row['angle'] = is_numeric($raw['angle'] ?? null) ? max(-180, min(180, (int) $raw['angle'])) : null;
             if ($kind === EventVenueZone::KIND_OPEN ? $row['capacity'] < 1 : $row['rows'] === '') {
                 $problems[] = $row['name'].': '.($kind === EventVenueZone::KIND_OPEN ? 'how many people does it hold?' : 'write its rows, e.g. A-C: 10 (tables: 1-10: 8).');
 
@@ -159,13 +170,25 @@ class EventVenues
         return ['venue' => $venue, 'problems' => $problems];
     }
 
-    /** A zone's columns from a row of the form (validated, or cleaned by preview()). */
+    /**
+     * A zone's columns from a row of the form (validated, or cleaned by preview()). Its place on
+     * the plan (pos_x, pos_y) only when sent: the venue form doesn't send it, and keeps it.
+     */
     private function zoneValues(array $row): array
     {
         $numbered = $row['kind'] !== EventVenueZone::KIND_OPEN;
         $text = fn (string $key) => trim((string) ($row[$key] ?? '')) ?: null;
+        $placed = [];
+        foreach (['pos_x', 'pos_y'] as $key) {
+            if (array_key_exists($key, $row)) {
+                $placed[$key] = is_numeric($row[$key]) ? round((float) $row[$key], 1) : null;
+            }
+        }
 
-        return [
+        return $placed + [
+            'angle' => is_numeric($row['angle'] ?? null) && (int) $row['angle'] !== 0 ? (int) $row['angle'] : null,
+            'row_offsets' => $row['kind'] === EventVenueZone::KIND_NUMBERED ? $text('row_offsets') : null,
+            'curve' => $text('curve'),
             'arrangement' => $text('arrangement'),
             'name' => trim($row['name']),
             'gate' => $text('gate'),
@@ -231,10 +254,12 @@ class EventVenues
         $layout = null;
         if ($row['kind'] !== EventVenueZone::KIND_OPEN) {
             // The rows first, then the seats kept back, then the rows' categories: each error under its own box.
-            $steps = ['rows' => [null, null], 'blocked' => [$row['blocked'] ?? null, null], 'row_categories' => [$row['blocked'] ?? null, $row['row_categories'] ?? null]];
-            foreach ($steps as $field => [$blocked, $categories]) {
+            $offsets = $row['kind'] === EventVenueZone::KIND_NUMBERED ? ($row['row_offsets'] ?? null) : null;
+            $steps = ['rows' => [null, null, null], 'blocked' => [$row['blocked'] ?? null, null, null], 'row_categories' => [$row['blocked'] ?? null, $row['row_categories'] ?? null, null],
+                'row_offsets' => [$row['blocked'] ?? null, $row['row_categories'] ?? null, $offsets]];
+            foreach ($steps as $field => [$blocked, $categories, $rowOffsets]) {
                 try {
-                    $layout = SeatLayout::parse($row['rows'] ?? '', $row['aisles'] ?? null, $blocked, $categories);
+                    $layout = SeatLayout::parse($row['rows'] ?? '', $row['aisles'] ?? null, $blocked, $categories, $rowOffsets);
                 } catch (InvalidArgumentException $e) {
                     return [$at.$field => $e->getMessage()];
                 }
@@ -276,6 +301,74 @@ class EventVenues
             : $q->where('venue_arrangement', $arrangement));
     }
 
+    /** The layout editor's rules: one arrangement's stage, and its blocks' places on their floors. */
+    public function layoutRules(): array
+    {
+        return [
+            'arrangement' => ['required', 'string', 'max:60'],
+            'stage' => ['nullable', 'array'],
+            'stage.x' => ['required_with:stage', 'numeric', 'min:-1000', 'max:10000'],
+            'stage.y' => ['required_with:stage', 'numeric', 'min:-1000', 'max:10000'],
+            'stage.w' => ['nullable', 'numeric', 'min:2', 'max:1000'],
+            'stage.angle' => ['nullable', 'integer', 'min:-180', 'max:180'],
+            'stage.shape' => ['nullable', Rule::in(array_keys(EventVenue::STAGE_SHAPES))],
+            'stage.label' => ['nullable', 'string', 'max:40'],
+            'zones' => ['present', 'array', 'max:'.self::MAX_ZONES],
+            'zones.*.uid' => ['required', 'string', 'max:40'],
+            'zones.*.x' => ['nullable', 'numeric', 'min:-1000', 'max:10000'],
+            'zones.*.y' => ['nullable', 'numeric', 'min:-1000', 'max:10000'],
+            'zones.*.angle' => ['nullable', 'integer', 'min:-180', 'max:180'],
+        ];
+    }
+
+    /**
+     * The layout editor's Save: where one arrangement's blocks are (null x/y: placed by itself
+     * again) and its stage. Only those; the rest of the venue stays as it is.
+     *
+     * @param  array  $data  validated by layoutRules()
+     *
+     * @throws ValidationException when a block isn't in that arrangement
+     */
+    public function saveLayout(EventVenue $venue, array $data, int $by): EventVenue
+    {
+        $arrangement = trim($data['arrangement']);
+        $zones = $venue->zones()->get()->filter(fn (EventVenueZone $z) => strcasecmp($z->arrangementName(), $arrangement) === 0)->keyBy('uid');
+        if ($zones->isEmpty()) {
+            throw ValidationException::withMessages(['arrangement' => "{$venue->name} isn't set up as {$arrangement}."]);
+        }
+        foreach ($data['zones'] as $i => $row) {
+            if (! $zones->has($row['uid'])) {
+                throw ValidationException::withMessages(["zones.{$i}.uid" => "That block isn't part of {$arrangement}."]);
+            }
+        }
+
+        DB::transaction(function () use ($venue, $data, $zones, $arrangement, $by) {
+            foreach ($data['zones'] as $row) {
+                $placed = is_numeric($row['x'] ?? null) && is_numeric($row['y'] ?? null);
+                $zones[$row['uid']]->update([
+                    'pos_x' => $placed ? round((float) $row['x'], 1) : null,
+                    'pos_y' => $placed ? round((float) $row['y'], 1) : null,
+                    'angle' => is_numeric($row['angle'] ?? null) && (int) $row['angle'] !== 0 ? (int) $row['angle'] : null,
+                ]);
+            }
+            $plans = (array) ($venue->plans ?? []);
+            $key = $zones->first()->arrangementName();
+            if (! empty($data['stage'])) {
+                $stage = $data['stage'];
+                $plans[$key]['stage'] = [
+                    'x' => round((float) $stage['x'], 1), 'y' => round((float) $stage['y'], 1), 'w' => round((float) ($stage['w'] ?? 20), 1),
+                    'angle' => (int) ($stage['angle'] ?? 0), 'shape' => $stage['shape'] ?? 'front', 'label' => trim((string) ($stage['label'] ?? '')) ?: 'Stage',
+                ];
+            } else {
+                unset($plans[$key]['stage']);
+            }
+            $venue->update(['plans' => array_filter($plans) ?: null, 'updated_by' => $by]);
+        });
+        static::logInfo('Venue layout saved', ['venue' => $venue->uid, 'arrangement' => $arrangement, 'by' => $by]);
+
+        return $venue->fresh('zones');
+    }
+
     /** The arrangements of a venue, in order (a venue has at least one). @return string[] */
     public static function arrangements(EventVenue $venue): array
     {
@@ -310,7 +403,7 @@ class EventVenues
                 'uid' => $z->uid, 'arrangement' => $z->arrangement, 'name' => $z->name, 'gate' => $z->gate,
                 'floor' => $z->floor, 'side' => $z->side, 'category' => $z->category, 'kind' => $z->kind,
                 'capacity' => $z->capacity, 'rows' => $z->rows, 'aisles' => $z->aisles, 'blocked' => $z->blocked,
-                'row_categories' => $z->row_categories,
+                'row_categories' => $z->row_categories, 'angle' => $z->angle, 'row_offsets' => $z->row_offsets, 'curve' => $z->curve,
             ])->all(),
         ];
     }

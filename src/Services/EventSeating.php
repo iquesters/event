@@ -90,7 +90,11 @@ class EventSeating
         return $out;
     }
 
-    /** A zone's place on the map: arrangement, floor, side, kind, category. */
+    /**
+     * A zone's place on the map: arrangement, floor, side, kind, category; where the organiser
+     * placed it on its floor's plan (x, y: its top-left in seat widths; null: placed by itself),
+     * its angle, and its rows straight or curved (null: as the map draws them).
+     */
     private function placeOfZone(EventVenueZone $zone): array
     {
         return [
@@ -100,7 +104,17 @@ class EventSeating
             'kind' => $zone->kind,
             'tables' => $zone->isTables(),
             'category' => $zone->categoryOf(),
+            'x' => $zone->isPlaced() ? (float) $zone->pos_x : null,
+            'y' => $zone->isPlaced() ? (float) $zone->pos_y : null,
+            'angle' => $zone->angle ?: null,
+            'curve' => $zone->curve ?: null,
         ];
+    }
+
+    /** Where an arrangement's stage is, when the organiser placed it (else null: at the front). */
+    private function stageOf(?EventVenue $venue, ?string $arrangement): ?array
+    {
+        return $venue && $arrangement ? $venue->stage($arrangement) : null;
     }
 
     /** The price categories of these zones, in order, with their colours (and, for an event, their tickets' lowest price). */
@@ -139,6 +153,8 @@ class EventSeating
             'venue' => ['name' => $venue->name, 'address' => $venue->address, 'city' => $venue->city],
             'hold_minutes' => self::HOLD_MINUTES,
             'arrangements' => EventVenues::arrangements($venue),
+            // Each arrangement's stage, when placed: arrangement => stage.
+            'stages' => collect(EventVenues::arrangements($venue))->mapWithKeys(fn (string $a) => [$a => $venue->stage($a)])->filter()->all(),
             'categories' => $this->categoriesOf($venue->zones),
             'zones' => $venue->zones->map(function (EventVenueZone $zone) {
                 $row = [
@@ -163,6 +179,7 @@ class EventSeating
                         'count' => $count,
                         'blocked' => $layout->blockedIn((string) $label),
                         'category' => $this->rowCategory($zone, (string) $label),
+                        'offset' => $layout->offsetOf((string) $label) ?: null,
                     ], fn ($v) => $v !== null))->values()->all(),
                 ];
             })->values()->all(),
@@ -186,6 +203,7 @@ class EventSeating
             'venue' => $event->seatingVenue ? ['name' => $event->seatingVenue->name, 'address' => $event->seatingVenue->address, 'city' => $event->seatingVenue->city] : null,
             'hold_minutes' => self::HOLD_MINUTES,
             'arrangement' => $zones->first()?->arrangementName(),
+            'stage' => $this->stageOf($event->seatingVenue, $zones->first()?->arrangementName()),
             'categories' => $this->categoriesOf($zones, $tickets),
             'zones' => $zones->map(function (EventVenueZone $zone) use ($tickets, $taken, $viewerId, $names) {
                 $places = $taken->get($zone->id, collect());
@@ -221,6 +239,7 @@ class EventSeating
                         'mine' => $byRow->get((string) $label, collect())->filter($mine)->pluck('seat_number')->sort()->values()->all(),
                         'names' => $names ? $byRow->get((string) $label, collect())->mapWithKeys(fn (EventPlace $p) => [$p->seat_number => $this->whoSits($p)])->all() : null,
                         'category' => $this->rowCategory($zone, (string) $label),
+                        'offset' => $layout->offsetOf((string) $label) ?: null,
                     ], fn ($v) => $v !== null))->values()->all(),
                 ];
             })->values()->all(),

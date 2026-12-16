@@ -41,6 +41,15 @@ class EventConf extends BaseConf
      */
     protected string $mobile_label;
 
+    /** An event must say when it ends (its end date and time), not only when it starts. */
+    protected bool $require_end_time;
+
+    /**
+     * An event in person (or in person and online) must have a Google Maps link: typed, or
+     * from the saved venue chosen for it.
+     */
+    protected bool $require_maps_link;
+
     protected function prepareDefault(BaseConf $default_values)
     {
         $default_values->event_types = 'Meet-up,Reunion,Seminar,Workshop,Sports,Cultural,Fundraiser,Other';
@@ -50,6 +59,9 @@ class EventConf extends BaseConf
         $default_values->ticket_word_plural = 'tickets';
         $default_values->interested_word = 'interested';
         $default_values->mobile_label = 'Mobile (WhatsApp)';
+        // Off as before; an app turns them on (Shoz does).
+        $default_values->require_end_time = false;
+        $default_values->require_maps_link = false;
     }
 
     protected function rules(): array
@@ -62,6 +74,8 @@ class EventConf extends BaseConf
             'ticket_word_plural' => 'string|min:2|max:30',
             'interested_word' => 'string|min:2|max:40',
             'mobile_label' => 'string|min:2|max:40',
+            'require_end_time' => 'boolean',
+            'require_maps_link' => 'boolean',
         ];
     }
 

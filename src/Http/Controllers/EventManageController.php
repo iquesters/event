@@ -583,7 +583,9 @@ class EventManageController extends Controller
 
     private function validated(Request $request): array
     {
-        $publicAllowed = (bool) ConfProvider::from(Module::EVENT)->public_events;
+        $conf = ConfProvider::from(Module::EVENT);
+        $publicAllowed = (bool) $conf->public_events;
+        $this->fromSavedVenue($request);
 
         $data = $request->validate([
             'organisation_id' => ['required', 'integer', Rule::in(EventAccess::manageableOrganisationIds($request->user()))],
@@ -592,7 +594,7 @@ class EventManageController extends Controller
             'description' => ['nullable', 'string', 'max:10000'],
             'location_type' => ['nullable', Rule::in(Event::LOCATIONS)],
             'starts_at' => ['required', 'date'],
-            'ends_at' => ['nullable', 'date', 'after_or_equal:starts_at'],
+            'ends_at' => [$conf->require_end_time ?? false ? 'required' : 'nullable', 'date', 'after_or_equal:starts_at'],
             // In person needs the venue; online needs the link.
             'venue' => ['nullable', 'string', 'max:255', 'required_unless:location_type,online'],
             'address' => ['nullable', 'string', 'max:1000'],
@@ -611,7 +613,8 @@ class EventManageController extends Controller
             'cover_image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
             'remove_cover' => ['nullable', 'boolean'],
             'theme' => ['nullable', 'regex:/^#[0-9a-fA-F]{6}$/'],
-            'maps_url' => ['nullable', 'url:http,https', 'max:500'],
+            // In person: a Maps link too when the app asks for one (typed, or the saved venue's).
+            'maps_url' => ['nullable', 'url:http,https', 'max:500', ...($conf->require_maps_link ?? false ? ['required_unless:location_type,online'] : [])],
             // The tickets (made into commerce products when saved).
             'tickets' => ['nullable', 'array', 'max:30', 'required_if_accepted:is_paid'],
             'tickets.*.product_id' => ['nullable', 'integer'],
@@ -717,6 +720,35 @@ class EventManageController extends Controller
      *
      * @return array{0: ?int, 1: ?string, 2: array} [venue id, arrangement, the tickets]
      */
+    /**
+     * A saved venue chosen in "When and where": what the organiser left empty (the place's name,
+     * address, city, Maps link) comes from it, and its seats are used (Venue and seating on).
+     */
+    private function fromSavedVenue(Request $request): void
+    {
+        $id = (int) $request->input('venue_id');
+        if ($id < 1 || $request->input('location_type') === Event::LOCATION_ONLINE) {
+            return;
+        }
+        $venue = EventVenue::query()->whereKey($id)->whereIn('organisation_id', EventAccess::manageableOrganisationIds($request->user()))->first();
+        if (! $venue) {
+            return; // seating() says so
+        }
+        $fill = [];
+        foreach (['venue' => $venue->name, 'address' => $venue->address, 'city' => $venue->city, 'maps_url' => $venue->maps_url] as $key => $value) {
+            if (trim((string) $request->input($key)) === '' && trim((string) $value) !== '') {
+                $fill[$key] = $value;
+            }
+        }
+        $features = (array) $request->input('features', []);
+        if (in_array(EventFeatures::VENUE, EventFeatures::available(), true) && ! in_array(EventFeatures::VENUE, $features, true)) {
+            $fill['features'] = [...$features, EventFeatures::VENUE];
+        }
+        if ($fill) {
+            $request->merge($fill);
+        }
+    }
+
     private function seating(array $data, array $tickets, ?Event $event): array
     {
         $on = in_array(EventFeatures::VENUE, $data['features'] ?? [], true) && ($data['location_type'] ?? null) !== Event::LOCATION_ONLINE;

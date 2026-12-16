@@ -5,6 +5,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (16-17 Dec, host testing)
+- **Editing a venue no longer deletes its blocks.** Saving the venue form removed every zone (Eloquent's `Collection::except()` compares model ids, not the uids the form sends), then "updated" the deleted rows; with seats taken at an event it refused instead. Now only blocks taken out of the form go (`EventVenues::save`; test in `EventVenueLayoutTest`).
+- **Past paid events show their price** on cards ("₹600", not "Paid"): with no ticket on sale any more, the prices the tickets had (`PublicEvents`).
+
+### Added (16-17 Dec)
+- **Venues: Add and Edit are pages of their own** (`/events/manage/venues/create`, `/{uid}/edit`), the zones beside the live seat plan on a wide screen; the venue's record shows its plan to look at, and **Edit** opens the edit page (`modes.view.editUrl`). On the edit page **a click on a seat** writes it into its zone's *Seats nobody can choose* (or takes it out), saved with the form (`POST /events/manage/venues/blocked` works out the list, nothing saved).
+- **Any venue's layout (data):** a block's place on its floor's plan, its angle, rows starting further in (*Rows that start further in*, "A-B: 2") and straight or curved rows (*More*); each set-up's stage (place, width, angle, shape: front, thrust or arena). `GET /events/manage/venues/{uid}/layout/data`, `PUT /events/manage/venues/{uid}/layout`; the seat map API gives `x`, `y`, `angle`, `curve`, rows' `offset` and the `stage`. Migration `2026_12_16_000001_add_placement_to_event_venues` (columns added only).
+- **The event form:** the saved venue and how it is set up are chosen in *When and where* (in person): choosing one fills the place, address, city and Maps link in and turns *Venue and seating* on (the Seating step is gone). A pass's *Seats it is for* lists only that venue's categories and blocks (as set up). *Last day and time to register* (was "Register by"), with a line saying what it does. The colour has ready swatches beside the picker.
+- **Settings** `require_end_time` and `require_maps_link` (off by default; Shoz turns them on): an event must say when it ends, and one in person must have a Google Maps link (typed, or the saved venue's).
+
+
 ### Fixed (review of #19, 16 Dec)
 - **Deleting an account gives back its places at sessions.** Its upcoming registrations were cancelled in one query, so the cancel hook that frees a registration's session reservations didn't run, and limited sessions stayed fuller than they were (`AccountData::erase`).
 - **Undoing the move to UUIDv7** (`2026_12_09_000002_event_uids_to_uuid7`, `down()`) also gives paid orders' lines (`order_lines.meta` event and registration) their old ids back, so they still find their registrations.

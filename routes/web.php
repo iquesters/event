@@ -73,6 +73,10 @@ Route::middleware('web')->group(function () use ($ulid) {
             Route::get('/venues', [EventVenueController::class, 'index'])->name('venues');
             Route::get('/venues/data', [EventVenueController::class, 'data'])->name('venues.data');
             Route::get('/venues/data/{uid}', [EventVenueController::class, 'record'])->where('uid', $ulid)->name('venues.record');
+            // Add and edit a venue: pages of their own (their address), the zones beside the live plan.
+            Route::get('/venues/create', [EventVenueController::class, 'create'])->name('venues.create');
+            Route::get('/venues/{uid}/edit', [EventVenueController::class, 'edit'])->where('uid', $ulid)->name('venues.edit');
+            Route::post('/venues/blocked', [EventVenueController::class, 'blockedText'])->middleware('throttle:120,1,event-venue-preview')->name('venues.blocked');
             Route::post('/venues', [EventVenueController::class, 'store'])->name('venues.store');
             Route::put('/venues/{uid}', [EventVenueController::class, 'update'])->where('uid', $ulid)->name('venues.update');
             // The venue form's live seat plan while typing (nothing saved).
@@ -81,6 +85,9 @@ Route::middleware('web')->group(function () use ($ulid) {
             Route::get('/venues/{uid}/plan', [EventVenueController::class, 'plan'])->where('uid', $ulid)->name('venues.plan');
             // A click on a seat of the plan: block it, or free it again.
             Route::post('/venues/{uid}/seats', [EventVenueController::class, 'toggleSeat'])->where('uid', $ulid)->name('venues.seats');
+            // The layout editor: where each block and the stage are on the plan (drag, turn, save).
+            Route::get('/venues/{uid}/layout/data', [EventVenueController::class, 'layoutData'])->where('uid', $ulid)->name('venues.layout.data');
+            Route::put('/venues/{uid}/layout', [EventVenueController::class, 'saveLayout'])->where('uid', $ulid)->name('venues.layout.save');
             Route::get('/options/venues', [EventVenueController::class, 'venueOptions'])->name('options.venues');
             Route::get('/options/zones', [EventVenueController::class, 'zoneOptions'])->name('options.zones');
             Route::get('/options/arrangements', [EventVenueController::class, 'arrangementOptions'])->name('options.arrangements');

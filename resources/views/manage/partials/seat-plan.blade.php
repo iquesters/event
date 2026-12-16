@@ -7,10 +7,13 @@
     (a gap) and the seats nobody can choose (dashed, a cross).
     $map: EventSeating::map() for an event (taken seats coloured; point at one to
     see who) or venueMap() for a venue ($plan = true: each arrangement, to check it).
-    $toggleUrl (a venue's plan): a click on a seat blocks it or frees it again.
+    $toggleUrl (a venue's plan): a click on a seat blocks it or frees it again (saved at once).
+    $editable (the venue form's live plan): seats are buttons; the venue's page writes a click into
+    the zone's "Seats nobody can choose", saved with the form.
 --}}
 @php($plan = $plan ?? false)
 @php($toggleUrl = $toggleUrl ?? null)
+@php($clickable = $toggleUrl || ($editable ?? false))
 <div class="ev-plan small" @if ($toggleUrl) data-toggle-url="{{ $toggleUrl }}" @endif>
     <style>
         .ev-plan-house { display: grid; gap: .9rem; padding: .9rem .75rem 1rem; border-radius: var(--bs-border-radius-lg); background: linear-gradient(180deg, rgba(var(--bs-primary-rgb), .07), var(--bs-body-bg) 55%); }
@@ -55,7 +58,7 @@
     </style>
 
     @if ($preview ?? false)
-        <p class="text-muted mb-2">How people will see it when they choose their seats. It changes as you type; save to keep it.</p>
+        <p class="text-muted mb-2">How people will see it when they choose their seats. It changes as you type.@if ($editable ?? false) <strong>Click a seat</strong> so nobody can choose it (a pillar, the sound desk); click it again to free it.@endif Save to keep it.</p>
     @elseif ($plan)
         <p class="text-muted mb-2">How people see {{ $map['venue']['name'] ?? 'the venue' }} when they choose their seats.@if ($toggleUrl) <strong>Click a seat</strong> so nobody can choose it (a camera, a pillar, the sound desk); click it again to free it. Rows, aisles and entrances are in the venue's zones.@else To change it, edit the venue's zones.@endif</p>
     @endif
@@ -125,7 +128,7 @@
                                     @php($who = $row['names'][$n] ?? null)
                                     @php($isBlocked = isset($blocked[$n]))
                                     @php($title = 'Table '.$row['label'].', seat '.$n.($isBlocked ? ' · nobody can choose it' : '').($who ? ' · '.$who : ''))
-                                    @if ($toggleUrl)
+                                    @if ($clickable)
                                         <button type="button" class="ev-seat{{ $isBlocked ? ' is-blocked' : '' }}" style="{{ $pos }}" data-row="{{ $row['label'] }}" data-n="{{ $n }}" title="{{ $title }}" aria-pressed="{{ $isBlocked ? 'true' : 'false' }}" aria-label="Table {{ $row['label'] }} seat {{ $n }}{{ $isBlocked ? ', nobody can choose it' : '' }}"><span class="ev-seat-base"></span><span class="ev-seat-back">{{ $isBlocked ? '×' : $n }}</span></button>
                                     @else
                                         <span class="ev-seat{{ isset($taken[$n]) ? ' is-taken' : '' }}{{ $isBlocked ? ' is-blocked' : '' }}" style="{{ $pos }}" title="{{ $title }}"><span class="ev-seat-base"></span><span class="ev-seat-back">{{ $isBlocked ? '×' : $n }}</span></span>
@@ -153,7 +156,7 @@
                                         @php($off = $row['count'] > 1 ? round($curve * (1 - (($n - $middle) / max($middle - 1, 1)) ** 2), 1) : 0)
                                         @php($isBlocked = isset($blocked[$n]))
                                         @php($title = $row['label'].$n.($isBlocked ? ' · nobody can choose it' : '').($who ? ' · '.$who : ''))
-                                        @if ($toggleUrl)
+                                        @if ($clickable)
                                             <button type="button" class="ev-seat{{ $isBlocked ? ' is-blocked' : '' }}" style="margin-top: {{ $off }}px" data-row="{{ $row['label'] }}" data-n="{{ $n }}" title="{{ $title }}" aria-pressed="{{ $isBlocked ? 'true' : 'false' }}" aria-label="Seat {{ $row['label'].$n }}{{ $isBlocked ? ', nobody can choose it' : '' }}"><span class="ev-seat-base"></span><span class="ev-seat-back">{{ $isBlocked ? '×' : $n }}</span></button>
                                         @else
                                             <span class="ev-seat{{ isset($taken[$n]) ? ' is-taken' : '' }}{{ $isBlocked ? ' is-blocked' : '' }}" style="margin-top: {{ $off }}px" title="{{ $title }}"><span class="ev-seat-base"></span><span class="ev-seat-back">{{ $isBlocked ? '×' : $n }}</span></span>

@@ -18,6 +18,10 @@ use Iquesters\Foundation\Support\Uid;
  * venue's only one), its floor (Ground, Balcony; empty = one floor) and its side
  * there (left, centre, right; empty = the whole width), front to back by sort.
  * Its price category (VIP, Gold) is what passes are for; rows can have their own.
+ *
+ * Placed by the organiser (the venue's layout editor): x, y on its floor's plan (its top-left,
+ * in seat widths; null: placed by itself from its side and order), turned by an angle; rows
+ * may start further in (row_offsets, "B: 1; C-D: 2" in seats) and be straight or curved.
  */
 class EventVenueZone extends Model
 {
@@ -31,6 +35,9 @@ class EventVenueZone extends Model
 
     public const SIDES = ['left' => 'Left', 'centre' => 'Centre', 'right' => 'Right'];
 
+    /** Its rows: curved round the stage (the default for blocks side by side) or straight. */
+    public const CURVES = ['curved' => 'Curved round the stage', 'straight' => 'Straight'];
+
     /** The name of a venue's arrangement when it has only one. */
     public const STANDARD = 'Standard';
 
@@ -39,9 +46,9 @@ class EventVenueZone extends Model
 
     protected $table = 'event_venue_zones';
 
-    protected $fillable = ['uid', 'venue_id', 'arrangement', 'name', 'gate', 'floor', 'side', 'category', 'kind', 'capacity', 'rows', 'aisles', 'blocked', 'row_categories', 'sort'];
+    protected $fillable = ['uid', 'venue_id', 'arrangement', 'name', 'gate', 'floor', 'side', 'category', 'kind', 'capacity', 'rows', 'aisles', 'blocked', 'row_categories', 'pos_x', 'pos_y', 'angle', 'row_offsets', 'curve', 'sort'];
 
-    protected $casts = ['capacity' => 'integer', 'sort' => 'integer'];
+    protected $casts = ['capacity' => 'integer', 'sort' => 'integer', 'pos_x' => 'float', 'pos_y' => 'float', 'angle' => 'integer'];
 
     private ?SeatLayout $layout = null;
 
@@ -102,7 +109,13 @@ class EventVenueZone extends Model
     /** @throws InvalidArgumentException when its rows can't be read (checked when it is saved) */
     public function layout(): SeatLayout
     {
-        return $this->layout ??= SeatLayout::parse($this->rows, $this->aisles, $this->blocked, $this->row_categories);
+        return $this->layout ??= SeatLayout::parse($this->rows, $this->aisles, $this->blocked, $this->row_categories, $this->kind === self::KIND_NUMBERED ? $this->row_offsets : null);
+    }
+
+    /** Placed on its floor's plan by the organiser (else it is placed by itself). */
+    public function isPlaced(): bool
+    {
+        return $this->pos_x !== null && $this->pos_y !== null;
     }
 
     public function capacity(): int

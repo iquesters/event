@@ -83,8 +83,10 @@ class EventSeatingTest extends TestCase
             'organisation_id' => $other->id, 'name' => 'Theirs', 'zones' => [['name' => 'Lawn', 'kind' => 'open', 'capacity' => 10]],
         ])->assertStatus(422)->assertJsonValidationErrors('organisation_id');
 
-        // "Add a venue" opens the form to create one (POST), not to edit (PUT with no venue).
-        $this->actingAs($this->admin)->get('/events/manage/venues')->assertOk()->assertSee('Venues')->assertSee('data-form-mode="create"', false);
+        // "Add a venue" is a page of its own (its address) with the form to create one; Edit, likewise.
+        $this->actingAs($this->admin)->get('/events/manage/venues')->assertOk()->assertSee('Venues')->assertSee('/events/manage/venues/create', false);
+        $this->get('/events/manage/venues/create')->assertOk()->assertSee('Add a venue')->assertSee('data-form-mode="create"', false);
+        $this->get("/events/manage/venues/{$venue->uid}/edit")->assertOk()->assertSee('Edit Town Hall')->assertSee('data-form-mode="edit"', false);
     }
 
     public function test_a_theatre_with_a_balcony_and_its_seat_plan(): void
@@ -118,9 +120,15 @@ class EventSeatingTest extends TestCase
         $stalls = $venue->zones[0];
         $click = fn (string $row, int $n, $who = null) => $this->actingAs($who ?? $this->admin)->postJson("/events/manage/venues/{$venue->uid}/seats", ['zone' => $stalls->uid, 'row' => $row, 'number' => $n]);
 
-        // The plan's seats are buttons that save at once.
+        // The venue's record (view): the plan is to look at, not to click.
         $this->actingAs($this->admin)->get("/events/manage/venues/{$venue->uid}/plan")->assertOk()
-            ->assertSee('data-toggle-url', false)->assertSee('data-row="B" data-n="2"', false)->assertSee('Click a seat');
+            ->assertDontSee('data-toggle-url', false)->assertDontSee('data-row="B" data-n="2"', false)->assertSee('edit the venue');
+        // Editing it: the live plan's seats are buttons; a click writes the seat into the zone's list (saved with the form).
+        $this->postJson('/events/manage/venues/preview', ['name' => 'Town Hall', 'zones' => [['name' => 'Stalls', 'kind' => 'numbered', 'rows' => 'A-B: 4']]])->assertOk()
+            ->assertJsonPath('success', true)->assertSee('data-row=\"B\" data-n=\"2\"', false)->assertSee('Click a seat');
+        $this->postJson('/events/manage/venues/blocked', ['rows' => 'A-B: 4', 'blocked' => 'A1', 'row' => 'b', 'number' => 2])->assertOk()->assertJsonPath('data.text', 'A1, B2')->assertJsonPath('data.blocked', true);
+        $this->postJson('/events/manage/venues/blocked', ['rows' => 'A-B: 4', 'blocked' => 'A1, B2', 'row' => 'B', 'number' => 2])->assertOk()->assertJsonPath('data.text', 'A1');
+        $this->postJson('/events/manage/venues/blocked', ['rows' => 'A-B: 4', 'row' => 'C', 'number' => 1])->assertStatus(422);
 
         // B2, then B3: the zone's list is written as an organiser would, and fewer seats are left.
         $click('B', 2)->assertOk()->assertJsonPath('data.blocked', true)->assertJsonPath('data.text', 'A1, B2')->assertJsonPath('data.capacity', 6)

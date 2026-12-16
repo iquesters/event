@@ -12,16 +12,8 @@
             <h5 class="fs-6 mb-1">Venues</h5>
             <p class="small text-muted mb-0">Places you hold events at, with their zones and seats. An event with "Venue and seating" uses one: people choose their seats, and see their zone and entrance on their {{ \Iquesters\Event\Support\EventWords::t('ticket') }}.</p>
         </div>
-        <a href="#add-venue" class="btn btn-sm btn-primary" data-bs-toggle="collapse" role="button" aria-expanded="false" aria-controls="add-venue"><i class="fas fa-fw fa-plus"></i> Add a venue</a>
-    </div>
-
-    {{-- Form schema event-venue. --}}
-    <div class="collapse" id="add-venue">
-        <div class="card border-0 shadow-sm">
-            <div class="card-body">
-                @include('userinterface::components.form', ['id' => $formId, 'form_mode' => 'create', 'formData' => json_encode(['status' => 'active', 'zones' => [['kind' => 'numbered']]])])
-            </div>
-        </div>
+        {{-- Its own page (its address): the zones beside the live seat plan. --}}
+        <a href="{{ route('events.manage.venues.create') }}" class="btn btn-sm btn-primary"><i class="fas fa-fw fa-plus"></i> Add a venue</a>
     </div>
 
     @if ($table)

@@ -2,6 +2,8 @@
 
 namespace Iquesters\Event\Support;
 
+use Iquesters\Event\Enums\Module;
+use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\Support\Phone;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -50,6 +52,9 @@ class EventForms
 
     /** Admins: a saved venue with its zones and seats (create, and {uid} = the venue). */
     public const VENUE = 'event-venue';
+
+    /** The event page's ready colours (Page look), the picker beside them for any other. */
+    public const THEME_SWATCHES = ['#9955BB', '#4f46e5', '#0284c7', '#059669', '#d97706', '#e11d48', '#db2777', '#7c3aed', '#334155', '#0f766e'];
 
     /** Admins: an event's screen (slides, the live feedback wall) ({uid} = the event). */
     public const SCREEN = 'event-screen';
@@ -127,6 +132,8 @@ class EventForms
         // The paid fields show only when "People pay to register" is ticked.
         $paid = ['field' => 'is_paid', 'equals' => true];
         $statuses = [['value' => 'draft', 'label' => 'Draft (only admins see it)'], ['value' => 'published', 'label' => 'Published'], ['value' => 'cancelled', 'label' => 'Cancelled']];
+        // What the app asks for: an end time, a Maps link for an event in person (settings).
+        $conf = ConfProvider::from(Module::EVENT);
 
         // Event setup in steps, one node each down the left (create and edit; a record in
         // view mode reads as one page): Basics · When and where · Page look · Features (only
@@ -152,28 +159,35 @@ class EventForms
                 ['id' => 'description', 'label' => 'Description', 'type' => 'textarea', 'rows' => 5, 'maxLength' => 10000],
                 ['id' => 'when', 'type' => 'section', 'label' => 'When and where', 'description' => 'Date and time, and where: in person or online.', 'step' => 'when'],
                 ['id' => 'starts_at', 'label' => 'Starts', 'type' => 'datetime-local', 'required' => true],
-                ['id' => 'ends_at', 'label' => 'Ends', 'type' => 'datetime-local'],
+                ['id' => 'ends_at', 'label' => 'Ends', 'type' => 'datetime-local', 'required' => (bool) ($conf->require_end_time ?? false)],
                 ['id' => 'location_type', 'label' => 'Where', 'type' => 'radio', 'required' => true, 'default' => 'in_person', 'options' => [
                     ['value' => 'in_person', 'label' => 'In person'],
                     ['value' => 'online', 'label' => 'Online'],
                     ['value' => 'hybrid', 'label' => 'In person and online (each person chooses)'],
                 ]],
-                // In person: the venue and address; online: the link; both: all of them.
-                ['id' => 'venue', 'showWhen' => ['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], 'label' => 'Venue', 'type' => 'text', 'maxLength' => 255, 'placeholder' => 'e.g. School auditorium'],
+                // In person: a saved venue (fills the place in and gives its seats), the place and address; online: the link; both: all of them.
+                ...(in_array(EventFeatures::VENUE, EventFeatures::available(), true) ? [
+                    ['id' => 'venue_id', 'showWhen' => ['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], 'label' => 'Saved venue', 'type' => 'select', 'size' => 12, 'optionsFrom' => ['url' => '/events/manage/options/venues'],
+                        'helperText' => 'One of your venues (Event → Venues): it fills the place in below, and people choose their seats on its seat map. Or leave it and type the place.'],
+                    ['id' => 'venue_arrangement', 'showWhen' => ['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], 'label' => 'How it is set up', 'type' => 'select', 'size' => 12, 'optionsFrom' => ['url' => '/events/manage/options/arrangements'], 'placeholder' => 'Its first (or only) set-up',
+                        'helperText' => 'Only for a venue set up in more than one way (e.g. Theatre or Round tables).'],
+                ] : []),
+                ['id' => 'venue', 'showWhen' => ['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], 'label' => 'Place', 'type' => 'text', 'required' => true, 'maxLength' => 255, 'placeholder' => 'e.g. School auditorium'],
                 ['id' => 'address', 'showWhen' => ['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], 'label' => 'Address', 'type' => 'textarea', 'rows' => 2, 'maxLength' => 1000],
                 ['id' => 'city', 'showWhen' => ['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], 'label' => 'City', 'type' => 'text', 'maxLength' => 100, 'placeholder' => 'e.g. Kolkata', 'helperText' => 'People can find the event by its city.'],
-                ['id' => 'maps_url', 'showWhen' => ['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], 'label' => 'Google Maps link', 'type' => 'url', 'maxLength' => 500, 'placeholder' => 'https://maps.app.goo.gl/…', 'helperText' => 'Optional: in Google Maps, Share → Copy link. The event page then shows the map and "Open in Maps".'],
+                ['id' => 'maps_url', 'showWhen' => ['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], 'label' => 'Google Maps link', 'type' => 'url', 'maxLength' => 500, 'placeholder' => 'https://maps.app.goo.gl/…', 'required' => (bool) ($conf->require_maps_link ?? false),
+                    'helperText' => 'In Google Maps: Share → Copy link. The event page shows the map and "Open in Maps".'],
                 ['id' => 'online_url', 'showWhen' => ['field' => 'location_type', 'equals' => ['online', 'hybrid']], 'label' => 'Online link', 'type' => 'url', 'maxLength' => 255, 'placeholder' => 'https://', 'helperText' => 'Sent only to people joining online once they are registered (and shown to them on the event page); never on the public page.'],
                 ['id' => 'look', 'type' => 'section', 'label' => 'Page look', 'description' => 'How the event page looks to people. Leave it: a cover is made from the title.', 'step' => 'look', 'optional' => true],
                 ['id' => 'cover_image', 'label' => 'Cover image', 'type' => 'file', 'accept' => 'image/jpeg,image/png,image/webp', 'helperText' => 'Square works best (e.g. 1000 × 1000). JPG, PNG or WEBP, up to 5 MB. Without one, a cover is made from the title in the colour below.'],
                 ['id' => 'remove_cover', 'showWhen' => ['field' => 'has_cover', 'equals' => true], 'label' => 'Remove the current cover image', 'type' => 'checkbox'],
-                ['id' => 'theme', 'label' => 'Colour', 'type' => 'color', 'default' => Event::DEFAULT_COLOR, 'helperText' => 'Any colour: the page, its cover and buttons use it.'],
+                ['id' => 'theme', 'label' => 'Colour', 'type' => 'color', 'default' => Event::DEFAULT_COLOR, 'swatches' => self::THEME_SWATCHES, 'helperText' => 'Pick one, or any colour with the picker: the page, its cover and buttons use it.'],
                 ...self::featuresStep(),
                 ['id' => 'registration', 'type' => 'section', 'label' => 'Registration', 'description' => 'Who can come, and until when.', 'step' => 'registration'],
                 ['id' => 'registration_open', 'label' => 'Registration open', 'type' => 'checkbox', 'default' => true, 'helperText' => 'Untick to stop new registrations.'],
                 ['id' => 'limit_places', 'label' => 'Limit the number of places', 'type' => 'checkbox'],
                 ['id' => 'capacity', 'showWhen' => ['field' => 'limit_places', 'equals' => true], 'label' => 'How many places', 'type' => 'number', 'min' => 1, 'helperText' => 'Everyone counts: the person registering and each guest. In person and online: only those coming in person.'],
-                ['id' => 'registration_closes_at', 'label' => 'Register by', 'type' => 'datetime-local'],
+                ['id' => 'registration_closes_at', 'label' => 'Last day and time to register', 'type' => 'datetime-local', 'helperText' => 'After this, nobody can register. Leave it empty to keep registration open until the event starts.'],
                 ['id' => 'paid', 'type' => 'section', 'label' => 'Tickets', 'description' => 'A free event needs nothing here. For a paid one, tick the box and add each ticket with its price.', 'step' => 'tickets'],
                 ['id' => 'is_paid', 'label' => 'People pay to register', 'type' => 'checkbox', 'helperText' => 'Tick it to add tickets with their prices. Leave it for a free event.'],
                 [
@@ -231,13 +245,7 @@ class EventForms
 
         return [
             ['id' => 'features_section', 'type' => 'section', 'label' => 'Choose features', 'description' => 'Switch on what this event needs. Always included: tickets and early bird, registration, the pay page, passes with QR, check-in, emails, feedback and the event page.', 'step' => 'features', 'stepLabel' => 'Features', 'optional' => true],
-            ['id' => 'features', 'label' => 'Feature packs', 'type' => 'checkbox', 'options' => EventFeatures::options(), 'helperText' => 'Packs marked "coming soon" are on their way.'],
-            // Seating, its own step while "Venue and seating" is ticked: the saved venue people choose seats at.
-            ...(in_array(EventFeatures::VENUE, EventFeatures::available(), true) ? [
-                ['id' => 'seating', 'type' => 'section', 'label' => 'Seating', 'description' => 'Choose the venue where people pick their seats. No venue yet? Add it under Event → Venues: start from a ready-made layout (a hall, a theatre, round tables) and see the seats as you type. Every event there can then use it.', 'step' => 'seating', 'optional' => true, 'showWhen' => ['field' => 'features', 'equals' => EventFeatures::VENUE]],
-                ['id' => 'venue_id', 'label' => 'Venue', 'type' => 'select', 'size' => 12, 'optionsFrom' => ['url' => '/events/manage/options/venues'], 'helperText' => 'People see its seat map when they register and choose their seats. Give each pass its seats under Passes (a price category such as Gold, or a zone): choosing a seat there is choosing that pass.'],
-                ['id' => 'venue_arrangement', 'label' => 'Arrangement', 'type' => 'select', 'size' => 12, 'optionsFrom' => ['url' => '/events/manage/options/arrangements'], 'placeholder' => 'Its first (or only) arrangement', 'helperText' => 'For a venue set up in more than one way (e.g. Theatre, Round tables): how it is set up for this event.'],
-            ] : []),
+            ['id' => 'features', 'label' => 'Feature packs', 'type' => 'checkbox', 'options' => EventFeatures::options(), 'helperText' => 'Packs marked "coming soon" are on their way. A saved venue chosen in When and where turns on Venue and seating.'],
         ];
     }
 
@@ -246,8 +254,9 @@ class EventForms
     {
         return in_array(EventFeatures::VENUE, EventFeatures::available(), true)
             // Full width: its choices say the venue too ("Lakeside Town Hall: Gold seats", "… : Balcony").
-            ? [['id' => 'zone', 'label' => 'Seats it is for', 'type' => 'select', 'size' => 12, 'optionsFrom' => ['url' => '/events/manage/options/zones'], 'placeholder' => 'Any seat',
-                'helperText' => 'A price category (VIP, Gold…) or a zone of the venue: a seat there is this pass. Any seat: for seats with no pass of their own.']]
+            // Only the event's venue (as set up for it): the list follows the venue chosen in When and where.
+            ? [['id' => 'zone', 'label' => 'Seats it is for', 'type' => 'select', 'size' => 12, 'optionsFrom' => ['url' => '/events/manage/options/zones', 'with' => ['venue' => 'venue_id', 'arrangement' => 'venue_arrangement']], 'placeholder' => 'Any seat',
+                'helperText' => 'A price category (VIP, Gold…) or a block of the venue chosen in When and where: a seat there is this pass. Any seat: for seats with no pass of their own.']]
             : [];
     }
 
@@ -262,7 +271,8 @@ class EventForms
             'modes' => [
                 'create' => ['endpoint' => '/events/manage/venues', 'method' => 'POST'],
                 'edit' => ['endpoint' => '/events/manage/venues/{uid}', 'method' => 'PUT', 'allowDelete' => false],
-                'view' => ['allowDelete' => false],
+                // Edit: the venue's own page (its address), the live seat plan beside its zones.
+                'view' => ['allowDelete' => false, 'editUrl' => '/events/manage/venues/{uid}/edit'],
             ],
             'fields' => [
                 ['id' => 'place', 'type' => 'section', 'label' => 'Venue', 'description' => 'A place you hold events at. Draw its zones and seats once; each event then chooses it, and people choose their seats.'],
@@ -282,12 +292,12 @@ class EventForms
                     'id' => 'zones',
                     'label' => 'Zones',
                     'type' => 'repeater',
-                    // Full width: a zone has many fields (its table in view mode, too).
-                    'size' => 12,
+                    // Beside the live seat plan on a wide screen (full width in view mode's narrow panel).
+                    'size' => ['xs' => 12, 'xl' => 7],
                     'rowLabel' => 'Zone',
                     'addLabel' => 'Add zone',
                     // Card rows: the rarer settings under "More" (open when one is filled in).
-                    'moreLabel' => 'More: aisles, floor and side, entrance, set-up',
+                    'moreLabel' => 'More: aisles, floor and side, entrance, set-up, shape',
                     'fields' => [
                         // A line each: what it is; its rows; its seats; its price and place; where people go in.
                         // The zone it is (saving keeps the zone and people's seats in it; without it the zone is made again).
@@ -304,10 +314,14 @@ class EventForms
                         ['id' => 'side', 'more' => true, 'label' => 'Side', 'type' => 'select', 'options' => [['value' => '', 'label' => 'The whole width'], ...array_map(fn ($v, $l) => ['value' => $v, 'label' => $l], array_keys(EventVenueZone::SIDES), EventVenueZone::SIDES)], 'helperText' => 'Blocks side by side: Left, Centre, Right.'],
                         ['id' => 'gate', 'more' => true, 'label' => 'Entrance', 'type' => 'text', 'maxLength' => 80, 'placeholder' => 'e.g. Gate 2', 'helperText' => 'Shown on the pass of people seated here.'],
                         ['id' => 'arrangement', 'more' => true, 'label' => 'Arrangement', 'type' => 'text', 'maxLength' => 60, 'placeholder' => 'e.g. Theatre, Round tables', 'helperText' => 'Leave empty if the venue is set up one way.'],
+                        // Its shape (the layout editor places and turns it on the plan too).
+                        ['id' => 'row_offsets', 'more' => true, 'showWhen' => $numbered, 'label' => 'Rows that start further in', 'type' => 'text', 'maxLength' => 500, 'placeholder' => 'e.g. A-B: 2; C: 1', 'helperText' => 'By so many seats, e.g. a block narrowing at the front.'],
+                        ['id' => 'curve', 'more' => true, 'showWhen' => $numbered, 'label' => 'Rows', 'type' => 'select', 'options' => [['value' => '', 'label' => 'As the map draws them'], ...array_map(fn ($v, $l) => ['value' => $v, 'label' => $l], array_keys(EventVenueZone::CURVES), EventVenueZone::CURVES)]],
+                        ['id' => 'angle', 'more' => true, 'label' => 'Turned by (degrees)', 'type' => 'number', 'min' => -180, 'max' => 180, 'placeholder' => 'e.g. 20', 'helperText' => 'A block at an angle to the stage (or drag it on the layout).'],
                     ],
                 ],
                 // The seats as people will see them, drawn again as the zones are typed (nothing saved).
-                ['id' => 'seat_preview', 'type' => 'preview', 'label' => 'Seat plan', 'url' => '/events/manage/venues/preview', 'size' => 12, 'showIn' => ['create', 'edit']],
+                ['id' => 'seat_preview', 'type' => 'preview', 'label' => 'Seat plan', 'url' => '/events/manage/venues/preview', 'size' => ['xs' => 12, 'xl' => 5], 'showIn' => ['create', 'edit']],
             ],
         ];
     }
