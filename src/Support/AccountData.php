@@ -3,9 +3,11 @@
 namespace Iquesters\Event\Support;
 
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventFeedbackResponse;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Models\EventSessionReservation;
 use Iquesters\Foundation\Support\AccountLifecycle;
 use Iquesters\Foundation\Support\LocalTime;
 
@@ -63,7 +65,13 @@ final class AccountData
     {
         // Still to come: cancelled (the person is gone), so the organiser's numbers are right.
         $upcoming = self::upcoming($userId)->where('status', '!=', EventRegistration::STATUS_CANCELLED);
-        \Iquesters\Event\Services\EventSeating::releaseAll((clone $upcoming)->pluck('id')->all());
+        $ids = (clone $upcoming)->pluck('id')->all();
+        // As a registration cancelled one by one: its seats and its places at sessions are free again
+        // (the update below is one query, so the model's own cancel hook doesn't run).
+        \Iquesters\Event\Services\EventSeating::releaseAll($ids);
+        if ($ids !== [] && Schema::hasTable('event_session_reservations')) {
+            EventSessionReservation::query()->whereIn('registration_id', $ids)->delete();
+        }
         $upcoming->update(['status' => EventRegistration::STATUS_CANCELLED]);
 
         foreach (EventRegistration::query()->where('user_id', $userId)->get() as $registration) {

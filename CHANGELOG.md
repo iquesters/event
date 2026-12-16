@@ -5,6 +5,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (review of #19, 16 Dec)
+- **Deleting an account gives back its places at sessions.** Its upcoming registrations were cancelled in one query, so the cancel hook that frees a registration's session reservations didn't run, and limited sessions stayed fuller than they were (`AccountData::erase`).
+- **Undoing the move to UUIDv7** (`2026_12_09_000002_event_uids_to_uuid7`, `down()`) also gives paid orders' lines (`order_lines.meta` event and registration) their old ids back, so they still find their registrations.
+
+### Tests (15 Dec, evening)
+- `EventSeatingCombinationsTest`: seating with the event's other choices, all through the app's API: a free event (a seat for each person, the best left, the event page's Register, cancelling); in person or online (only people coming get seats, *Choose one seat.*); round tables, rows numbered 1, 2, 3 and standing in one hall, with passes for any seat (General, Child) next to the VIP tables' and Standing's; a free event of several days (one seat for the whole event, the days changed, seats kept); a paid event of two days with passes for one block each.
+
 ### Added (easier venues and events, 15 Dec)
 - **Venue form: Start from a ready-made layout** (a new venue): a hall with an aisle, a theatre with three blocks and a balcony with prices, round tables, an open lawn, or one hall set up two ways. Picking one fills the zones in to change (asked first if zones are already typed).
 - **Venue form: live seat plan.** Under the zones, the seats as people will see them, drawn again a moment after each change (`POST /events/manage/venues/preview`, nothing saved); a zone that can't be drawn yet says what it needs ("Balcony: write its rows, e.g. A-C: 10").

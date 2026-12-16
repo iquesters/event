@@ -6,6 +6,9 @@ use Iquesters\Commerce\Models\Order;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventFeedbackResponse;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Models\EventSession;
+use Iquesters\Event\Models\EventSessionReservation;
+use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Tests\TestCase;
 use Iquesters\Foundation\Support\AccountLifecycle;
 
@@ -91,6 +94,25 @@ class AccountDataTest extends TestCase
         $this->assertSame(['veg', 'non_veg'], array_column($past->people, 'meal'), 'counts stay');
         $this->assertTrue(EventFeedbackResponse::query()->where('user_id', $user->id)->value('anonymous'));
         $this->assertSame('Mira Sen', $other->fresh()->name);
+    }
+
+    public function test_erasing_gives_back_the_places_reserved_at_sessions(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $event = $this->makeEvent($organisation);
+        $session = EventSession::create(['event_id' => $event->id, 'title' => 'Workshop', 'starts_at' => $event->starts_at, 'capacity' => 20]);
+        $user = $this->makeUser();
+        $mine = $this->registration($event, $user->id);
+        $theirs = $this->registration($event, $this->makeUser()->id, ['name' => 'Mira Sen']);
+        EventSessionReservation::create(['session_id' => $session->id, 'registration_id' => $mine->id, 'seats' => 3]);
+        EventSessionReservation::create(['session_id' => $session->id, 'registration_id' => $theirs->id, 'seats' => 2]);
+        $this->assertSame(5, app(EventSchedule::class)->reservedSeats($session));
+
+        AccountLifecycle::erase($user->id);
+
+        // Only the other person's places stay reserved.
+        $this->assertSame(EventRegistration::STATUS_CANCELLED, $mine->fresh()->status);
+        $this->assertSame(2, app(EventSchedule::class)->reservedSeats($session));
     }
 
     public function test_merging_moves_registrations_and_keeps_both_when_both_were_in_one_event(): void

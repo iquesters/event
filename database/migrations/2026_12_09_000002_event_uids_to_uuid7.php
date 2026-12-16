@@ -23,6 +23,8 @@ return new class extends Migration
 
     public function down(): void
     {
+        // First the order lines' event and registration uids (while the new uids are still there to match).
+        UidUpgrade::restoreJsonKeys('order_lines', 'meta', ['event', 'registration'], ['events', 'event_registrations']);
         UidUpgrade::restore(self::TABLES);
     }
 };
