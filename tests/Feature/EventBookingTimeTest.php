@@ -141,7 +141,8 @@ class EventBookingTimeTest extends TestCase
         // Time up: the order can't be paid any more, and the job cancels it; the seats are free.
         $this->travel(2)->minutes();
         $this->assertFalse($order->fresh()->isPayable());
-        $this->assertStringContainsString('time to pay ran out', $order->fresh()->notPayableReason());
+        $this->assertStringContainsString("Time's up!", $order->fresh()->notPayableReason());
+        $this->assertStringContainsString($order->reference, $order->fresh()->notPayableReason());
         $this->artisan('event:expire-bookings')->assertSuccessful();
         $registration->refresh();
         $this->assertSame([EventRegistration::STATUS_CANCELLED, EventBooking::NOT_PAID_IN_TIME], [$registration->status, $registration->cancel_reason]);
@@ -149,6 +150,7 @@ class EventBookingTimeTest extends TestCase
         $this->assertSame(0, EventPlace::query()->where('registration_id', $registration->id)->count());
         $card = $this->data($this->actingAs($rahul, 'sanctum')->getJson('/api/event/v1/me/registrations/'.$registration->uid));
         $this->assertSame([EventRegistration::STATUS_CANCELLED, 'Not paid in time', null], [$card['status'], $card['cancel_reason'], $card['pay_by']]);
+        $this->assertSame(EventBooking::TIME_UP_NOTE, $card['cancel_note']);
 
         // Someone else can have A1 now.
         $priya = $this->makeUser();
@@ -178,7 +180,7 @@ class EventBookingTimeTest extends TestCase
 
         $this->travel(26)->minutes();
         $response = $this->register($rahul, $event, $this->people(0, ['seats' => ["{$stalls}/A/1"]]))->assertStatus(422);
-        $this->assertStringContainsString('time to book ran out', (string) $response->json('message'));
+        $this->assertSame(EventBooking::SEATS_TIME_UP, (string) $response->json('message'));
         $this->assertSame(0, EventRegistration::query()->count());
     }
 

@@ -69,14 +69,14 @@
                         @if ($payBy ?? null)
                             {{-- The time to book: payment details not sent by then, the booking is cancelled. --}}
                             <div class="small text-danger mb-2" data-pay-by="{{ $payBy->copy()->utc()->format('Y-m-d\TH:i:s\Z') }}">
-                                <i class="fas fa-fw fa-clock"></i> Pay within <strong class="js-pay-left">{{ max(0, (int) ceil(now()->diffInSeconds($payBy, false) / 60)) }} min</strong>. If your payment details aren't sent by then, this booking is cancelled and its seats go to others.
+                                <i class="fas fa-fw fa-clock"></i> <strong>Your seats are on hold: pay within <span class="js-pay-left">{{ max(0, (int) ceil(now()->diffInSeconds($payBy, false) / 60)) }} min</span>.</strong> After that they go back to everyone else.
                             </div>
                             <script>
                                 (function () {
                                     var box = document.currentScript.previousElementSibling, end = Date.parse(box.dataset.payBy), out = box.querySelector('.js-pay-left');
                                     (function tick() {
                                         var s = Math.max(0, Math.round((end - Date.now()) / 1000));
-                                        out.textContent = s > 0 ? Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') : 'no time';
+                                        out.textContent = s > 0 ? Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') : '0:00';
                                         if (s > 0) { setTimeout(tick, 1000); } else { setTimeout(function () { location.reload(); }, 3000); }
                                     })();
                                 })();

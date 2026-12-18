@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed (18 Dec)
+- **Friendlier words when the time to book runs out** (your ask): the attendee reads *Time's up! We held your spot, but the payment didn't come through in time, so your places went back up for grabs. Still want in? Book again while places last.* (API `cancel_note`; the stored reason stays *Not paid in time* for organisers); seats expiring while choosing: *Time's up! Your seats were held for a while…*; the running clock: *Your seats are on hold: pay within 12:34.*
+
 ### Fixed (18 Dec, QA)
 - **Events on the host for organisers:** with the attendee pages on the public site (`public_pages` off, host.shoz.in), *Events* sent everyone to the public site, also an organiser who is a member of another organisation. Someone who can manage events now goes to *Manage events*; others still go to the public site. The other attendee pages are unchanged.
 - **The organiser's logo** on the event page and in the public API is the versioned address (`OrganisationProfile::logoUrl()`, when the organisation module has it), so a changed logo shows at once.

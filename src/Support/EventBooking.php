@@ -24,7 +24,20 @@ class EventBooking
 {
     use Loggable;
 
+    /** The cancel reason stored (organisers see it in their lists). */
     public const NOT_PAID_IN_TIME = 'Not paid in time';
+
+    /** What the attendee reads when that happened (the API's cancel_note). */
+    public const TIME_UP_NOTE = "Time's up! We held your spot, but the payment didn't come through in time, so your places went back up for grabs. Still want in? Book again while places last.";
+
+    /** Their seats' hold ended while they were still registering. */
+    public const SEATS_TIME_UP = "Time's up! Your seats were held for a while, but the clock ran out and they're back on the map. Pick them again to carry on, if they're still free.";
+
+    /** The attendee's note for a cancel reason, or null when there is none to add. */
+    public static function cancelNote(?string $reason): ?string
+    {
+        return $reason === self::NOT_PAID_IN_TIME ? self::TIME_UP_NOTE : null;
+    }
 
     public static function minutes(): int
     {
@@ -89,7 +102,7 @@ class EventBooking
             if ($kept) {
                 $until = Carbon::parse($kept);
                 if ($until->isPast()) {
-                    throw new \DomainException('Your time to book ran out, so the seats you chose are free again. Please choose your seats again.');
+                    throw new \DomainException(self::SEATS_TIME_UP);
                 }
 
                 return $until;

@@ -115,6 +115,8 @@ class MyRegistrationsApiController extends Controller
             'pay_by' => $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT ? $registration->pay_by?->copy()->utc()->format('Y-m-d\TH:i:s\Z') : null,
             // Why it was cancelled, e.g. "Not paid in time" (null: not cancelled, or no reason kept).
             'cancel_reason' => $registration->status === EventRegistration::STATUS_CANCELLED ? $registration->cancel_reason : null,
+            // For the attendee, when the reason has a friendlier word (e.g. not paid in time: "Time's up! …").
+            'cancel_note' => $registration->status === EventRegistration::STATUS_CANCELLED ? EventBooking::cancelNote($registration->cancel_reason) : null,
             'event' => PublicEvents::card($event, $active ? [(int) $event->id => $registration->status] : []),
         ];
     }

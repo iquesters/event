@@ -365,7 +365,7 @@ class EventPaidRegistrar
         $order = $registration->order;
 
         return match (true) {
-            $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT && $registration->pay_by?->isPast() => 'Your time to book ran out, so this registration is cancelled and its seats are free again.',
+            $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT && $registration->pay_by?->isPast() => EventBooking::TIME_UP_NOTE,
             $order && ! $order->isPaid() && ! EventBooking::open($order) => EventBooking::closedReason('changed'),
             $order && $order->isPaid() => 'This registration is paid, so it can no longer be changed. Please contact the organisers.',
             default => 'This registration can no longer be changed.',
