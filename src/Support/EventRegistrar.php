@@ -4,6 +4,7 @@ namespace Iquesters\Event\Support;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Models\EventSessionReservation;
@@ -22,7 +23,7 @@ class EventRegistrar
      * @param  mixed  $days  Schedule: the days they come (day uids), when the event asks
      *
      * @throws \DomainException with a message for the person
-     * @throws \Illuminate\Validation\ValidationException a day is full, or none chosen
+     * @throws ValidationException a day is full, or none chosen
      */
     public function register(Authenticatable $user, Event $event, int $guests = 0, ?string $note = null, mixed $days = null, mixed $seats = null): EventRegistration
     {
@@ -77,11 +78,14 @@ class EventRegistrar
             ->where('event_id', $event->id)
             ->where('user_id', $user->getAuthIdentifier())
             ->where('status', EventRegistration::STATUS_REGISTERED);
-        $ids = (clone $registrations)->pluck('id')->all();
+        $cancelled = (clone $registrations)->get();
+        $ids = $cancelled->pluck('id')->all();
         EventSeating::releaseAll($ids);
         // Schedule: the seats they reserved at sessions.
         EventSessionReservation::query()->whereIn('registration_id', $ids)->delete();
         $registrations->update(['status' => EventRegistration::STATUS_CANCELLED]);
+        // Their email (where the app turns it on).
+        $cancelled->each(fn (EventRegistration $registration) => EventNotifications::cancelled($registration->setRelation('event', $event)));
     }
 
     /** Their registration holding places (confirmed, or a paid one waiting for payment). */

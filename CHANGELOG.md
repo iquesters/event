@@ -5,6 +5,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added (18 Dec): an email at each step of a booking
+- **Time's up email** (`event.registration.expired`): not paid in time, the person gets *Time's up! We held your spot for {event}, but the payment for order {reference} didn't come through in time, so your places went back up for grabs. Still want in? Book again while places last.* Only where there's a time to book.
+- **Cancelled email** (`event.registration.cancelled`) when someone cancels their own registration (paid but not yet paid, or free): *As you asked, your registration … is cancelled … You're welcome back while places last.* New setting `email_on_cancel`, off as before (Shoz turns it on); not sent when an admin cancels.
+- **A WhatsApp line for each booking message** (booked, confirmed, changed, *Time's up*, cancelled, the online link), e.g. *You're registered for Annual Meet (Sat, 3 Jan, 6:00 PM IST, School Auditorium) for 4 people. See you there!* with the event or pay link; *Recommended* for *confirmed* and *Time's up*. Sent only where iquesters/notifications has WhatsApp set up and the organisation switched the message on (its Notification settings); the registration's mobile is passed along.
+- **The please-pay and changed emails say until when the places are held** (`{{deadline}}`: *Your places are on hold until 6:15 PM IST: pay before then, or they go back to everyone else.*), in the person's own time; empty without a time to book.
+
 ### Changed (18 Dec)
 - **Friendlier words when the time to book runs out** (your ask): the attendee reads *Time's up! We held your spot, but the payment didn't come through in time, so your places went back up for grabs. Still want in? Book again while places last.* (API `cancel_note`; the stored reason stays *Not paid in time* for organisers); seats expiring while choosing: *Time's up! Your seats were held for a while…*; the running clock: *Your seats are on hold: pay within 12:34.*
 

@@ -526,6 +526,12 @@ class EventPaidRegistrar
                 'pay_by' => null,
             ]);
         });
+        // Their email: time's up (not paid in time), or cancelled as they asked (not when an admin did).
+        if ($reason === EventBooking::NOT_PAID_IN_TIME) {
+            EventNotifications::timeUp($registration);
+        } elseif (! $admin) {
+            EventNotifications::cancelled($registration);
+        }
     }
 
     /** The order's status changed (commerce OrderStatusChanged): the registration follows it. */
