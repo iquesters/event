@@ -30,8 +30,9 @@ class RegistrationActions
     }
 
     /**
-     * Before the event, while it's on, and not once paid (the organisers refund) or gone
-     * on to pay (they may have paid by UPI already).
+     * Before the event, while it's on, and not once paid (the organisers refund); unpaid, while
+     * EventBooking::open(): with the time to book on, until the payment details are sent; off,
+     * until they go on to pay (they may have paid by UPI already).
      */
     public static function mayCancel(EventRegistration $registration): bool
     {
@@ -42,6 +43,6 @@ class RegistrationActions
             && ! $event->isPast()
             && $event->status !== Event::STATUS_CANCELLED
             && ! ($order && $order->isPaid() && (float) $order->total > 0)
-            && ! ($order && ! $order->isPaid() && $order->paymentStarted());
+            && ! ($order && ! $order->isPaid() && ! EventBooking::open($order));
     }
 }

@@ -4,18 +4,19 @@ namespace Iquesters\Event\Http\Controllers\Api;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\ValidationException;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
 use Iquesters\Commerce\Support\OrderException;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Support\EventAccess;
+use Iquesters\Event\Support\EventBooking;
 use Iquesters\Event\Support\EventForms;
-use Iquesters\Event\Support\EventWords;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventRegistrar;
+use Iquesters\Event\Support\EventWords;
 use Iquesters\Foundation\System\Http\ApiResponse;
 
 /**
@@ -153,7 +154,7 @@ class RegisterApiController extends Controller
         }
         $held = $this->seating->hold($event, (int) $request->user()->id, $request->input('seats', []));
 
-        return ApiResponse::success($held, $held['taken'] ? 'Someone else just took some of those seats.' : 'Seats kept for '.EventSeating::HOLD_MINUTES.' minutes.');
+        return ApiResponse::success($held, $held['taken'] ? 'Someone else just took some of those seats.' : 'Seats kept for '.EventBooking::holdMinutes().' minutes.');
     }
 
     /** @return array<string, mixed> */
@@ -165,6 +166,8 @@ class RegisterApiController extends Controller
             'status_label' => $registration->statusLabel(),
             'order_uid' => $registration->order?->uid,
             'to_pay' => $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT,
+            // The time to book: payment details not sent by then, it's cancelled (null: no time).
+            'pay_by' => $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT ? $registration->pay_by?->copy()->utc()->format('Y-m-d\TH:i:s\Z') : null,
         ];
     }
 

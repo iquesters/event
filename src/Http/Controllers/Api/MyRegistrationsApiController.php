@@ -10,6 +10,7 @@ use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
+use Iquesters\Event\Support\EventBooking;
 use Iquesters\Event\Support\PublicEvents;
 use Iquesters\Event\Support\RegistrationActions;
 use Iquesters\Foundation\System\Http\ApiResponse;
@@ -28,6 +29,8 @@ class MyRegistrationsApiController extends Controller
     /** ?when=upcoming (default; soonest first) | past (latest first), ?page, ?per_page. */
     public function index(Request $request): JsonResponse
     {
+        // Their bookings whose time ran out show as cancelled, even before the scheduled job runs.
+        app(EventBooking::class)->expireDue(null, (int) $request->user()->getAuthIdentifier());
         $filters = $request->validate([
             'when' => ['nullable', 'in:upcoming,past'],
             'page' => ['nullable', 'integer', 'min:1'],
@@ -60,6 +63,7 @@ class MyRegistrationsApiController extends Controller
     /** One registration: the card, everyone in it, and the join link for those joining online (once confirmed). */
     public function show(Request $request, string $uid): JsonResponse
     {
+        app(EventBooking::class)->expireDue(null, (int) $request->user()->getAuthIdentifier());
         $registration = $this->mine($request)->where('uid', $uid)->first();
         if (! $registration) {
             return ApiResponse::notFound('Registration not found.');
@@ -107,6 +111,10 @@ class MyRegistrationsApiController extends Controller
             // A paid registration: its order, to pay or see (payment API).
             'order_uid' => $registration->order?->uid,
             'to_pay' => $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT,
+            // The time to book: payment details not sent by then, it's cancelled (null: no time).
+            'pay_by' => $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT ? $registration->pay_by?->copy()->utc()->format('Y-m-d\TH:i:s\Z') : null,
+            // Why it was cancelled, e.g. "Not paid in time" (null: not cancelled, or no reason kept).
+            'cancel_reason' => $registration->status === EventRegistration::STATUS_CANCELLED ? $registration->cancel_reason : null,
             'event' => PublicEvents::card($event, $active ? [(int) $event->id => $registration->status] : []),
         ];
     }

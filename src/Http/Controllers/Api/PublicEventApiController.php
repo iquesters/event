@@ -2,7 +2,6 @@
 
 namespace Iquesters\Event\Http\Controllers\Api;
 
-use Iquesters\Foundation\Support\PublicSite;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -13,9 +12,11 @@ use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
+use Iquesters\Event\Support\EventBooking;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventWords;
 use Iquesters\Event\Support\PublicEvents;
+use Iquesters\Foundation\Support\PublicSite;
 use Iquesters\Foundation\System\Http\ApiResponse;
 
 /**
@@ -82,6 +83,10 @@ class PublicEventApiController extends Controller
             return ApiResponse::notFound('Event not found.');
         }
 
+        // A booking whose time ran out is cancelled first: the page doesn't offer to pay it.
+        if ($viewer) {
+            app(EventBooking::class)->expireDue($event);
+        }
         $registration = $viewer ? EventRegistration::query()
             ->where('event_id', $event->id)
             ->where('user_id', $viewer->getAuthIdentifier())
@@ -115,6 +120,8 @@ class PublicEventApiController extends Controller
             'registration_status' => $registration?->status,
             // The viewer's registration (the app opens its pass, or Pay now, from it).
             'my_registration_uid' => $registration?->uid,
+            // Waiting to pay: its time to book (UTC; null: no time limit).
+            'my_pay_by' => $registration?->status === EventRegistration::STATUS_AWAITING_PAYMENT ? $registration->pay_by?->copy()->utc()->format('Y-m-d\TH:i:s\Z') : null,
             // Registering happens on the website for now (members' page, with ?register=1).
             'register_url' => PublicSite::route('events.show', ['uid' => $event->uid, 'register' => 1]),
         ], 'Event.');

@@ -2,24 +2,24 @@
 
 namespace Iquesters\Event\Support;
 
-use Iquesters\Foundation\Rules\MobileNumber;
-use Iquesters\Foundation\Support\Phone;
 use Illuminate\Contracts\Auth\Authenticatable;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Iquesters\Commerce\Models\Order;
 use Iquesters\Commerce\Models\OrderLine;
 use Iquesters\Commerce\Services\DiscountCodes;
 use Iquesters\Commerce\Services\OrderService;
 use Iquesters\Commerce\Support\OrderException;
-use Illuminate\Validation\ValidationException;
 use Iquesters\Event\Contracts\MembershipDetails;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Models\EventSessionReservation;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
+use Iquesters\Foundation\Rules\MobileNumber;
+use Iquesters\Foundation\Support\Phone;
 use Iquesters\Foundation\Support\UserModel;
 use Iquesters\Foundation\System\Traits\Loggable;
 
@@ -54,7 +54,7 @@ class EventPaidRegistrar
         // A ticket is chosen only when there is a choice; empty: picked by age and membership.
         $tickets = array_map(fn ($t) => (string) $t['product']->id, EventProducts::tickets($event, $admin));
         // A mobile number valid for the country code next to it (every country).
-        $phone = ['string', 'max:25', new MobileNumber()];
+        $phone = ['string', 'max:25', new MobileNumber];
         // The membership module's fields (e.g. school_level, school_year): kept here so
         // validate() passes them on; that module checks them (people()).
         $details = app()->bound(MembershipDetails::class) ? app(MembershipDetails::class) : null;
@@ -227,6 +227,8 @@ class EventPaidRegistrar
         if (! $admin && (! $user || ! EventAccess::mayRegister($user, $event))) {
             throw new \DomainException('Only members of '.$event->organisation?->name.' can register.');
         }
+        // Bookings whose time ran out go first: their seats and places are free for this one.
+        app(EventBooking::class)->expireDue($event);
         if (! $admin) {
             $this->refuseWhileWaiting($event, $user, $data['code'] ?? null);
         }
@@ -258,9 +260,13 @@ class EventPaidRegistrar
                     $where = $event->isHybrid() ? ' in person (you can still join online)' : '';
                     throw new \DomainException($left === 0 ? "No places are left{$where}." : ($left === 1 ? "Only 1 place is left{$where}." : "Only {$left} places are left{$where}."));
                 }
+                // The time to book (places limited): from their first seat, else from now. An admin's: none.
+                $payBy = $admin ? null : app(EventBooking::class)->deadline($event, $userId);
 
                 $values = [
                     'status' => EventRegistration::STATUS_AWAITING_PAYMENT,
+                    'pay_by' => null,
+                    'cancel_reason' => null,
                     'name' => $people[0]['name'],
                     'email' => $people[0]['email'],
                     'phone' => $people[0]['phone'],
@@ -314,7 +320,13 @@ class EventPaidRegistrar
                     'people' => self::kept($people),
                     'order_id' => $order->id,
                     'status' => self::statusFor($order->status) ?? EventRegistration::STATUS_AWAITING_PAYMENT,
+                    // Nothing to pay (a free pass): no time to pay either.
+                    'pay_by' => $order->status === Order::STATUS_AWAITING_PAYMENT ? $payBy : null,
                 ]);
+                // The order has the same time to pay: the pay page shows it, and refuses payment after it.
+                if ($payBy && $order->status === Order::STATUS_AWAITING_PAYMENT) {
+                    $this->orders->payBy($order, $payBy);
+                }
 
                 return $registration;
             });
@@ -338,10 +350,26 @@ class EventPaidRegistrar
     {
         $order = $registration->order;
 
+        // Until the payment details are sent (time to book on) or they go on to pay (off),
+        // and while the time to book runs.
         return $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT
-            && $order && $order->isChangeable()
+            && $order && EventBooking::open($order)
+            && ! ($registration->pay_by !== null && $registration->pay_by->isPast())
             // Full is fine: they may remove people (adding someone checks the places).
             && $registration->event && ! $registration->event->registrationClosedReason(ignoreFull: true);
+    }
+
+    /** Why the registrant can't change their registration now (mayChange() is false). */
+    public static function whyNotChange(EventRegistration $registration): string
+    {
+        $order = $registration->order;
+
+        return match (true) {
+            $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT && $registration->pay_by?->isPast() => 'Your time to book ran out, so this registration is cancelled and its seats are free again.',
+            $order && ! $order->isPaid() && ! EventBooking::open($order) => EventBooking::closedReason('changed'),
+            $order && $order->isPaid() => 'This registration is paid, so it can no longer be changed. Please contact the organisers.',
+            default => 'This registration can no longer be changed.',
+        };
     }
 
     /**
@@ -362,9 +390,7 @@ class EventPaidRegistrar
             throw new \DomainException('This isn\'t your registration.');
         }
         if (! self::mayChange($registration)) {
-            throw new \DomainException($registration->order?->paymentStarted()
-                ? 'You have gone on to pay, so this registration can no longer be changed. Please contact the organisers.'
-                : 'This registration can no longer be changed.');
+            throw new \DomainException(self::whyNotChange($registration));
         }
 
         $this->refuseWhileWaiting($event, $user, $data['code'] ?? null);
@@ -395,7 +421,11 @@ class EventPaidRegistrar
                 $items = $this->items($event, $registration, $people, false, $userId, self::donationAmount($event, $data), $mode);
                 // Seats: as chosen now, else each person keeps theirs (a new guest gets the best left).
                 $this->seating->take($event, $registration, $people, $userId);
-                $order = $this->orders->change($registration->order, $items, [
+                // Gone on to pay but sent nothing yet: open the order again for the change (a new amount to pay).
+                if ($registration->order->payment_started_at !== null) {
+                    $this->orders->unlockPayment($registration->order, $userId);
+                }
+                $order = $this->orders->change($registration->order->fresh(), $items, [
                     'by' => $userId,
                     'note' => self::peopleChange($before, $people),
                     // Not asked on the form (no codes any more): the order keeps its own.
@@ -477,9 +507,10 @@ class EventPaidRegistrar
         if ($order?->isPaid() && (float) $order->total > 0) {
             throw new \DomainException('This registration is paid. Please contact the organisers to cancel it.');
         }
-        // Gone on to pay: they may have paid by UPI already; the organisers cancel it if needed.
-        if (! $admin && $order && ! $order->isPaid() && $order->paymentStarted()) {
-            throw new \DomainException('You have gone on to pay, so this registration can\'t be cancelled here. Please contact the organisers.');
+        // Payment details sent (or, without a time to book, gone on to pay): they may have paid
+        // already, so the organisers cancel it if needed.
+        if (! $admin && $order && ! $order->isPaid() && ! EventBooking::open($order)) {
+            throw new \DomainException(EventBooking::closedReason('cancelled'));
         }
         DB::transaction(function () use ($registration, $order, $by, $reason) {
             // A free order stays paid (nothing to give back); an unpaid one is cancelled.
@@ -489,7 +520,11 @@ class EventPaidRegistrar
                 // A free pass goes back, for someone else.
                 $this->codes->release($order);
             }
-            $registration->update(['status' => EventRegistration::STATUS_CANCELLED]);
+            $registration->update([
+                'status' => EventRegistration::STATUS_CANCELLED,
+                'cancel_reason' => $reason !== null ? mb_substr($reason, 0, 120) : null,
+                'pay_by' => null,
+            ]);
         });
     }
 
@@ -502,7 +537,15 @@ class EventPaidRegistrar
         $status = self::statusFor($order->status);
         $registration = EventRegistration::query()->whereKey($order->ref_id)->first();
         if ($status && $registration && $registration->status !== $status) {
-            $registration->update(['status' => $status]);
+            $values = ['status' => $status];
+            // The organisers turned the payment down: a new time to pay (where there's a clock).
+            if ($status === EventRegistration::STATUS_AWAITING_PAYMENT && $registration->status === EventRegistration::STATUS_UNDER_REVIEW) {
+                $values['pay_by'] = app(EventBooking::class)->renewed($registration);
+                app(OrderService::class)->payBy($order, $values['pay_by']);
+            } elseif ($status !== EventRegistration::STATUS_AWAITING_PAYMENT) {
+                $values['pay_by'] = null;
+            }
+            $registration->update($values);
             // Paid and joining online: their link by email.
             if ($status === EventRegistration::STATUS_REGISTERED) {
                 EventNotifications::joinOnline($registration);

@@ -3,6 +3,7 @@
 namespace Iquesters\Event\Services;
 
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -11,6 +12,7 @@ use Iquesters\Event\Models\EventPlace;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Models\EventVenue;
 use Iquesters\Event\Models\EventVenueZone;
+use Iquesters\Event\Support\EventBooking;
 use Iquesters\Event\Support\EventFeatures;
 use Iquesters\Event\Support\EventProducts;
 use Iquesters\Event\Support\EventWords;
@@ -40,7 +42,7 @@ class EventSeating
 {
     use Loggable;
 
-    /** How long chosen seats are kept for someone registering. */
+    /** How long chosen seats are kept for someone registering, when there's no time to book (EventBooking). */
     public const HOLD_MINUTES = 10;
 
     private static ?bool $installed = null;
@@ -151,7 +153,7 @@ class EventSeating
     {
         return [
             'venue' => ['name' => $venue->name, 'address' => $venue->address, 'city' => $venue->city],
-            'hold_minutes' => self::HOLD_MINUTES,
+            'hold_minutes' => EventBooking::holdMinutes(),
             'arrangements' => EventVenues::arrangements($venue),
             // Each arrangement's stage, when placed: arrangement => stage.
             'stages' => collect(EventVenues::arrangements($venue))->mapWithKeys(fn (string $a) => [$a => $venue->stage($a)])->filter()->all(),
@@ -194,6 +196,8 @@ class EventSeating
      */
     public function map(Event $event, ?int $viewerId = null, bool $names = false): array
     {
+        // Bookings whose time ran out let their seats go first, so they show free.
+        app(EventBooking::class)->expireDue($event);
         $tickets = collect(EventProducts::tickets($event))->reject(fn ($t) => $t['bundle']);
         $taken = $this->takenPlaces($event)->groupBy('zone_id');
 
@@ -201,7 +205,7 @@ class EventSeating
 
         return [
             'venue' => $event->seatingVenue ? ['name' => $event->seatingVenue->name, 'address' => $event->seatingVenue->address, 'city' => $event->seatingVenue->city] : null,
-            'hold_minutes' => self::HOLD_MINUTES,
+            'hold_minutes' => EventBooking::holdMinutes(),
             'arrangement' => $zones->first()?->arrangementName(),
             'stage' => $this->stageOf($event->seatingVenue, $zones->first()?->arrangementName()),
             'categories' => $this->categoriesOf($zones, $tickets),
@@ -253,7 +257,7 @@ class EventSeating
      * The time runs from the first seat chosen, as on ticket sites: changing or adding
      * seats while some are still kept keeps that time (the clock doesn't start again).
      * Only when none are kept (the first choice, or after the time ran out) does a
-     * new HOLD_MINUTES start.
+     * new time start (the time to book, EventBooking).
      *
      * @param  string[]  $keys
      * @return array{held: string[], taken: string[], until: ?string}
@@ -262,13 +266,15 @@ class EventSeating
     {
         // An open zone's key comes once for each place there.
         $keys = array_values(array_filter(array_map('strval', $keys)));
+        // Bookings whose time ran out let their seats go first.
+        app(EventBooking::class)->expireDue($event);
 
         $result = DB::transaction(function () use ($event, $userId, $keys) {
             Event::query()->whereKey($event->id)->lockForUpdate()->value('id');
             $this->dropStaleHolds($event);
             $mine = EventPlace::query()->where('event_id', $event->id)->whereNull('registration_id')->where('held_by', $userId);
             $kept = (clone $mine)->where('held_until', '>', now())->min('held_until');
-            $until = $kept ? \Illuminate\Support\Carbon::parse($kept) : now()->addMinutes(self::HOLD_MINUTES);
+            $until = $kept ? Carbon::parse($kept) : now()->addMinutes(EventBooking::holdMinutes());
             $mine->delete();
 
             // Changing a registration: its seats are still the person's (kept with it, not

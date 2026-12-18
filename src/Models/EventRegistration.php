@@ -6,8 +6,9 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Str;
 use Iquesters\Commerce\Models\Order;
-use Iquesters\Foundation\Support\UserModel;
+use Iquesters\Event\Services\EventSeating;
 use Iquesters\Foundation\Support\Uid;
+use Iquesters\Foundation\Support\UserModel;
 
 /** A person's registration for an event (one per person per event). */
 class EventRegistration extends Model
@@ -74,6 +75,9 @@ class EventRegistration extends Model
         'event_id',
         'user_id',
         'status',
+        // The time to book: payment details not sent by then, it's cancelled (EventBooking).
+        'pay_by',
+        'cancel_reason',
         'guests',
         'note',
         'checked_in_at',
@@ -112,6 +116,7 @@ class EventRegistration extends Model
         'days' => 'array',
         'terms_accepted_at' => 'datetime',
         'checked_in_at' => 'datetime',
+        'pay_by' => 'datetime',
     ];
 
     protected static function booted(): void
@@ -122,7 +127,7 @@ class EventRegistration extends Model
         // Cancelled: its seats are free for others.
         static::updated(function (self $registration) {
             if ($registration->wasChanged('status') && $registration->status === self::STATUS_CANCELLED) {
-                \Iquesters\Event\Services\EventSeating::releaseAll([(int) $registration->id]);
+                EventSeating::releaseAll([(int) $registration->id]);
                 // Schedule: the seats it reserved at sessions too.
                 EventSessionReservation::query()->where('registration_id', $registration->id)->delete();
             }

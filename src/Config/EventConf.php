@@ -50,6 +50,15 @@ class EventConf extends BaseConf
      */
     protected bool $require_maps_link;
 
+    /**
+     * The time to book, in minutes, where places are limited (seats to choose or a places
+     * limit): from the first seat chosen (or, with no seats, the details saved) until the
+     * payment details are sent. Not sent by then: the registration is cancelled ("Not paid in
+     * time") and its seats and places are free again. 0: no time limit, as before (seats
+     * chosen are kept 10 minutes while registering, an unpaid registration keeps them).
+     */
+    protected int $booking_minutes;
+
     protected function prepareDefault(BaseConf $default_values)
     {
         $default_values->event_types = 'Meet-up,Reunion,Seminar,Workshop,Sports,Cultural,Fundraiser,Other';
@@ -62,6 +71,8 @@ class EventConf extends BaseConf
         // Off as before; an app turns them on (Shoz does).
         $default_values->require_end_time = false;
         $default_values->require_maps_link = false;
+        // Off as before; an app sets its time (Shoz: 25 minutes).
+        $default_values->booking_minutes = 0;
     }
 
     protected function rules(): array
@@ -76,6 +87,7 @@ class EventConf extends BaseConf
             'mobile_label' => 'string|min:2|max:40',
             'require_end_time' => 'boolean',
             'require_maps_link' => 'boolean',
+            'booking_minutes' => 'integer|min:0|max:240',
         ];
     }
 

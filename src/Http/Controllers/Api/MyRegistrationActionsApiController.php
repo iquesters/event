@@ -10,7 +10,9 @@ use Illuminate\Validation\ValidationException;
 use Iquesters\Commerce\Support\OrderException;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Support\EventAccess;
+use Iquesters\Event\Support\EventBooking;
 use Iquesters\Event\Support\EventFeedback;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventPaidRegistrar;
@@ -67,7 +69,7 @@ class MyRegistrationActionsApiController extends Controller
     {
         [$event, $registration] = $this->registration($request, $uid);
         if (! $registration || ! $event->is_paid || ! EventPaidRegistrar::mayChange($registration)) {
-            return ApiResponse::validationError([], 'This registration can no longer be changed here.');
+            return ApiResponse::validationError([], $registration && $event->is_paid ? EventPaidRegistrar::whyNotChange($registration) : 'This registration can no longer be changed here.');
         }
         // The form follows what's on sale now (as the website's page does).
         EventForms::syncPaid($event);
@@ -78,7 +80,7 @@ class MyRegistrationActionsApiController extends Controller
             'values' => is_array($registration->people) ? EventRegistrationEditor::changeFormData($registration) : [],
             // Venue and seating: the seats come first, as when registering (the seat map shows
             // this registration's seats as theirs, already chosen).
-            'seating' => app(\Iquesters\Event\Services\EventSeating::class)->isOn($event),
+            'seating' => app(EventSeating::class)->isOn($event),
         ], 'Change who comes.');
     }
 
@@ -86,7 +88,7 @@ class MyRegistrationActionsApiController extends Controller
     {
         [$event, $registration] = $this->registration($request, $uid);
         if (! $registration || ! $event->is_paid || ! EventPaidRegistrar::mayChange($registration)) {
-            return ApiResponse::validationError([], 'This registration can no longer be changed here.');
+            return ApiResponse::validationError([], $registration && $event->is_paid ? EventPaidRegistrar::whyNotChange($registration) : 'This registration can no longer be changed here.');
         }
         $rules = EventPaidRegistrar::rules($event);
         $rules['accept_terms'] = ['nullable']; // agreed when registering
@@ -113,6 +115,8 @@ class MyRegistrationActionsApiController extends Controller
             'status' => $registration->status,
             'order_uid' => $order?->uid,
             'to_pay' => $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT,
+            // The time to book carries on (a change doesn't start it again).
+            'pay_by' => $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT ? $registration->pay_by?->copy()->utc()->format('Y-m-d\TH:i:s\Z') : null,
             'message' => $message,
         ], $message);
     }
@@ -195,7 +199,8 @@ class MyRegistrationActionsApiController extends Controller
             $registration->event->isPast() => 'The event is over.',
             $registration->event->status === Event::STATUS_CANCELLED => 'The event is cancelled.',
             $order && $order->isPaid() && (float) $order->total > 0 => 'This registration is paid. Please contact the organisers to cancel it.',
-            default => 'You have gone on to pay, so this registration can\'t be cancelled here. Please contact the organisers.',
+            ! $registration->isActive() => 'This registration is already cancelled.',
+            default => EventBooking::closedReason('cancelled'),
         };
     }
 

@@ -130,9 +130,10 @@ Route::middleware('web')->group(function () use ($ulid) {
             Route::get('/{uid}/feedback/poster', [EventFeedbackManageController::class, 'poster'])->where('uid', $ulid)->name('feedback.poster');
         });
 
-        // Members: their organisations' events (checked in the controller).
+        // Members: their organisations' events. The list checks the public_pages setting itself:
+        // off, an organiser goes to their events here (Manage events), anyone else to the public site.
+        Route::get('events', [EventController::class, 'index'])->name('events.index');
         Route::prefix('events')->name('events.')->middleware('public.pages:event')->group(function () use ($ulid) {
-            Route::get('/', [EventController::class, 'index'])->name('index');
             Route::get('/{uid}', [EventController::class, 'show'])->where('uid', $ulid)->name('show');
             Route::post('/{uid}/register', [EventController::class, 'register'])->where('uid', $ulid)->name('register');
             // Paid events: the registration with guests and meals; then the pay page.

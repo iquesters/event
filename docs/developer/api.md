@@ -34,6 +34,8 @@ A registration:
   "pass_code": "01M9…",              // what the pass's QR holds; only once confirmed (null while waiting to pay, or cancelled)
   "order_uid": "01M9…",              // paid registrations: pay or see it, /api/payment/v1/me/payments/{order_uid}
   "to_pay": false,
+  "pay_by": null,                    // waiting to pay: the time to book (UTC), a countdown; not paid by then, it's cancelled
+  "cancel_reason": null,             // cancelled: why, e.g. "Not paid in time"
   "event": { "uid": "…", "title": "…", "starts_at": "…", "where_label": "…", "colors": { "from": "…", "to": "…" }, … }
 }
 ```
@@ -86,6 +88,7 @@ With a session or Bearer token, every event card (lists and one event) says wher
 | `registration_status` | `registered` (confirmed), `awaiting_payment`, `payment_under_review`, or `null` |
 | `to_pay` | `true` while it waits to pay: show **Pay now**, not "You're going" |
 | `my_registration_uid` | one event only: the viewer's registration (its pass, or Pay now, through `/me/registrations/{uid}`) |
+| `my_pay_by` | one event only, while it waits to pay: the time to book (UTC; `null`: no time limit). Show a countdown; not paid by then, it's cancelled |
 
 ## The registrant's own actions (sign-in needed)
 
@@ -93,7 +96,7 @@ With a session or Bearer token, every event card (lists and one event) says wher
 
 | | |
 |---|---|
-| `POST /me/events/{uid}/cancel` | Cancel (not once paid, or gone on to pay: the reason comes back as a 422). |
-| `GET` / `POST /me/events/{uid}/change` | Paid, before going on to pay: the registration form again, filled in (no Terms); the change keeps the order and its number at today's prices. The `GET` says `seating` (the app shows the seats step first, the registration's seats already chosen). Answers `{uid, status, order_uid, to_pay, message}`. |
+| `POST /me/events/{uid}/cancel` | Cancel, unpaid: with the time to book on, until payment details are sent (also after *Continue to payment*); off, until they go on to pay. Not once paid or being checked: the reason comes back as a 422. |
+| `GET` / `POST /me/events/{uid}/change` | Paid, until payment details are sent and within the time to book (setting off: until they go on to pay): the registration form again, filled in (no Terms); the change keeps the order and its number at today's prices, and opens it again if they had gone on to pay. The `GET` says `seating` (the app shows the seats step first, the registration's seats already chosen). Answers `{uid, status, order_uid, to_pay, pay_by, message}`; the time to book carries on. |
 | `GET` / `PUT /me/events/{uid}/details` | Correct names, mobiles, meals… until registration closes (people can't be added or removed here). |
 | `GET` / `POST /me/events/{uid}/feedback` | `{open, reason, form}`; send `q{question id}` answers (and `anonymous` when the event allows it). |

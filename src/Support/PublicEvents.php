@@ -441,9 +441,15 @@ class PublicEvents
     private static function logoUrl(object $organisation): ?string
     {
         $profile = 'Iquesters\Organisation\Support\OrganisationProfile';
+        if (! class_exists($profile) || ! Route::has('organisations.logo')) {
+            return null;
+        }
+        // Versioned, so a changed logo shows at once (organisation modules that have logoUrl()).
+        if (method_exists($profile, 'logoUrl')) {
+            return $profile::logoUrl($organisation);
+        }
 
-        return class_exists($profile) && $organisation->getMetaValue($profile::LOGO) && Route::has('organisations.logo')
-            ? route('organisations.logo', $organisation->uid) : null;
+        return $organisation->getMetaValue($profile::LOGO) ? route('organisations.logo', $organisation->uid) : null;
     }
 
     private static function escapeLike(string $value): string

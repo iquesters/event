@@ -3,6 +3,7 @@
 namespace Iquesters\Event\Http\Controllers;
 
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Route;
@@ -13,11 +14,13 @@ use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Support\EventAccess;
+use Iquesters\Event\Support\EventBooking;
 use Iquesters\Event\Support\EventFeedback;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventRegistrar;
 use Iquesters\Event\Support\EventRegistrationEditor;
+use Iquesters\Foundation\Support\PublicSite;
 use Iquesters\Organisation\Support\OrganisationAccess;
 use Iquesters\Organisation\Support\OrganisationContext;
 
@@ -29,9 +32,20 @@ class EventController extends Controller
 {
     public function __construct(private EventRegistrar $registrar, private OrganisationContext $context, private EventFeedback $feedback, private EventPaidRegistrar $paid) {}
 
-    public function index(Request $request): View
+    public function index(Request $request): View|RedirectResponse
     {
         $user = $request->user();
+        // Attendee pages on the public site (public_pages off, e.g. host.shoz.in): an organiser
+        // (also a member somewhere) is here to run events, so Manage events; anyone else goes to
+        // the public site, as the other attendee pages do.
+        if (! PublicSite::pagesOn('event')) {
+            if (EventAccess::canManage($user)) {
+                return redirect()->route('events.manage.index');
+            }
+            abort_unless(PublicSite::isElsewhere(), 404);
+
+            return redirect()->away(PublicSite::url($request->getRequestUri()));
+        }
         // The organisation they work in (header switcher), else all of theirs.
         $organisationIds = $this->context->id($user)
             ? [$this->context->id($user)]
@@ -62,6 +76,10 @@ class EventController extends Controller
     {
         $event = $this->find($request, $uid);
         $user = $request->user();
+        // A booking whose time ran out is cancelled first: the page doesn't offer to pay it.
+        if ($user) {
+            app(EventBooking::class)->expireDue($event);
+        }
         $registration = $this->registrar->registrationOf($user, $event);
         // Before going on to pay, they may still change who comes.
         $mayChange = $registration && $event->is_paid && EventPaidRegistrar::mayChange($registration->setRelation('event', $event));
@@ -104,16 +122,18 @@ class EventController extends Controller
             // Correcting their details (names, mobiles, meals…), until registration closes.
             'editFormId' => $mayEdit ? EventRegistrationEditor::slug($event) : null,
             'editFormData' => $registration && is_array($registration->people) ? EventRegistrationEditor::formData($registration) : null,
-            // Change who comes (the same order, at today's prices), until they go on to pay.
+            // Change who comes (the same order, at today's prices), until the payment details are sent.
             'changeFormId' => $mayChange ? EventForms::paidChangeSlug($event) : null,
             'changeFormData' => $mayChange && is_array($registration->people) ? EventRegistrationEditor::changeFormData($registration) : null,
-            // Gone on to pay: they can't cancel here (they may have paid by UPI already).
-            'mayCancel' => ! ($registration?->order && ! $registration->order->isPaid() && $registration->order->paymentStarted()),
+            // Payment details sent: they can't cancel here (the organisers check them first).
+            'mayCancel' => ! ($registration?->order && ! $registration->order->isPaid() && ! EventBooking::open($registration->order)),
+            // The time to book: when it runs out, payment details not sent (null: no time).
+            'payBy' => $registration?->status === EventRegistration::STATUS_AWAITING_PAYMENT ? $registration->pay_by : null,
             'mayRegister' => EventAccess::mayRegister($user, $event),
             'canManage' => EventAccess::canManageEvent($user, $event),
             // In person and online: the link only for those joining online once confirmed (and the organisers).
             'showOnlineLink' => ! $event->isHybrid() || EventAccess::canManageEvent($user, $event)
-                || ($registration && $registration->status === \Iquesters\Event\Models\EventRegistration::STATUS_REGISTERED && $registration->setRelation('event', $event)->anyOnline()),
+                || ($registration && $registration->status === EventRegistration::STATUS_REGISTERED && $registration->setRelation('event', $event)->anyOnline()),
             'feedbackClosed' => $this->feedback->closedReason($user, $event),
             'rating' => $event->isPast() ? $this->feedback->summary($event) : null,
         ]);

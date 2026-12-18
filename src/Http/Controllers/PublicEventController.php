@@ -46,7 +46,7 @@ class PublicEventController extends Controller
             'interestedWord' => \Iquesters\Event\Support\EventWords::interested(),
             // The organiser: its logo, and its public page when switched on.
             'logoUrl' => $organisation && class_exists($profile) && $organisation->getMetaValue($profile::LOGO) && Route::has('organisations.logo')
-                ? route('organisations.logo', $organisation->uid) : null,
+                ? (method_exists($profile, 'logoUrl') ? $profile::logoUrl($organisation) : route('organisations.logo', $organisation->uid)) : null,
             'organisationUrl' => $organisation && class_exists($profile) && $profile::isPublic($organisation) && Route::has('organisations.public')
                 ? route('organisations.public', $organisation->uid) : null,
             'membershipUrl' => Route::has('community.membership') ? route('community.membership', ['organisation' => $organisation?->uid]) : null,

@@ -14,6 +14,9 @@ ConfProvider::from(Module::EVENT)->types();
 | `event_types` | `Meet-up,Reunion,Seminar,Workshop,Sports,Cultural,Fundraiser,Other` | Types to choose from (comma-separated) |
 | `public_events` | `true` | Whether an event can be public (a page anyone can open, `/e/{slug}`) |
 | `mobile_label` | `Mobile (WhatsApp)` | The mobile number's label on the registration forms, the same for the person registering and their guests (e.g. `Mobile`) |
+| `booking_minutes` | `0` | **The time to book**, in minutes (0: no limit, as before; at most 240). One clock from the first seat chosen (or, without seats, the details saved) through the payment, only where places are limited (seating or a places limit). Payment details not sent by then: the registration and its order are cancelled ("Not paid in time"), the seats and places go to others. Seats are kept while choosing for this long too (0: 10 minutes). On, people may change or cancel until they send payment details (off: until *Continue to payment*). Shoz: 25 |
+
+**The time to book needs the scheduler** (`php artisan schedule:work`, or cron running `schedule:run` every minute): `event:expire-bookings` runs every minute. Opening the seat map, the event page or My events also cancels the ones that ran out, so seats come back even without it.
 
 ## Access
 

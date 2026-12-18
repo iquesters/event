@@ -116,6 +116,26 @@ class EventTest extends TestCase
         $this->actingAs($this->memberOf($mine))->get('/events/manage')->assertForbidden();
     }
 
+    public function test_with_attendee_pages_on_the_public_site_an_organiser_opens_their_events_here(): void
+    {
+        // As host.shoz.in: the attendee pages are on another site.
+        \Iquesters\Foundation\Support\ConfProvider::from(\Iquesters\Foundation\Enums\Module::FOUNDATION)->update(['public_site_url' => 'https://public.example.test']);
+        \Iquesters\Foundation\Support\ConfProvider::from(\Iquesters\Event\Enums\Module::EVENT)->update(['public_pages' => false]);
+        $alpha = $this->makeOrganisation('Alpha');
+        $beta = $this->makeOrganisation('Beta');
+
+        // Admin of Alpha and a member of Beta: Events (the members' list) opens Manage events here.
+        $organiser = $this->memberOf($alpha, 'admin');
+        \Iquesters\Organisation\Support\OrganisationRoles::join($organiser, $beta, 'member');
+        $this->actingAs($organiser)->get('/events')->assertRedirect(route('events.manage.index'));
+
+        // Only a member: the public site, as before.
+        $this->actingAs($this->memberOf($beta))->get('/events?when=past')->assertRedirect('https://public.example.test/events?when=past');
+        // Other attendee pages still go there.
+        $event = $this->makeEvent($beta);
+        $this->actingAs($organiser)->get('/events/'.$event->uid)->assertRedirect('https://public.example.test/events/'.$event->uid);
+    }
+
     public function test_members_see_published_events_and_register(): void
     {
         $organisation = $this->makeOrganisation();

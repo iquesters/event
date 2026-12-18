@@ -5,6 +5,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (18 Dec, QA)
+- **Events on the host for organisers:** with the attendee pages on the public site (`public_pages` off, host.shoz.in), *Events* sent everyone to the public site, also an organiser who is a member of another organisation. Someone who can manage events now goes to *Manage events*; others still go to the public site. The other attendee pages are unchanged.
+- **The organiser's logo** on the event page and in the public API is the versioned address (`OrganisationProfile::logoUrl()`, when the organisation module has it), so a changed logo shows at once.
+
+### Fixed (17 Dec): a booking left unpaid kept its seats for ever
+- **The time to book** (setting `booking_minutes`, 0 = off as before; a super admin sets it, Shoz 25): one clock from the first seat chosen (without seats, the details saved) through the payment, only where places are limited (seating or a places limit). Payment details not sent by then: the registration and its order are cancelled (`cancel_reason` *Not paid in time*), the seats and places go to others, and the order can't be paid late (commerce `pay_by`). Payment details sent in time stop the clock; a payment turned down gives a new time. New command `event:expire-bookings`, scheduled every minute (needs the scheduler); the seat map, the event page and My events also cancel the ones that ran out. Run `php artisan migrate` (`event_registrations.pay_by`, `cancel_reason`).
+- **Seats are kept while choosing for the time to book** (was always 10 minutes; still 10 with the setting off), and the clock carries on from the first seat: registering after it ran out asks to choose the seats again.
+- **With the time to book on: change and cancel until the payment details are sent**, also after *Continue to payment* (the order opens again with the new total). Was: neither once they had gone on to pay, so an unpaid booking couldn't be let go. Once the details are sent, the reason says to contact the organisers. Off (sites that don't set it): as before, fixed at *Continue to payment* (`EventBooking::open()`).
+- **A payment turned down runs out too:** the new time to pay it gets is kept (the registration and the order), and not paid again by then it's cancelled like any other.
+- **The countdown** on the event page (web), and `pay_by` / `my_pay_by` / `cancel_reason` in the API (My events, the registration, the event, register and change answers).
+
 ### Fixed (16-17 Dec, host testing)
 - **Editing a venue no longer deletes its blocks.** Saving the venue form removed every zone (Eloquent's `Collection::except()` compares model ids, not the uids the form sends), then "updated" the deleted rows; with seats taken at an event it refused instead. Now only blocks taken out of the form go (`EventVenues::save`; test in `EventVenueLayoutTest`).
 - **Past paid events show their price** on cards ("₹600", not "Paid"): with no ticket on sale any more, the prices the tickets had (`PublicEvents`).
