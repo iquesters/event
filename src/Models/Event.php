@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Iquesters\Organisation\Models\Organisation;
+use Iquesters\Foundation\Support\Uid;
 
 /**
  * An event of an organisation.
@@ -66,6 +67,7 @@ class Event extends Model
         'ends_at',
         'venue',
         'address',
+        'city',
         'online_url',
         'visibility',
         'status',
@@ -77,6 +79,10 @@ class Event extends Model
         'feedback_anonymous',
         'is_paid',
         'paid_settings',
+        'features',
+        'ask_days',
+        'venue_id',
+        'venue_arrangement',
         'created_by',
         'updated_by',
     ];
@@ -95,6 +101,12 @@ class Event extends Model
         'capacity' => 'integer',
         'is_paid' => 'boolean',
         'paid_settings' => 'array',
+        // The feature packs switched on (Support\EventFeatures); null = Core only.
+        'features' => 'array',
+        // Screens: the screen's settings (Support\EventScreens).
+        'screen' => 'array',
+        // Schedule: the registration form asks "Which days will you come?".
+        'ask_days' => 'boolean',
     ];
 
     /** The page's colour when none is chosen. */
@@ -262,7 +274,7 @@ class Event extends Model
     protected static function booted(): void
     {
         static::creating(function (self $event) {
-            $event->uid ??= (string) Str::ulid();
+            $event->uid ??= Uid::make();
             $event->slug ??= self::uniqueSlug($event->title);
         });
     }
@@ -283,9 +295,33 @@ class Event extends Model
         return $this->belongsTo(Organisation::class);
     }
 
+    /** The saved venue people choose seats at (pack Venue and seating). */
+    public function seatingVenue(): BelongsTo
+    {
+        return $this->belongsTo(EventVenue::class, 'venue_id');
+    }
+
     public function registrations(): HasMany
     {
         return $this->hasMany(EventRegistration::class);
+    }
+
+    /** Schedule: its days, first first. */
+    public function days(): HasMany
+    {
+        return $this->hasMany(EventDay::class)->orderBy('date');
+    }
+
+    /** Schedule: its rooms, in their order. */
+    public function rooms(): HasMany
+    {
+        return $this->hasMany(EventRoom::class)->orderBy('sort')->orderBy('id');
+    }
+
+    /** Schedule: its sessions, in time order. */
+    public function sessions(): HasMany
+    {
+        return $this->hasMany(EventSession::class)->orderBy('starts_at')->orderBy('id');
     }
 
     public function feedbackQuestions(): HasMany
@@ -367,7 +403,13 @@ class Event extends Model
 
     public function isPast(): bool
     {
-        return ($this->ends_at ?? $this->starts_at->copy()->endOfDay())->isPast();
+        return $this->overAt()->isPast();
+    }
+
+    /** When it is over (UTC): its end, else the end of the day it starts. */
+    public function overAt(): \Carbon\Carbon
+    {
+        return $this->ends_at ?? $this->starts_at->copy()->endOfDay();
     }
 
     public function isPublic(): bool

@@ -1,0 +1,113 @@
+<?php
+
+namespace Iquesters\Event\Tests\Feature;
+
+use Iquesters\Commerce\Models\Order;
+use Iquesters\Commerce\Models\Product;
+use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Support\EventForms;
+use Iquesters\Event\Tests\TestCase;
+use Iquesters\Organisation\Models\Organisation;
+
+/** A ticket that is cheaper for a while: the price goes back by itself. */
+class EarlyBirdTicketTest extends TestCase
+{
+    private Organisation $club;
+
+    private $admin;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->club = $this->makeOrganisation('Alpha Club');
+        $this->admin = $this->memberOf($this->club, 'admin');
+    }
+
+    private function save(array $ticket, ?Event $event = null)
+    {
+        return $this->actingAs($this->admin)->json($event ? 'PUT' : 'POST', '/events/manage'.($event ? '/'.$event->uid : ''), [
+            'organisation_id' => $this->club->id, 'title' => 'Annual Meet', 'status' => 'published', 'visibility' => 'public',
+            'starts_at' => now()->addMonth()->setTime(10, 0)->format('Y-m-d\TH:i'), 'venue' => 'Hall', 'registration_open' => true, 'is_paid' => true,
+            'tickets' => [$ticket + ['name' => 'Standard', 'price' => 600, 'for' => 'everyone']],
+        ]);
+    }
+
+    private function people(int $guests): array
+    {
+        return ['name' => 'Rahul Sen', 'phone' => '9800000001', 'email' => 'rahul@example.test', 'gender' => 'male', 'meal' => 'veg', 'accept_terms' => true,
+            'guests' => array_map(fn ($i) => ['name' => 'Guest '.chr(65 + $i), 'relation' => array_key_first(EventRegistration::RELATIONS), 'gender' => 'female', 'age_group' => 'adult', 'meal' => 'veg'], $guests ? range(0, $guests - 1) : [])];
+    }
+
+    public function test_the_early_bird_price_ends_by_itself(): void
+    {
+        $until = now()->addDays(10)->setTime(18, 0);
+        $this->save(['early_bird' => true, 'early_price' => 500, 'early_until' => $until->format('Y-m-d\TH:i')])->assertCreated();
+        $event = Event::query()->sole();
+
+        // The form shows it again as it was saved.
+        $record = $this->getJson('/events/manage/data/'.$event->uid)->assertOk();
+        $row = $record->json('response_schema.data.tickets.0') ?? $record->json('data.tickets.0');
+        $this->assertSame([true, 500, $until->format('Y-m-d\TH:i'), null], [$row['early_bird'], (int) $row['early_price'], $row['early_until'], $row['early_first']]);
+
+        // Everywhere at ₹500: the list, the event, the form's total.
+        $api = '/api/event/v1/public/events/'.$event->uid;
+        $data = $this->getJson($api)->assertOk()->json('response_schema.data') ?? $this->getJson($api)->json('data');
+        $this->assertSame('₹500', $data['price_label']);
+        $this->assertSame([500, 600], [(int) $data['tickets'][0]['price'], (int) $data['tickets'][0]['regular_price']]);
+        $this->assertStringContainsString('then ₹600', $data['tickets'][0]['price_note']);
+        $member = $this->makeUser();
+        $quote = app(\Iquesters\Event\Support\EventPaidRegistrar::class)->quote($event, $this->people(1), $member);
+        $this->assertSame([1000.0, 'Standard · Early bird'], [$quote['total'], $quote['lines'][0]['ticket']]);
+
+        $this->actingAs($member)->postJson('/events/'.$event->uid.'/pay-register', $this->people(1))->assertOk();
+        $order = Order::query()->sole();
+        $this->assertSame(['1200.00', '200.00', '1000.00'], [$order->subtotal, $order->discount_total, $order->total]);
+        $this->actingAs($this->makeUser())->get('/events/'.$event->uid)->assertOk()->assertSee('Early bird until');
+
+        // Over: ₹600 for the next ones; the order made before keeps its price.
+        $this->travelTo($until->copy()->addMinute());
+        $this->assertSame(600.0, app(\Iquesters\Event\Support\EventPaidRegistrar::class)->quote($event->fresh(), $this->people(0), $this->makeUser())['total']);
+        $this->assertSame('1000.00', $order->fresh()->total);
+        $data = $this->getJson($api)->json('response_schema.data') ?? $this->getJson($api)->json('data');
+        $this->assertSame(['₹600', null], [$data['price_label'], $data['tickets'][0]['price_note']]);
+    }
+
+    public function test_the_early_bird_price_is_for_the_first_so_many(): void
+    {
+        $this->save(['early_bird' => true, 'early_price' => 500, 'early_first' => 3])->assertCreated();
+        $event = Event::query()->sole();
+
+        // Five people: three at ₹500, two at ₹600.
+        $quote = app(\Iquesters\Event\Support\EventPaidRegistrar::class)->quote($event, $this->people(4), $this->makeUser());
+        $this->assertSame([500.0, 500.0, 500.0, 600.0, 600.0], array_column($quote['lines'], 'price'));
+        $first = $this->makeUser();
+        $this->actingAs($first)->postJson('/events/'.$event->uid.'/pay-register', $this->people(1))->assertOk();
+        $second = $this->makeUser();
+        $this->actingAs($second)->postJson('/events/'.$event->uid.'/pay-register', $this->people(1))->assertOk();
+        $this->assertSame(['1000.00', '1100.00'], Order::query()->orderBy('id')->pluck('total')->all());
+
+        // One goes: their early-bird places are free again.
+        $this->actingAs($first)->postJson('/events/'.$event->uid.'/cancel-registration');
+        $this->assertNotNull(EventRegistration::query()->where('user_id', $first->id)->first());
+    }
+
+    public function test_what_is_wrong_with_an_early_bird_is_said(): void
+    {
+        $this->save(['early_bird' => true])->assertStatus(422)->assertJsonValidationErrors(['tickets.0.early_price', 'tickets.0.early_until']);
+        $this->save(['early_bird' => true, 'early_price' => 600, 'early_first' => 5])->assertStatus(422)->assertJsonValidationErrors('tickets.0.early_price');
+
+        // Unticked: what is filled in below it doesn't count.
+        $this->save(['early_bird' => false, 'early_price' => 900])->assertCreated();
+        $event = Event::query()->sole();
+        $this->assertNull(Product::query()->sole()->price_phases);
+
+        // Added later, then taken off.
+        $id = $event->paid_settings['tickets'][0]['product_id'];
+        $this->save(['product_id' => $id, 'early_bird' => true, 'early_price' => 450, 'early_first' => 10], $event)->assertOk();
+        $this->assertSame(450.0, Product::query()->sole()->priceNow());
+        $this->assertStringContainsString('₹450 (early bird)', json_encode(EventForms::paidRegistration($event->fresh(), false), JSON_UNESCAPED_UNICODE));
+        $this->save(['product_id' => $id], $event)->assertOk();
+        $this->assertSame(600.0, Product::query()->sole()->priceNow());
+    }
+}

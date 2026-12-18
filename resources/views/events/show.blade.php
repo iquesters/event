@@ -17,6 +17,8 @@
     <div class="row g-3">
         <div class="col-12 col-lg-8">
             @include('event::partials.details', ['event' => $event, 'showOnlineLink' => $showOnlineLink ?? true])
+            {{-- Schedule: the days and sessions; reserve a seat, change the days they come. --}}
+            @include('event::partials.schedule', ['event' => $event, 'schedule' => $schedule ?? null, 'interactive' => true])
         </div>
 
         {{-- Registration --}}
@@ -34,7 +36,8 @@
                             {{-- The tickets people pick (made on the event, priced in commerce). --}}
                             @foreach ($prices as $ticket)
                                 <li class="py-1">
-                                    <div class="d-flex justify-content-between gap-2"><span>{{ $ticket['name'] }}</span><span class="fw-semibold text-nowrap">{{ $ticket['price'] > 0 ? $money($ticket['price']) : 'Free' }}</span></div>
+                                    <div class="d-flex justify-content-between gap-2"><span>{{ $ticket['name'] }}</span><span class="fw-semibold text-nowrap">@if ($ticket['price'] < $ticket['regular_price'])<s class="fw-normal text-muted">{{ $money($ticket['regular_price']) }}</s> @endif{{ $ticket['price'] > 0 ? $money($ticket['price']) : 'Free' }}</span></div>
+                                    @if ($ticket['price_note'])<div class="text-success-emphasis"><i class="fas fa-fw fa-tag"></i> {{ $ticket['price_note'] }}</div>@endif
                                     @if ($ticket['left'] !== null)<div class="fw-semibold {{ $ticket['left'] === 0 ? 'text-danger' : 'text-muted' }}">{{ $ticket['left'] === 0 ? 'Sold out' : $ticket['left'].' left' }}</div>@endif
                                     @if ($ticket['includes'])<div class="text-muted">Includes {{ $ticket['includes'] }}</div>@endif
                                     @include('event::partials.ticket-membership', ['ticket' => $ticket, 'event' => $event, 'money' => $money])
@@ -55,12 +58,30 @@
                             @endif
                             @if ($registration->guests) · {{ 1 + $registration->guests }} people @endif
                             @if ($registration->attendLabel()) · {{ $registration->attendLabel() }} @endif
+                            {{-- Venue and seating: their seats and entrance. --}}
+                            @if (! empty($seats))<div class="mt-1"><i class="fas fa-fw fa-chair"></i> {{ count($seats) > 1 ? 'Your seats' : 'Your seat' }}: {{ implode(', ', $seats) }}</div>@endif
                             {{-- Joining online and confirmed: their link. --}}
                             @if ($registration->status === $R::STATUS_REGISTERED && $event->isHybrid() && $registration->anyOnline() && $event->online_url)
                                 <div class="mt-1"><i class="fas fa-fw fa-video"></i> <a href="{{ $event->online_url }}" target="_blank" rel="noopener nofollow">Join online</a></div>
                             @endif
                             @if ($order)<div class="mt-1">Order <span class="font-monospace">{{ $order->reference }}</span> · {{ $money($order->total) }}</div>@endif
                         </div>
+                        @if ($payBy ?? null)
+                            {{-- The time to book: payment details not sent by then, the booking is cancelled. --}}
+                            <div class="small text-danger mb-2" data-pay-by="{{ $payBy->copy()->utc()->format('Y-m-d\TH:i:s\Z') }}">
+                                <i class="fas fa-fw fa-clock"></i> <strong>Your seats are on hold: pay within <span class="js-pay-left">{{ max(0, (int) ceil(now()->diffInSeconds($payBy, false) / 60)) }} min</span>.</strong> After that they go back to everyone else.
+                            </div>
+                            <script>
+                                (function () {
+                                    var box = document.currentScript.previousElementSibling, end = Date.parse(box.dataset.payBy), out = box.querySelector('.js-pay-left');
+                                    (function tick() {
+                                        var s = Math.max(0, Math.round((end - Date.now()) / 1000));
+                                        out.textContent = s > 0 ? Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') : '0:00';
+                                        if (s > 0) { setTimeout(tick, 1000); } else { setTimeout(function () { location.reload(); }, 3000); }
+                                    })();
+                                })();
+                            </script>
+                        @endif
                         @if ($payUrl)
                             <a href="{{ $payUrl }}" class="btn btn-sm btn-primary">{{ $registration->status === $R::STATUS_UNDER_REVIEW ? 'See payment' : 'Pay now' }}</a>
                         @endif
@@ -110,8 +131,8 @@
                     @elseif ($event->is_paid)
                         <div class="small text-muted">Register with the form below.</div>
                     @else
-                        {{-- Form schema event-registration (guests, note). --}}
-                        @include('userinterface::components.form', ['id' => \Iquesters\Event\Support\EventForms::REGISTRATION, 'entity_uid' => $event->uid, 'formData' => json_encode(['guests' => 0])])
+                        {{-- Form schema event-registration (guests, note), or the event's own with "Which days will you come?". --}}
+                        @include('userinterface::components.form', ['id' => $registrationFormId ?? \Iquesters\Event\Support\EventForms::REGISTRATION, 'entity_uid' => $event->uid, 'formData' => json_encode(['guests' => 0])])
                     @endif
 
                     {{-- Feedback: attendees once it has started; the rating once it is over. --}}
@@ -223,6 +244,14 @@
                     if (mine !== seq || !json?.data) return;
                     const q = json.data;
                     linesEl.replaceChildren(...q.lines.map(l => row(l.who + (l.ticket ? ' · ' + l.ticket : ''), l.price === null ? @json(\Iquesters\Event\Support\EventWords::t('Choose a ticket')) : (l.price > 0 ? money(l.price) : 'Free'), l.price === null)));
+                    if (q.code) {
+                        // A free pass or discount code: what it takes off, or why it can't be used.
+                        if (q.discount > 0) linesEl.append(row('Code ' + q.code.code, '−' + money(q.discount)));
+                        const said = document.createElement('div');
+                        said.className = q.code.ok ? 'text-success' : 'text-danger';
+                        said.textContent = q.code.message;
+                        linesEl.append(said);
+                    }
                     if (q.donation > 0) {
                         // Their gift, thanked right away.
                         const gift = row('Your donation', money(q.donation));

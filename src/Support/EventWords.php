@@ -55,7 +55,7 @@ class EventWords
         foreach ($schema as $key => $value) {
             if (is_array($value)) {
                 $schema[$key] = self::form($value);
-            } elseif (is_string($value) && in_array($key, ['label', 'description', 'helperText', 'placeholder', 'addLabel', 'submitButtonLabel', 'submittingLabel', 'title', 'text'], true)) {
+            } elseif (is_string($value) && in_array($key, ['label', 'description', 'helperText', 'placeholder', 'addLabel', 'rowLabel', 'submitButtonLabel', 'submittingLabel', 'title', 'text'], true)) {
                 $schema[$key] = self::t($value);
             }
         }
@@ -73,6 +73,18 @@ class EventWords
         }
 
         return $word !== '' ? $word : 'interested';
+    }
+
+    /** The registration forms' label for a mobile number (setting mobile_label), the same for you and guests. */
+    public static function mobile(): string
+    {
+        try {
+            $label = trim((string) ConfProvider::from(Module::EVENT)->mobile_label);
+        } catch (\Throwable $e) {
+            $label = '';
+        }
+
+        return $label !== '' ? $label : 'Mobile (WhatsApp)';
     }
 
     /** For tests: read the settings again. */
