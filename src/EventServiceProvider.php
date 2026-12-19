@@ -35,7 +35,7 @@ class EventServiceProvider extends BaseServiceProvider
         parent::boot();
 
         // Uids are UUIDv7 now (foundation Support\Uid): old links with their ULIDs still work.
-        Uid::acceptLegacyFor('Iquesters\\Event\\Http\\Controllers');
+        Uid::acceptLegacyFor('Iquesters\\Event\\Http\\Controllers', '2026_12_09_000002_event_uids_to_uuid7');
 
         // Deleting or merging accounts (foundation AccountLifecycle): paid upcoming registrations
         // wait, registrations kept as "Deleted user", or moved (both kept when in one event).

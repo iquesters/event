@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (19 Dec)
+- **Old links (ULIDs) are converted only while this module's uid migration has run**: not before `migrate`, and not after a rollback, when a redirect to the new uid found nothing (foundation `Uid::acceptLegacyFor()` with the migration's name).
+
 ### Added (18 Dec): an email at each step of a booking
 - **Time's up email** (`event.registration.expired`): not paid in time, the person gets *Time's up! We held your spot for {event}, but the payment for order {reference} didn't come through in time, so your places went back up for grabs. Still want in? Book again while places last.* Only where there's a time to book.
 - **Cancelled email** (`event.registration.cancelled`) when someone cancels their own registration (paid but not yet paid, or free): *As you asked, your registration … is cancelled … You're welcome back while places last.* New setting `email_on_cancel`, off as before (Shoz turns it on); not sent when an admin cancels.
