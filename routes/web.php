@@ -76,7 +76,7 @@ Route::middleware('web')->group(function () use ($ulid) {
             // Add and edit a venue: pages of their own (their address), the zones beside the live plan.
             Route::get('/venues/create', [EventVenueController::class, 'create'])->name('venues.create');
             Route::get('/venues/{uid}/edit', [EventVenueController::class, 'edit'])->where('uid', $ulid)->name('venues.edit');
-            Route::post('/venues/blocked', [EventVenueController::class, 'blockedText'])->middleware('throttle:120,1,event-venue-preview')->name('venues.blocked');
+            Route::post('/venues/blocked', [EventVenueController::class, 'blockedText'])->middleware('throttle:120,1,event-venue-blocked')->name('venues.blocked');
             Route::post('/venues', [EventVenueController::class, 'store'])->name('venues.store');
             Route::put('/venues/{uid}', [EventVenueController::class, 'update'])->where('uid', $ulid)->name('venues.update');
             // The venue form's live seat plan while typing (nothing saved).

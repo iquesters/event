@@ -5,8 +5,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (review of #19, 19 Dec)
+- **An old seat hold no longer stops a registration**: seats held on an earlier visit gave *Time's up!* even when registering without seats. It still shows when the seats chosen now ran out.
+- **Changing who comes checks the days' limits** also when the days aren't sent with the change.
+- **The blocked-seats preview has its own rate limit**: it shared one with the venue preview.
+
 ### Fixed (19 Dec)
 - **Old links (ULIDs) are converted only while this module's uid migration has run**: not before `migrate`, and not after a rollback, when a redirect to the new uid found nothing (foundation `Uid::acceptLegacyFor()` with the migration's name).
+
+### Added (19 Dec): reports
+- **Numbers on the Event dashboard** (`Reports\EventNumbers`): *Upcoming events*, *People expected* (confirmed, at upcoming events, with their guests), *New registrations* and *Checked in* this month.
+- **The Registrations report** (`Reports\RegistrationsReport`, shown by `iquesters/report`): one row per registration with the event, name, people, whether they came, status and amount; filters Event, Status and Came; quick filters Confirmed and Checked in; totals Registrations, People, Checked in, Cancelled and Paid; charts Registrations over time, By status and People by event; a row opens the registration.
+
+### Added (19 Dec)
+- **The phone box on the registration forms** (paid registration, and changing a registration): the country code in the mobile's box, and *Verify* on the person's own email and mobile (`codeField`, `verify: "self"`; not when an admin adds someone). An event's forms are rebuilt when the event is saved.
 
 ### Added (18 Dec): an email at each step of a booking
 - **Time's up email** (`event.registration.expired`): not paid in time, the person gets *Time's up! We held your spot for {event}, but the payment for order {reference} didn't come through in time, so your places went back up for grabs. Still want in? Book again while places last.* Only where there's a time to book.

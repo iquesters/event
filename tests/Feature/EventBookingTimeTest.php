@@ -184,6 +184,18 @@ class EventBookingTimeTest extends TestCase
         $this->assertSame(0, EventRegistration::query()->count());
     }
 
+    public function test_an_old_hold_from_an_earlier_visit_does_not_stop_registering_without_seats(): void
+    {
+        $this->minutes(25);
+        [$event, $stalls] = $this->seatedEvent();
+        $rahul = $this->makeUser();
+        $this->hold($rahul, $event, ["{$stalls}/A/1"]);
+
+        $this->travel(1)->days();
+        $this->register($rahul, $event, $this->people(0))->assertOk();
+        $this->assertSame(1, EventRegistration::query()->count());
+    }
+
     public function test_a_places_limit_without_seats_starts_the_clock_when_the_details_are_saved(): void
     {
         $this->minutes(25);

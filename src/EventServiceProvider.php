@@ -12,12 +12,16 @@ use Iquesters\Event\Console\ExpireBookings;
 use Iquesters\Event\Console\TimesToUtc;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Reports\EventNumbers;
+use Iquesters\Event\Reports\RegistrationsReport;
 use Iquesters\Event\Support\AccountData;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventMoneyHold;
 use Iquesters\Event\Support\EventNotifications;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventTables;
+use Iquesters\Foundation\Reporting\DashboardNumbers;
+use Iquesters\Foundation\Reporting\Report;
 use Iquesters\Foundation\Support\PublicSite;
 use Iquesters\Foundation\Support\Uid;
 use Iquesters\Foundation\System\Providers\BaseServiceProvider;
@@ -29,6 +33,15 @@ class EventServiceProvider extends BaseServiceProvider
 {
     // Routes, views, migrations, the seeder command and the conf are
     // auto-detected by BaseServiceProvider.
+
+    public function register(): void
+    {
+        parent::register();
+
+        // Its numbers on the module's dashboard, and its reports (drawn by iquesters/report, if installed).
+        $this->app->tag([EventNumbers::class], DashboardNumbers::TAG);
+        $this->app->tag([RegistrationsReport::class], Report::TAG);
+    }
 
     public function boot(): void
     {

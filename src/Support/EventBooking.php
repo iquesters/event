@@ -90,22 +90,22 @@ class EventBooking
      *
      * @throws \DomainException when the time to book ran out while they were registering
      */
-    public function deadline(Event $event, ?int $userId): ?Carbon
+    public function deadline(Event $event, ?int $userId, bool $withSeats = false): ?Carbon
     {
         $minutes = self::minutes();
         if ($minutes === 0 || ! self::limited($event)) {
             return null;
         }
         if ($userId) {
-            $kept = EventPlace::query()->where('event_id', $event->id)->whereNull('registration_id')
-                ->where('held_by', $userId)->min('held_until');
+            $held = fn () => EventPlace::query()->where('event_id', $event->id)->whereNull('registration_id')->where('held_by', $userId);
+            $kept = $held()->where('held_until', '>', now())->min('held_until');
             if ($kept) {
-                $until = Carbon::parse($kept);
-                if ($until->isPast()) {
-                    throw new \DomainException(self::SEATS_TIME_UP);
-                }
-
-                return $until;
+                return Carbon::parse($kept);
+            }
+            // Seats chosen now whose hold ran out while they registered: choose again. An old hold
+            // from an earlier visit doesn't stop a registration without seats.
+            if ($withSeats && $held()->exists()) {
+                throw new \DomainException(self::SEATS_TIME_UP);
             }
         }
 

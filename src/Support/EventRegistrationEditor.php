@@ -2,8 +2,6 @@
 
 namespace Iquesters\Event\Support;
 
-use Iquesters\Foundation\Rules\MobileNumber;
-use Iquesters\Foundation\Support\Phone;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -13,7 +11,10 @@ use Illuminate\Validation\ValidationException;
 use Iquesters\Event\Contracts\MembershipDetails;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
+use Iquesters\Foundation\Rules\MobileNumber;
+use Iquesters\Foundation\Support\Phone;
 
 /**
  * Correcting a paid registration's details: names, mobiles, gender, meals and
@@ -73,9 +74,10 @@ class EventRegistrationEditor
             ] : []),
             ['id' => 'you', 'type' => 'section', 'label' => $admin ? 'The person registering' : 'Your details', 'description' => 'Correct names, mobile numbers, meals and details. Tickets, adult or child, membership and the number of guests stay as they are.'],
             ['id' => 'name', 'label' => 'Name', 'type' => 'text', 'required' => true, 'maxLength' => 255],
-            ['id' => 'email', 'label' => 'Email', 'type' => 'email', 'readonly' => true, 'helperText' => 'The email of the account (a membership is theirs).'],
+            ['id' => 'email', 'label' => 'Email', 'type' => 'email', 'readonly' => true, 'helperText' => 'The email of the account (a membership is theirs).'] + ($admin ? [] : ['verify' => 'self']),
             ['id' => 'phone_code', 'label' => 'Country code', 'type' => 'select', 'required' => true, 'default' => '+91', 'options' => $codes],
-            ['id' => 'phone', 'label' => EventWords::mobile(), 'type' => 'tel', 'required' => true, 'maxLength' => 20, 'placeholder' => 'e.g. 98000 00000'],
+            // Their own mobile: Verify, then a tick; an organiser correcting it: the country code in the box only.
+            ['id' => 'phone', 'label' => EventWords::mobile(), 'type' => 'tel', 'required' => true, 'maxLength' => 20, 'placeholder' => 'e.g. 98000 00000', 'codeField' => 'phone_code'] + ($admin ? [] : ['verify' => 'self']),
             ['id' => 'gender', 'label' => 'Gender', 'type' => 'select', 'required' => true, 'options' => $pairs(EventRegistration::GENDERS)],
             ...$mealFor(['id' => 'meal', 'label' => 'Meal', 'type' => 'radio', 'required' => true, 'options' => $pairs(EventRegistration::MEALS)]),
             // A member's details (e.g. what they completed at the school), when they are one.
@@ -103,7 +105,7 @@ class EventRegistrationEditor
                     ['id' => 'phone_code', 'label' => 'Country code', 'type' => 'select', 'default' => '+91', 'options' => $codes, 'showWhen' => ['field' => 'age_group', 'equals' => 'adult']],
                     // Optional; a member's is needed.
                     ['id' => 'phone', 'label' => EventWords::mobile(), 'type' => 'tel', 'maxLength' => 20, 'placeholder' => 'e.g. 98000 00000', 'showWhen' => ['field' => 'age_group', 'equals' => 'adult']]
-                        + ($admin ? [] : ['requiredWhen' => $guestMember]),
+                    + ($admin ? [] : ['requiredWhen' => $guestMember]),
                 ],
             ],
         ];
@@ -163,7 +165,7 @@ class EventRegistrationEditor
         $data['donation_choice'] = EventPaidRegistrar::donationChoiceOf($registration->event, (float) $registration->donation);
         $data['code'] = $registration->order?->discount_code;
         // Days and sessions: the days they chose (none chosen: every day, all ticked).
-        if (app(\Iquesters\Event\Services\EventSchedule::class)->asksDays($registration->event)) {
+        if (app(EventSchedule::class)->asksDays($registration->event)) {
             $days = $registration->event->days()->get(['id', 'uid']);
             $data['days'] = $days->filter(fn ($day) => ! is_array($registration->days) || in_array((int) $day->id, array_map('intval', $registration->days), true))
                 ->pluck('uid')->values()->all();
@@ -188,7 +190,7 @@ class EventRegistrationEditor
         }
 
         $codes = Phone::codes();
-        $phone = ['string', 'max:25', new MobileNumber()];
+        $phone = ['string', 'max:25', new MobileNumber];
         // How each person attends: switched on an "In person and online" event (the registrant at
         // the top, each guest on their card), else as it is.
         $registration->setRelation('event', $event);

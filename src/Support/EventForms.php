@@ -2,24 +2,26 @@
 
 namespace Iquesters\Event\Support;
 
-use Iquesters\Event\Enums\Module;
-use Iquesters\Foundation\Support\ConfProvider;
-use Iquesters\Foundation\Support\Phone;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Iquesters\Commerce\Support\EarlyBird;
 use Iquesters\Event\Contracts\MembershipDetails;
+use Iquesters\Event\Enums\Module;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventFeedbackQuestion;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Models\EventVenue;
 use Iquesters\Event\Models\EventVenueZone;
+use Iquesters\Event\Services\EventCodes;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
-use Iquesters\Event\Services\EventCodes;
-use Iquesters\Organisation\Support\OrganisationPolicies;
+use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\Foundation\Support\PersonName;
+use Iquesters\Foundation\Support\PersonPhone;
+use Iquesters\Foundation\Support\Phone;
 use Iquesters\Foundation\Support\Uid;
+use Iquesters\Organisation\Support\OrganisationPolicies;
 
 /**
  * The event module's form schemas (user-interface form engine). The module owns
@@ -37,7 +39,6 @@ class EventForms
     public const QUESTIONS = 'event-feedback-questions';
 
     public const QUESTIONS_PRESET = 'event-feedback-preset';
-
 
     public const ADMIN_CANCEL_REGISTRATION = 'event-registration-admin-cancel';
 
@@ -340,7 +341,7 @@ class EventForms
         return [
             ['value' => '', 'label' => 'Nothing: I will add the zones myself'],
             ['value' => 'hall', 'label' => 'A hall: rows with an aisle in the middle', 'fill' => ['zones' => [
-                $zone('Hall', ['rows' => "A-L: 16", 'aisles' => '8']),
+                $zone('Hall', ['rows' => 'A-L: 16', 'aisles' => '8']),
             ]]],
             ['value' => 'theatre', 'label' => 'A theatre: three blocks and a balcony, with prices', 'fill' => ['zones' => [
                 $zone('Left block', ['rows' => 'A-H: 6', 'side' => 'left', 'floor' => 'Ground', 'category' => 'Silver']),
@@ -423,8 +424,8 @@ class EventForms
      */
     public static function paidPrefill(Event $event, $user): array
     {
-        return array_filter(['name' => \Iquesters\Foundation\Support\PersonName::real($user)])
-            + array_combine(['phone_code', 'phone'], \Iquesters\Foundation\Support\PersonPhone::real($user) ?? ['+91', ''])
+        return array_filter(['name' => PersonName::real($user)])
+            + array_combine(['phone_code', 'phone'], PersonPhone::real($user) ?? ['+91', ''])
             + ['email' => $user->email ?? '', 'guests' => []]
             + ($event->is_paid && app()->bound(MembershipDetails::class)
                 ? app(MembershipDetails::class)->prefill($event, $user)
@@ -512,9 +513,11 @@ class EventForms
             ] : []),
             ['id' => 'you', 'type' => 'section', 'label' => $admin ? 'Attendee' : 'You', 'description' => $admin ? 'The person registering (an account with this email is linked).' : trim("Your details for the organisers.\n".($mineText ?? ''))],
             ['id' => 'name', 'label' => 'Name', 'type' => 'text', 'required' => true, 'maxLength' => 255],
-            ['id' => 'email', 'label' => 'Email', 'type' => 'email', 'required' => ! $admin, 'maxLength' => 255],
+            // Their own email and mobile: Verify, then a tick (user-interface "verify": "self"); the
+            // organiser's Add attendee is someone else's: the country code in the box only.
+            ['id' => 'email', 'label' => 'Email', 'type' => 'email', 'required' => ! $admin, 'maxLength' => 255] + ($admin ? [] : ['verify' => 'self']),
             ['id' => 'phone_code', 'label' => 'Country code', 'type' => 'select', 'required' => true, 'default' => '+91', 'options' => $codes],
-            ['id' => 'phone', 'label' => EventWords::mobile(), 'type' => 'tel', 'required' => true, 'maxLength' => 20, 'placeholder' => 'e.g. 98000 00000'],
+            ['id' => 'phone', 'label' => EventWords::mobile(), 'type' => 'tel', 'required' => true, 'maxLength' => 20, 'placeholder' => 'e.g. 98000 00000', 'codeField' => 'phone_code'] + ($admin ? [] : ['verify' => 'self']),
             ['id' => 'gender', 'label' => 'Gender', 'type' => 'select', 'required' => true, 'options' => $genders],
             ...$mealFor(['id' => 'meal', 'label' => 'Meal', 'type' => 'radio', 'required' => true, 'options' => $meals]),
             ...($admin && $sellsMembership
@@ -549,7 +552,7 @@ class EventForms
                     // An adult's mobile (a child's is yours): optional; needed for a member.
                     ['id' => 'phone_code', 'label' => 'Country code', 'type' => 'select', 'default' => '+91', 'options' => $codes, 'showWhen' => ['field' => 'age_group', 'equals' => 'adult']],
                     ['id' => 'phone', 'label' => EventWords::mobile(), 'type' => 'tel', 'maxLength' => 20, 'placeholder' => 'e.g. 98000 00000', 'showWhen' => ['field' => 'age_group', 'equals' => 'adult']]
-                        + ($sellsMembership && ! $admin ? ['requiredWhen' => $member] : []),
+                    + ($sellsMembership && ! $admin ? ['requiredWhen' => $member] : []),
                     ...($choice ? [array_diff_key($ticket, ['helperText' => 1])] : []),
                 ],
             ],

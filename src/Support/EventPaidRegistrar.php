@@ -261,7 +261,7 @@ class EventPaidRegistrar
                     throw new \DomainException($left === 0 ? "No places are left{$where}." : ($left === 1 ? "Only 1 place is left{$where}." : "Only {$left} places are left{$where}."));
                 }
                 // The time to book (places limited): from their first seat, else from now. An admin's: none.
-                $payBy = $admin ? null : app(EventBooking::class)->deadline($event, $userId);
+                $payBy = $admin ? null : app(EventBooking::class)->deadline($event, $userId, ! empty($data['seats']));
 
                 $values = [
                     'status' => EventRegistration::STATUS_AWAITING_PAYMENT,
@@ -414,9 +414,14 @@ class EventPaidRegistrar
                 }
 
                 // Schedule: the days they come, as chosen now (not on the form: as before).
-                $days = array_key_exists('days', $data)
-                    ? $this->schedule->chosenDays($event, $data['days'], $event->isOnline() ? 0 : $coming, $registration)
-                    : $registration->days;
+                // Not sent: the days as before (none: every day), still checked for those coming now.
+                $days = $registration->days;
+                if (array_key_exists('days', $data)) {
+                    $days = $this->schedule->chosenDays($event, $data['days'], $event->isOnline() ? 0 : $coming, $registration);
+                } elseif ($this->schedule->asksDays($event)) {
+                    $kept = $event->days()->when($registration->days, fn ($q) => $q->whereIn('id', (array) $registration->days))->pluck('uid')->all();
+                    $this->schedule->chosenDays($event, $kept, $event->isOnline() ? 0 : $coming, $registration);
+                }
 
                 $items = $this->items($event, $registration, $people, false, $userId, self::donationAmount($event, $data), $mode);
                 // Seats: as chosen now, else each person keeps theirs (a new guest gets the best left).
