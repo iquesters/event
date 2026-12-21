@@ -8,6 +8,7 @@ use Iquesters\Commerce\Models\Product;
 use Iquesters\Commerce\Services\OrderService;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventProducts;
@@ -741,6 +742,36 @@ class EventPaidRegistrationTest extends TestCase
         // The wife's pass is for in person only too; the registrant's (with membership) as well. Meals change freely.
         $this->actingAs($admin)->putJson('/events/manage/registrations/'.$registration->uid, array_replace_recursive($edit, ['guests' => [1 => ['meal' => 'veg']]]))->assertOk();
         $this->assertSame([2, 0], [$registration->fresh()->veg, $registration->fresh()->non_veg]);
+    }
+
+    public function test_switching_to_in_person_needs_room_on_the_days_chosen(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $admin = $this->memberOf($organisation, 'admin');
+        $starts = now()->addWeek()->setTime(10, 0);
+        $event = $this->paidEvent($organisation, $admin, [
+            'location_type' => 'hybrid', 'online_url' => 'https://meet.example.test/ttv-meet', 'features' => ['schedule'],
+            'starts_at' => $starts->format('Y-m-d\TH:i'), 'ends_at' => $starts->copy()->addDay()->setTime(18, 0)->format('Y-m-d\TH:i'),
+            'tickets' => [['name' => 'Guest pass', 'price' => 600, 'for' => 'everyone']],
+        ]);
+        $this->actingAs($admin)->putJson("/events/manage/{$event->uid}/schedule", ['ask_days' => true])->assertOk();
+        [$one, $two] = $event->days()->get()->all();
+        $this->putJson("/events/manage/days/{$one->uid}", ['label' => 'Day 1', 'capacity' => 1])->assertOk();
+        // Day 1 has one place, taken; someone joins that day online, which takes none.
+        $this->register($event, $this->memberOf($organisation), ['attend_mode' => 'in_person', 'days' => [$one->uid]])->assertOk();
+        $online = $this->memberOf($organisation);
+        $this->register($event, $online, ['attend_mode' => 'online', 'meal' => null, 'days' => [$one->uid]])->assertOk();
+        $registration = EventRegistration::query()->where('user_id', $online->id)->sole();
+
+        $here = ['attend_mode' => 'in_person', 'meal' => 'veg'] + EventRegistrationEditor::formData($registration->fresh());
+        $this->actingAs($online)->putJson("/events/{$event->uid}/registration", $here)
+            ->assertStatus(422)->assertJsonValidationErrors(['attend_mode' => 'Day 1 is full.']);
+        $this->assertSame(1, $registration->fresh()->onlineCount());
+
+        // Coming on the other day: there is room.
+        $registration->fresh()->update(['days' => [$two->id]]);
+        $this->putJson("/events/{$event->uid}/registration", $here)->assertOk();
+        $this->assertSame([1, 1], array_values(app(EventSchedule::class)->dayCounts($event->fresh())));
     }
 
     public function test_the_registration_changes_before_going_on_to_pay_and_then_stays(): void

@@ -241,11 +241,6 @@ class EventRegistrationEditor
             }
             $newlyHere += $newModes[$i] === EventRegistration::ATTEND_IN_PERSON ? 1 : 0;
         }
-        $left = $newlyHere > 0 ? $event->seatsLeft() : null;
-        if (! $admin && $left !== null && $left < $newlyHere) {
-            throw ValidationException::withMessages(['attend_mode' => $left === 0 ? 'No places are left in person.' : "Only {$left} ".($left === 1 ? 'place is' : 'places are').' left in person.']);
-        }
-
         $details = app()->bound(MembershipDetails::class) ? app(MembershipDetails::class) : null;
         $fieldIds = $details ? array_column($details->fields($event), 'id') : [];
         $errors = [];
@@ -311,7 +306,10 @@ class EventRegistrationEditor
         }
 
         $onlineBefore = $registration->onlineCount();
-        DB::transaction(function () use ($registration, $updated, $people, $changes, $by, $admin, $event, $mode, $newModes) {
+        DB::transaction(function () use ($registration, $updated, $people, $changes, $by, $admin, $event, $mode, $newModes, $newlyHere) {
+            if ($newlyHere > 0 && ! $admin) {
+                $this->assertRoomInPerson($registration, $event, $newlyHere, count(array_filter($newModes, fn ($m) => $m === EventRegistration::ATTEND_IN_PERSON)));
+            }
             $you = $updated[0];
             $registration->update([
                 'attend_mode' => $event->isHybrid() ? $mode : $registration->attend_mode,
@@ -374,6 +372,35 @@ class EventRegistrationEditor
         }
 
         return $fresh;
+    }
+
+    /**
+     * Those switching to in person need places: at the event, and on each day they come (joining
+     * online they counted on none). In the transaction: the event is locked, so two people can't
+     * both take the last one.
+     *
+     * @param  int  $coming  how many of the registration come in person now
+     *
+     * @throws ValidationException under "attend_mode"
+     */
+    private function assertRoomInPerson(EventRegistration $registration, Event $event, int $newlyHere, int $coming): void
+    {
+        Event::query()->whereKey($event->id)->lockForUpdate()->value('id');
+        $left = $event->seatsLeft();
+        if ($left !== null && $left < $newlyHere) {
+            throw ValidationException::withMessages(['attend_mode' => $left === 0 ? 'No places are left in person.' : "Only {$left} ".($left === 1 ? 'place is' : 'places are').' left in person.']);
+        }
+        $schedule = app(EventSchedule::class);
+        if (! $schedule->asksDays($event)) {
+            return;
+        }
+        // The days as they are (none chosen: every day).
+        $days = $event->days()->when($registration->days, fn ($q) => $q->whereIn('id', (array) $registration->days))->pluck('uid')->all();
+        try {
+            $schedule->chosenDays($event, $days, $coming, $registration);
+        } catch (ValidationException $e) {
+            throw ValidationException::withMessages(['attend_mode' => collect($e->errors())->flatten()->first()]);
+        }
     }
 
     /** "+91 98000 00001" → {phone_code: "+91", phone: "98000 00001"}. */
