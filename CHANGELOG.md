@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed (review, 21 Dec)
 - **Switching from online to in person checks the days' limits** (*Change my details*, `EventRegistrationEditor`): only the event's places were checked, so a full day could take more people. The days they come need room for them too (*Day 1 is full.*), with the event locked while it is saved; an organiser may still switch anyone.
+- **A zone or price category that tickets are for can't be removed or renamed away** from the venue (`EventVenues::save()`): the tickets of an event not over yet were left for seats that no longer exist. The form names the ticket and the event.
 
 ### Added (21 Dec)
 - **The event API says when the viewer's booking ran out of time** (`my_expired_note`): with no registration now and the last one cancelled as *Not paid in time*, the attendee's note (`EventBooking::TIME_UP_NOTE`), so apps can say the booking expired instead of only offering to register again. Null otherwise.

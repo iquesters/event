@@ -2,6 +2,7 @@
 
 namespace Iquesters\Event\Services;
 
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -100,6 +101,9 @@ class EventVenues
             if ($this->seated($zone)->exists()) {
                 $errors['zones'] = "{$zone->name} has people's seats at an event: it can't be removed.";
             }
+        }
+        if ($venue && ! $errors) {
+            $errors = $this->ticketProblems($venue, $rows, $existing, $gone);
         }
         if ($errors) {
             throw ValidationException::withMessages($errors);
@@ -245,6 +249,45 @@ class EventVenues
         static::logInfo($result['blocked'] ? 'Seat blocked' : 'Seat freed', ['venue' => $venue->uid, 'zone' => $zoneUid, 'seat' => $row.$number, 'by' => $by]);
 
         return $result;
+    }
+
+    /**
+     * Tickets of events not over yet that are for a zone this save removes, or for a price
+     * category no zone would have any more: they'd be for no seats.
+     *
+     * @param  Collection<string, EventVenueZone>  $existing  the venue's zones now
+     * @param  Collection<string, EventVenueZone>  $gone  those the form no longer has
+     * @return array<string, string>
+     */
+    private function ticketProblems(EventVenue $venue, array $rows, Collection $existing, Collection $gone): array
+    {
+        $after = collect($rows)->map(fn (array $row) => new EventVenueZone($this->zoneValues($row)));
+        // The categories of one arrangement's zones, in lower case (an event without one: the first).
+        $categories = function (Collection $zones, ?string $arrangement) {
+            $name = $arrangement ?? $zones->first()?->arrangementName();
+
+            return $zones->filter(fn (EventVenueZone $z) => strcasecmp($z->arrangementName(), (string) $name) === 0)
+                ->flatMap(fn (EventVenueZone $z) => $z->categories())->map(fn ($c) => mb_strtolower($c))->unique()->all();
+        };
+        $errors = [];
+        $events = Event::query()->where('venue_id', $venue->id)->where('status', '!=', Event::STATUS_CANCELLED)->get()
+            ->reject(fn (Event $event) => $event->isPast());
+        foreach ($events as $event) {
+            foreach ((array) ($event->paid_settings['tickets'] ?? []) as $ticket) {
+                $for = (string) ($ticket['zone'] ?? '');
+                $ticketName = (string) ($ticket['name'] ?? 'A ticket');
+                if (str_starts_with($for, 'cat:')) {
+                    $category = mb_strtolower(substr($for, 4));
+                    if (in_array($category, $categories($existing->values(), $event->venue_arrangement), true) && ! in_array($category, $categories($after, $event->venue_arrangement), true)) {
+                        $errors['zones'] ??= "\"{$ticketName}\" of {$event->title} is for ".substr($for, 4).' seats: keep that price category, or change the ticket first.';
+                    }
+                } elseif ($for !== '' && $gone->has($for)) {
+                    $errors['zones'] ??= "\"{$ticketName}\" of {$event->title} is for {$gone[$for]->name}: it can't be removed. Change the ticket first.";
+                }
+            }
+        }
+
+        return $errors;
     }
 
     /** One zone's row: its seats read, and people's seats there kept. @return array<string, string> */

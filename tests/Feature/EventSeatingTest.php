@@ -55,6 +55,35 @@ class EventSeatingTest extends TestCase
         return Event::query()->sole();
     }
 
+    public function test_a_zone_or_category_tickets_are_for_stays_until_the_event_is_over(): void
+    {
+        $venue = $this->venue();
+        [$stalls, $lawn] = $venue->zones->all();
+        $zones = fn (array $stallsRow = [], bool $withLawn = true) => [
+            $stallsRow + ['uid' => $stalls->uid, 'name' => 'Stalls', 'kind' => 'numbered', 'rows' => 'A-B: 4', 'category' => 'Gold'],
+            ...($withLawn ? [['uid' => $lawn->uid, 'name' => 'Lawn', 'kind' => 'open', 'capacity' => 3]] : []),
+        ];
+        $save = fn (array $rows) => $this->actingAs($this->admin)->putJson("/events/manage/venues/{$venue->uid}", ['organisation_id' => $this->club->id, 'name' => 'Town Hall', 'city' => 'Kolkata', 'status' => 'active', 'zones' => $rows]);
+        $save($zones())->assertOk();
+        // Nobody has registered; the "Lawn" pass is for the Lawn, the "Stalls" pass for Gold seats.
+        $event = $this->event($venue->fresh('zones'));
+        $settings = $event->paid_settings;
+        $settings['tickets'][0]['zone'] = 'cat:Gold';
+        $event->update(['paid_settings' => $settings]);
+
+        $save($zones(withLawn: false))->assertStatus(422)
+            ->assertJsonValidationErrors(['zones' => '"Lawn" of Concert is for Lawn: it can\'t be removed. Change the ticket first.']);
+        $save($zones(['category' => 'Premium']))->assertStatus(422)
+            ->assertJsonValidationErrors(['zones' => '"Stalls" of Concert is for Gold seats: keep that price category, or change the ticket first.']);
+        // A zone's new name, or the category's in other letters: still the same seats.
+        $save($zones(['name' => 'Front stalls', 'category' => 'GOLD']))->assertOk();
+
+        // Over: the venue is free to change.
+        $event->update(['starts_at' => now()->subDays(3), 'ends_at' => now()->subDays(2)]);
+        $save($zones(['category' => 'Premium'], withLawn: false))->assertOk();
+        $this->assertSame([['Stalls', 'Premium']], $venue->fresh('zones')->zones->map(fn ($z) => [$z->name, $z->category])->all());
+    }
+
     private function people(int $guests, array $extra = []): array
     {
         return $extra + ['name' => 'Rahul Sen', 'phone' => '9800000001', 'email' => 'rahul@example.test', 'gender' => 'male', 'meal' => 'veg', 'accept_terms' => true,
