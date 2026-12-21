@@ -134,7 +134,6 @@
                 @endif
 
                 @if ($passes['sold_out'])
-                    <button type="button" class="btn btn-secondary w-100" disabled>Sold out</button>
                     @if ($event->is_paid && $membershipUrl)
                         <a href="{{ $membershipUrl }}" class="btn btn-outline-secondary w-100 mt-3 rounded-3">Become a member of {{ $event->organisation?->name }}</a>
                     @endif

@@ -87,7 +87,9 @@ class PassesLeftTest extends TestCase
         $this->assertSame(['Sold out', 'Sold out', 'Sold out', null], $words($page));
         $this->assertTrue($page['passes']['sold_out']);
         $this->getJson($form)->assertOk()->assertJsonPath('response_schema.data.may_register', false)->assertJsonPath('response_schema.data.reason', 'Sold out.');
-        $this->get('/e/'.$event->uid)->assertOk()->assertSee('Sold out')->assertDontSee('Get tickets');
+        $public = $this->get('/e/'.$event->uid)->assertOk()->assertDontSee('Get tickets');
+        // Said once, by the line itself: no switched-off button that repeats it.
+        $this->assertSame(1, substr_count($public->getContent(), 'Sold out'));
 
         // An unpaid order ran out: its ticket is there again.
         $this->sold($event, 'Silver', 99);
