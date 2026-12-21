@@ -44,6 +44,15 @@ A registration:
 - Someone else's registration answers 404.
 - `pass_code` is the registration's uid. The organisers scan it on the website's check-in page (*Attendees → Check-in*); then `checked_in_at` is set.
 
+## How many tickets are left
+
+`GET /public/events/{uid}` says it in words, worked out from the share left (`Support/PassesLeft.php`), so every app says the same:
+
+- each of `tickets`: `availability` (`available`, `filling_fast`, `low`, `sold_out`) and `availability_label` ("Only 3 left"; null while there are plenty or there is no limit).
+- `passes`, the event as a whole: `availability`, `label` ("Tickets available", "Only 5 tickets left"; in the app's word for a ticket), `note` (e.g. full in person, still open online; else null) and `sold_out` (nobody can register because of it: switch the button off).
+
+A ticket's limit, the event's places and, with seating, the free seats it is for all count. Unpaid orders and kept seats are taken until they run out; the seats the viewer keeps are free to them. In the registration form a sold-out ticket's option has `disabled: true`.
+
 ## Seats (Venue and seating)
 
 When an event has seating, `GET /public/events/{uid}` says `seating: true` and gives `venue` (name, address, city).

@@ -196,11 +196,16 @@ class EventPaidRegistrationTest extends TestCase
         $this->assertSame([true, 50], [$early->track_stock, $early->stock_quantity]);
 
         // The public page says only whether tickets are left: names and prices after signing in.
+        // (Saved above without "registration open": closed, so it doesn't say there are any.)
         $event->forceFill(['visibility' => Event::VISIBILITY_PUBLIC])->save();
+        $this->get('/e/'.$event->uid)->assertOk()->assertSee('Registration is closed.')->assertDontSee('Tickets available');
+        $event->refresh()->forceFill(['registration_open' => true])->save();
         $this->get('/e/'.$event->uid)->assertOk()->assertSee('Tickets available')->assertDontSee('Early bird')->assertDontSee('₹650');
         // When every ticket is limited: few left, then sold out.
         Product::query()->whereIn('id', collect($event->fresh()->paid_settings['tickets'])->pluck('product_id'))->update(['track_stock' => true, 'stock_quantity' => 5, 'stock_reserved' => 0]);
-        $this->get('/e/'.$event->uid)->assertOk()->assertSeeText('tickets left');
+        $this->get('/e/'.$event->uid)->assertOk()->assertSee('Tickets available'); // none sold: no numbers
+        Product::query()->whereIn('id', collect($event->fresh()->paid_settings['tickets'])->pluck('product_id'))->update(['stock_reserved' => 4]);
+        $this->get('/e/'.$event->uid)->assertOk()->assertSeeTextInOrder(['Only', 'left']);
         Product::query()->whereIn('id', collect($event->fresh()->paid_settings['tickets'])->pluck('product_id'))->update(['stock_reserved' => 5]);
         $this->get('/e/'.$event->uid)->assertOk()->assertSee('Sold out');
     }

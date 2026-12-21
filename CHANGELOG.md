@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A zone or price category that tickets are for can't be removed or renamed away** from the venue (`EventVenues::save()`): the tickets of an event not over yet were left for seats that no longer exist. The form names the ticket and the event.
 
 ### Added (21 Dec)
+- **An event says how many tickets are left, by the share left** (`PassesLeft`): nothing while there are plenty, *Filling fast* from 30% left, *Only N left* for the last 10% (3 at least, 50 at most, never before half are sold), *Sold out*. The event API sends it for each ticket (`availability`, `availability_label`) and for the event (`passes`: `label`, `note`, `sold_out`), so the website and the app say the same; the event's own pages use it too. It counts the ticket's limit, the event's places and, with seating, the free seats the ticket is for; unpaid orders count as taken until they run out. In person full but online open: a note says so.
+- **Sold out is shown before registering**: a sold-out ticket can't be chosen in the registration form of the API, and a sold-out event's form says *Sold out.*
 - **The event API says when the viewer's booking ran out of time** (`my_expired_note`): with no registration now and the last one cancelled as *Not paid in time*, the attendee's note (`EventBooking::TIME_UP_NOTE`), so apps can say the booking expired instead of only offering to register again. Null otherwise.
 
 ### Fixed (review of #19, 19 Dec)

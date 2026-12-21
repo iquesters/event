@@ -15,6 +15,7 @@ use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Support\EventBooking;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventWords;
+use Iquesters\Event\Support\PassesLeft;
 use Iquesters\Event\Support\PublicEvents;
 use Iquesters\Foundation\Support\PublicSite;
 use Iquesters\Foundation\System\Http\ApiResponse;
@@ -100,6 +101,8 @@ class PublicEventApiController extends Controller
             ->latest('updated_at')->latest('id')
             ->first() : null;
 
+        $passes = $this->passes($event, $viewer);
+
         return ApiResponse::success(PublicEvents::card($event, $registration ? [(int) $event->id => $registration->status] : []) + [
             'description' => $event->description,
             'type' => $event->type,
@@ -119,7 +122,12 @@ class PublicEventApiController extends Controller
                 'regular_price' => (float) $t['regular_price'],
                 'price_note' => $t['price_note'],
                 'left' => $t['left'],
+                // How many are left, in words: available (null), filling_fast, low ("Only 3 left"), sold_out.
+                'availability' => $passes['tickets'][$t['product_id']]['availability'] ?? PassesLeft::AVAILABLE,
+                'availability_label' => $passes['tickets'][$t['product_id']]['label'] ?? null,
             ], $this->prices($event))) : [],
+            // The event as a whole; sold_out: nobody can register because of it (the button is off).
+            'passes' => array_diff_key($passes, ['tickets' => true]),
             // Approved ("going"), and paid but the payment still being checked ("interested"), guests included.
             'going' => (int) $event->registrations()->where('status', EventRegistration::STATUS_REGISTERED)->sum(DB::raw('1 + guests')),
             'interested' => (int) $event->registrations()->where('status', EventRegistration::STATUS_UNDER_REVIEW)->sum(DB::raw('1 + guests')),
@@ -157,6 +165,16 @@ class PublicEventApiController extends Controller
     private function viewer(Request $request): ?Authenticatable
     {
         return $request->user() ?? (config('auth.guards.sanctum') ? $request->user('sanctum') : null);
+    }
+
+    /** How many are left, in words (PassesLeft::of). */
+    private function passes(Event $event, ?Authenticatable $viewer): array
+    {
+        try {
+            return PassesLeft::of($event, $viewer ? (int) $viewer->getAuthIdentifier() : null);
+        } catch (\Throwable) {
+            return PassesLeft::unknown();
+        }
     }
 
     /** @return array<int, array<string, mixed>> */

@@ -108,6 +108,7 @@ class EventController extends Controller
             // Venue and seating: where each of them sits ("Stalls A12 (Gate 2)").
             'seats' => $registration ? app(EventSeating::class)->labels($registration) : [],
             'prices' => $event->is_paid ? EventPaidRegistrar::prices($event) : [],
+            'passes' => \Iquesters\Event\Support\PassesLeft::of($event, $user ? (int) $user->getAuthIdentifier() : null),
             'payUrl' => $registration?->order && ! $registration->order->isPaid() && Route::has('payment.pay')
                 ? route('payment.pay', ['uid' => $registration->order->uid, 'return' => '/events/'.$event->uid])
                 : null,

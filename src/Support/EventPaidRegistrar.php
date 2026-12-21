@@ -578,7 +578,7 @@ class EventPaidRegistrar
     /**
      * The tickets people can pick, for the event page.
      *
-     * @return array<int, array{name: string, price: float, includes: ?string, left: ?int}> left: null when not limited
+     * @return array<int, array{product_id: int, name: string, price: float, includes: ?string, left: ?int}> left: null when not limited
      */
     public static function prices(Event $event): array
     {
@@ -588,7 +588,7 @@ class EventPaidRegistrar
         // a note on its ticket ("Membership 2027 included" or "with Membership 2027: ₹900").
         $lines = collect($all)
             ->filter(fn ($t) => ! $t['bundle'] && $t['product']->isOnSale())
-            ->mapWithKeys(fn ($t) => [(int) $t['product']->id => ['name' => $t['name'], 'price' => $t['product']->priceNow(), 'regular_price' => (float) $t['product']->price, 'price_note' => $t['product']->phaseText(), 'includes' => $t['includes'] ?? null, 'left' => $t['product']->stockLeft(), 'membership' => null]])
+            ->mapWithKeys(fn ($t) => [(int) $t['product']->id => ['product_id' => (int) $t['product']->id, 'name' => $t['name'], 'price' => $t['product']->priceNow(), 'regular_price' => (float) $t['product']->price, 'price_note' => $t['product']->phaseText(), 'includes' => $t['includes'] ?? null, 'left' => $t['product']->stockLeft(), 'membership' => null]])
             ->all();
         foreach ($all as $t) {
             if (! $t['bundle'] || ! $sellsMembership || ! $t['product']->isOnSale()) {

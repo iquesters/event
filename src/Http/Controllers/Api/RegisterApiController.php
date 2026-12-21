@@ -17,6 +17,7 @@ use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventRegistrar;
 use Iquesters\Event\Support\EventWords;
+use Iquesters\Event\Support\PassesLeft;
 use Iquesters\Foundation\System\Http\ApiResponse;
 
 /**
@@ -48,7 +49,8 @@ class RegisterApiController extends Controller
         $registration = $this->registrar->registrationOf($user, $event);
         // In the app's own word for a ticket (setting ticket_word, e.g. "Pass"), as the website's forms.
         $form = EventWords::form($event->is_paid ? EventForms::paidRegistration($event, false) : EventForms::registration($event));
-        $closed = $event->registrationClosedReason();
+        $passes = PassesLeft::of($event, (int) $user->getAuthIdentifier());
+        $closed = $passes['sold_out'] ? 'Sold out.' : $event->registrationClosedReason();
 
         return ApiResponse::success([
             'kind' => $event->is_paid ? 'paid' : 'free',
@@ -65,7 +67,7 @@ class RegisterApiController extends Controller
             'seating' => $this->seating->isOn($event),
             // The form schema the website's event page draws (fields, sections, showWhen…).
             'form' => [
-                'fields' => $form['fields'],
+                'fields' => $event->is_paid ? PassesLeft::inForm($form['fields'], $event, $passes['tickets']) : $form['fields'],
                 'submit_label' => $event->is_paid ? 'Continue' : ($form['submitButtonLabel'] ?? 'Register'),
             ],
             // Filled in from their account.

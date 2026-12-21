@@ -120,31 +120,31 @@
             <div class="glass p-3 p-md-4 mb-4">
                 <div class="section-label mb-3">Registration</div>
                 {{-- Only whether tickets are left: names and prices show after signing in. --}}
-                @if ($tickets !== [])
-                    @php
-                        $lefts = array_column($tickets, 'left');
-                        $limited = $lefts !== [] && ! in_array(null, $lefts, true);
-                        $left = $limited ? array_sum($lefts) : null;
-                    @endphp
+                @if ($passes['sold_out'] || (! $closedReason && ($tickets !== [] || $event->capacity !== null)))
                     <div class="d-flex align-items-center gap-2 mb-3 fw-semibold">
-                        @if ($limited && $left === 0)
-                            <i class="fas fa-circle-xmark text-danger"></i><span class="text-danger">Sold out</span>
-                        @elseif ($limited && $left <= 10)
-                            <i class="fas fa-fire text-warning"></i><span>Only {{ $left }} {{ \Iquesters\Event\Support\EventWords::t($left === 1 ? 'ticket' : 'tickets') }} left</span>
+                        @if ($passes['availability'] === \Iquesters\Event\Support\PassesLeft::SOLD_OUT)
+                            <i class="fas fa-circle-xmark text-danger"></i><span class="text-danger">{{ $passes['label'] }}</span>
+                        @elseif ($passes['availability'] === \Iquesters\Event\Support\PassesLeft::AVAILABLE)
+                            <i class="fas fa-ticket" style="color: var(--theme-from);"></i><span>{{ $passes['label'] }}</span>
                         @else
-                            <i class="fas fa-ticket" style="color: var(--theme-from);"></i><span>{{ \Iquesters\Event\Support\EventWords::t('Tickets available') }}</span>
+                            <i class="fas fa-fire text-warning"></i><span>{{ $passes['label'] }}</span>
                         @endif
                     </div>
+                    @if ($passes['note'])<p class="small text-muted mb-3">{{ $passes['note'] }}</p>@endif
                 @endif
 
-                @if ($closedReason)
+                @if ($passes['sold_out'])
+                    <button type="button" class="btn btn-secondary w-100" disabled>Sold out</button>
+                    @if ($event->is_paid && $membershipUrl)
+                        <a href="{{ $membershipUrl }}" class="btn btn-outline-secondary w-100 mt-3 rounded-3">Become a member of {{ $event->organisation?->name }}</a>
+                    @endif
+                @elseif ($closedReason)
                     <div class="d-flex align-items-center gap-2 text-muted"><i class="fas fa-circle-info"></i><span>{{ $closedReason }}</span></div>
                     @if ($event->is_paid && $membershipUrl && ! $event->isPast() && ! $cancelled)
                         <a href="{{ $membershipUrl }}" class="btn btn-outline-secondary w-100 mt-3 rounded-3">Become a member of {{ $event->organisation?->name }}</a>
                     @endif
                 @else
                     <p class="small text-muted mb-3">
-                        @if ($event->capacity !== null){{ $event->seatsLeft() }} of {{ $event->capacity }} places left. @endif
                         {{ $event->is_paid ? \Iquesters\Event\Support\EventWords::t('Sign in to see the tickets and prices, register yourself and your guests, then pay by UPI.') : 'Sign in and register; bring guests if you like.' }}
                     </p>
                     <a href="{{ route('events.show', ['uid' => $event->uid, 'register' => 1]) }}" class="btn btn-theme w-100">{{ $event->is_paid ? \Iquesters\Event\Support\EventWords::t('Get tickets') : 'Register' }}</a>

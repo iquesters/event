@@ -38,7 +38,7 @@
                                 <li class="py-1">
                                     <div class="d-flex justify-content-between gap-2"><span>{{ $ticket['name'] }}</span><span class="fw-semibold text-nowrap">@if ($ticket['price'] < $ticket['regular_price'])<s class="fw-normal text-muted">{{ $money($ticket['regular_price']) }}</s> @endif{{ $ticket['price'] > 0 ? $money($ticket['price']) : 'Free' }}</span></div>
                                     @if ($ticket['price_note'])<div class="text-success-emphasis"><i class="fas fa-fw fa-tag"></i> {{ $ticket['price_note'] }}</div>@endif
-                                    @if ($ticket['left'] !== null)<div class="fw-semibold {{ $ticket['left'] === 0 ? 'text-danger' : 'text-muted' }}">{{ $ticket['left'] === 0 ? 'Sold out' : $ticket['left'].' left' }}</div>@endif
+                                    @if ($left = $passes['tickets'][$ticket['product_id']] ?? null)@if ($left['label'])<div class="fw-semibold {{ $left['availability'] === 'sold_out' ? 'text-danger' : 'text-warning-emphasis' }}">{{ $left['label'] }}</div>@endif @endif
                                     @if ($ticket['includes'])<div class="text-muted">Includes {{ $ticket['includes'] }}</div>@endif
                                     @include('event::partials.ticket-membership', ['ticket' => $ticket, 'event' => $event, 'money' => $money])
                                 </li>

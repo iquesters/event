@@ -45,6 +45,9 @@ class EventSeating
     /** How long chosen seats are kept for someone registering, when there's no time to book (EventBooking). */
     public const HOLD_MINUTES = 10;
 
+    /** seatsLeftFor(): every seat of the event, whatever ticket it is for. */
+    public const ALL_SEATS = '*';
+
     private static ?bool $installed = null;
 
     /** People choose seats at this event. */
@@ -559,6 +562,43 @@ class EventSeating
         }
 
         return false;
+    }
+
+    /**
+     * The free seats and all the seats people can have, for each thing the event's tickets are for
+     * ("" any seat: not one that a ticket of its own is for; "cat:Gold"; a zone's uid) and ALL_SEATS.
+     * Seats the viewer keeps while registering count as free.
+     *
+     * @return array<string, array{0: int, 1: int}> [left, total]
+     */
+    public function seatsLeftFor(Event $event, ?int $viewerId = null): array
+    {
+        $fors = self::zonedFors($event);
+        $counts = array_fill_keys([self::ALL_SEATS, '', ...$fors], [0, 0]);
+        $taken = $this->takenPlaces($event)
+            ->reject(fn (EventPlace $p) => $viewerId && $p->registration_id === null && (int) $p->held_by === $viewerId)
+            ->groupBy('zone_id');
+        foreach ($this->zones($event) as $zone) {
+            $places = $taken->get($zone->id, collect());
+            // Seats of one category at a time: a row, or the whole zone without numbers.
+            $parts = [[$zone->categoryOf(), $zone->capacity(), $places->count()]];
+            if ($zone->isNumbered()) {
+                $layout = $zone->layout();
+                $byRow = $places->countBy('seat_row');
+                $parts = [];
+                foreach ($layout->rows as $label => $count) {
+                    $parts[] = [$zone->categoryOf((string) $label), $count - count($layout->blockedIn((string) $label)), (int) $byRow->get((string) $label, 0)];
+                }
+            }
+            foreach ($parts as [$category, $total, $used]) {
+                $of = array_filter($fors, fn (string $for) => Seat::fitsFor($for, $zone->uid, $category));
+                foreach ([self::ALL_SEATS, ...($of ?: [''])] as $for) {
+                    $counts[$for] = [$counts[$for][0] + max(0, $total - $used), $counts[$for][1] + $total];
+                }
+            }
+        }
+
+        return $counts;
     }
 
     /** @return array<string, Seat[]> row => its free seats, front to back */
