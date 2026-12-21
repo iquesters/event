@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added (21 Dec)
+- **The event API says when the viewer's booking ran out of time** (`my_expired_note`): with no registration now and the last one cancelled as *Not paid in time*, the attendee's note (`EventBooking::TIME_UP_NOTE`), so apps can say the booking expired instead of only offering to register again. Null otherwise.
+
 ### Fixed (review of #19, 19 Dec)
 - **An old seat hold no longer stops a registration**: seats held on an earlier visit gave *Time's up!* even when registering without seats. It still shows when the seats chosen now ran out.
 - **Changing who comes checks the days' limits** also when the days aren't sent with the change.

@@ -92,6 +92,13 @@ class PublicEventApiController extends Controller
             ->where('user_id', $viewer->getAuthIdentifier())
             ->whereIn('status', EventRegistration::ACTIVE_STATUSES)
             ->first() : null;
+        // None now, but their last booking ran out of time: say so (not just Register again).
+        $expired = $viewer && ! $registration ? EventRegistration::query()
+            ->where('event_id', $event->id)
+            ->where('user_id', $viewer->getAuthIdentifier())
+            ->where('status', EventRegistration::STATUS_CANCELLED)
+            ->latest('updated_at')->latest('id')
+            ->first() : null;
 
         return ApiResponse::success(PublicEvents::card($event, $registration ? [(int) $event->id => $registration->status] : []) + [
             'description' => $event->description,
@@ -122,6 +129,8 @@ class PublicEventApiController extends Controller
             'my_registration_uid' => $registration?->uid,
             // Waiting to pay: its time to book (UTC; null: no time limit).
             'my_pay_by' => $registration?->status === EventRegistration::STATUS_AWAITING_PAYMENT ? $registration->pay_by?->copy()->utc()->format('Y-m-d\TH:i:s\Z') : null,
+            // No registration now because the last one wasn't paid in time: the note to show (null: none).
+            'my_expired_note' => EventBooking::cancelNote($expired?->cancel_reason),
             // Registering happens on the website for now (members' page, with ?register=1).
             'register_url' => PublicSite::route('events.show', ['uid' => $event->uid, 'register' => 1]),
         ], 'Event.');

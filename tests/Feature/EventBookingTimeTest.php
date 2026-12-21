@@ -151,6 +151,9 @@ class EventBookingTimeTest extends TestCase
         $card = $this->data($this->actingAs($rahul, 'sanctum')->getJson('/api/event/v1/me/registrations/'.$registration->uid));
         $this->assertSame([EventRegistration::STATUS_CANCELLED, 'Not paid in time', null], [$card['status'], $card['cancel_reason'], $card['pay_by']]);
         $this->assertSame(EventBooking::TIME_UP_NOTE, $card['cancel_note']);
+        // The event page says the booking expired (not just Register again); others see nothing.
+        $page = $this->data($this->actingAs($rahul, 'sanctum')->getJson('/api/event/v1/public/events/'.$event->uid));
+        $this->assertSame([EventBooking::TIME_UP_NOTE, null, null], [$page['my_expired_note'], $page['my_registration_uid'], $page['my_pay_by']]);
 
         // Someone else can have A1 now.
         $priya = $this->makeUser();
