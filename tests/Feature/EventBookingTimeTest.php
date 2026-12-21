@@ -3,6 +3,7 @@
 namespace Iquesters\Event\Tests\Feature;
 
 use Illuminate\Support\Carbon;
+use Iquesters\Commerce\Events\OrderStatusChanged;
 use Iquesters\Commerce\Models\Order;
 use Iquesters\Commerce\Services\OrderService;
 use Iquesters\Event\Enums\Module;
@@ -11,6 +12,7 @@ use Iquesters\Event\Models\EventPlace;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Models\EventVenue;
 use Iquesters\Event\Support\EventBooking;
+use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Tests\TestCase;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Organisation\Models\Organisation;
@@ -285,6 +287,42 @@ class EventBookingTimeTest extends TestCase
         $this->artisan('event:expire-bookings')->assertSuccessful();
         $this->assertSame([EventRegistration::STATUS_CANCELLED, Order::STATUS_CANCELLED], [$registration->fresh()->status, $order->fresh()->status]);
         $this->assertSame(0, EventPlace::query()->where('registration_id', $registration->id)->count());
+    }
+
+    public function test_a_payment_sent_while_the_late_bookings_are_being_cancelled_keeps_the_booking(): void
+    {
+        $this->minutes(25);
+        [$event, $stalls] = $this->seatedEvent();
+        $orders = [];
+        foreach (['Rahul' => 1, 'Priya' => 2, 'Amit' => 3] as $name => $seat) {
+            $user = $this->makeUser();
+            $this->hold($user, $event, ["{$stalls}/A/{$seat}"]);
+            $this->register($user, $event, $this->people(0, ['seats' => ["{$stalls}/A/{$seat}"]]))->assertOk();
+            $orders[$name] = Order::query()->latest('id')->first();
+        }
+        $registration = fn (string $name) => EventRegistration::query()->where('order_id', $orders[$name]->id)->sole();
+        $amit = $registration('Amit')->load('order', 'event');
+        $this->travel(26)->minutes();
+
+        // While Rahul's is cancelled, Priya's payment details come in: hers was loaded with his.
+        \Illuminate\Support\Facades\Event::listen(OrderStatusChanged::class, function (OrderStatusChanged $changed) use ($orders) {
+            if ($changed->order->id === $orders['Rahul']->id && $changed->to === Order::STATUS_CANCELLED) {
+                foreach (['Priya', 'Amit'] as $name) {
+                    app(OrderService::class)->markUnderReview($orders[$name]->fresh(), 'UTR 123456789012');
+                }
+            }
+        });
+        $this->artisan('event:expire-bookings')->assertSuccessful();
+
+        $this->assertSame([EventRegistration::STATUS_CANCELLED, Order::STATUS_CANCELLED], [$registration('Rahul')->status, $orders['Rahul']->fresh()->status]);
+        $this->assertSame([EventRegistration::STATUS_UNDER_REVIEW, Order::STATUS_UNDER_REVIEW], [$registration('Priya')->status, $orders['Priya']->fresh()->status]);
+        $this->assertSame(1, EventPlace::query()->where('registration_id', $registration('Priya')->id)->count());
+
+        // Even later, in the last moment before cancelling: Amit's was read as not paid.
+        $this->assertSame(Order::STATUS_AWAITING_PAYMENT, $amit->order->status);
+        $this->assertFalse(app(EventPaidRegistrar::class)->cancel($amit, null, EventBooking::NOT_PAID_IN_TIME, admin: true));
+        $this->assertSame([EventRegistration::STATUS_UNDER_REVIEW, null], [$registration('Amit')->status, $registration('Amit')->cancel_reason]);
+        $this->assertSame(1, EventPlace::query()->where('registration_id', $registration('Amit')->id)->count());
     }
 
     public function test_without_the_time_to_book_continue_to_payment_still_fixes_the_registration(): void

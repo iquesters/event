@@ -140,11 +140,15 @@ class EventBooking
 
         $cancelled = 0;
         foreach ($due as $registration) {
-            if (! self::isDue($registration)) {
+            // As it is now: cancelling the ones before it takes a while, and they may have sent their payment.
+            $registration = $registration->fresh(['order', 'event']);
+            if (! $registration || ! self::isDue($registration)) {
                 continue;
             }
             try {
-                app(EventPaidRegistrar::class)->cancel($registration, null, self::NOT_PAID_IN_TIME, admin: true);
+                if (! app(EventPaidRegistrar::class)->cancel($registration, null, self::NOT_PAID_IN_TIME, admin: true)) {
+                    continue;
+                }
                 $cancelled++;
                 static::logInfo('Booking ran out', ['registration' => $registration->uid, 'event' => $registration->event?->uid]);
             } catch (\Throwable $e) {

@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Fixed (review, 21 Dec)
+- **A payment sent just as the time to book runs out keeps the booking** (`EventBooking::expireDue()`): the job cancelled bookings as it had loaded them, so one whose payment details came in while it was still busy with the others was cancelled too. Each is looked at again, and its order once more when it is locked (commerce `OrderService::expire()`, needs commerce 2.3).
 - **Switching from online to in person checks the days' limits** (*Change my details*, `EventRegistrationEditor`): only the event's places were checked, so a full day could take more people. The days they come need room for them too (*Day 1 is full.*), with the event locked while it is saved; an organiser may still switch anyone.
 - **A zone or price category that tickets are for can't be removed or renamed away** from the venue (`EventVenues::save()`): the tickets of an event not over yet were left for seats that no longer exist. The form names the ticket and the event.
 

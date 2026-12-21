@@ -505,8 +505,13 @@ class EventPaidRegistrar
         ]));
     }
 
-    /** Cancel a registration whose order isn't paid (its order is cancelled too, giving back stock). */
-    public function cancel(EventRegistration $registration, ?int $by = null, ?string $reason = null, bool $admin = false): void
+    /**
+     * Cancel a registration whose order isn't paid (its order is cancelled too, giving back stock).
+     *
+     * @return bool false: left as it is, since they paid or sent their payment just now (only for a
+     *              booking whose time ran out)
+     */
+    public function cancel(EventRegistration $registration, ?int $by = null, ?string $reason = null, bool $admin = false): bool
     {
         $order = $registration->order;
         if ($order?->isPaid() && (float) $order->total > 0) {
@@ -517,10 +522,14 @@ class EventPaidRegistrar
         if (! $admin && $order && ! $order->isPaid() && ! EventBooking::open($order)) {
             throw new \DomainException(EventBooking::closedReason('cancelled'));
         }
-        DB::transaction(function () use ($registration, $order, $by, $reason) {
+        $cancelled = DB::transaction(function () use ($registration, $order, $by, $reason) {
             // A free order stays paid (nothing to give back); an unpaid one is cancelled.
             if ($order && ! $order->isPaid() && $order->status !== Order::STATUS_CANCELLED) {
-                $this->orders->cancel($order, $reason ?? 'Registration cancelled', $by);
+                if ($reason !== EventBooking::NOT_PAID_IN_TIME) {
+                    $this->orders->cancel($order, $reason ?? 'Registration cancelled', $by);
+                } elseif (! $this->orders->expire($order, $reason, $by)) {
+                    return false;
+                }
             } elseif ($order?->isComplimentary()) {
                 // A free pass goes back, for someone else.
                 $this->codes->release($order);
@@ -530,13 +539,20 @@ class EventPaidRegistrar
                 'cancel_reason' => $reason !== null ? mb_substr($reason, 0, 120) : null,
                 'pay_by' => null,
             ]);
+
+            return true;
         });
+        if (! $cancelled) {
+            return false;
+        }
         // Their email: time's up (not paid in time), or cancelled as they asked (not when an admin did).
         if ($reason === EventBooking::NOT_PAID_IN_TIME) {
             EventNotifications::timeUp($registration);
         } elseif (! $admin) {
             EventNotifications::cancelled($registration);
         }
+
+        return true;
     }
 
     /** The order's status changed (commerce OrderStatusChanged): the registration follows it. */
