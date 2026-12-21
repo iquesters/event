@@ -17,6 +17,9 @@
                     @if ($order)
                         <div class="font-monospace">{{ $order->reference }}</div>
                         <div>{{ $money($order->total) }} · {{ $order->statusLabel() }}</div>
+                        @if ($order->discount_code)
+                            <div class="text-muted">{{ $order->isComplimentary() ? 'Free pass' : 'Code' }} <span class="font-monospace">{{ $order->discount_code }}</span></div>
+                        @endif
                     @endif
                 </div>
             </div>

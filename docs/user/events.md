@@ -2,17 +2,26 @@
 
 ## For admins
 
-Open **Events → Manage events** and press **New event**.
+Open **Events → Manage events** and press **New event**. Setting up an event goes in steps, listed down the left; **Next** checks each step before moving on, and **Back** returns. Click a step's name to go straight to it: steps marked *Optional* can be passed by, and if something is still missing on the way, that step opens, marked in red. What you type is kept on this browser until you save, so you can leave and continue later (**Start over** clears it).
 
-1. Fill in the title, type, date and time, venue or online link, and a description.
-2. **Who can see it:** members of your organisation, or everyone (a public page).
-3. **Registration:** turn it on or off, set the number of places (leave empty for no limit) and a "register by" date.
-4. **Status:**
+1. **Basics:** the title, organisation, type and a description.
+2. **When and where:** date and time, the venue or online link.
+3. **Page look** (optional): the cover image and colour.
+4. **Features** (optional): what this event needs, e.g. Venue and seating, Days and sessions.
+5. **Seating** (with Venue and seating ticked): the venue whose seats people choose.
+6. **Registration:** registration on or off, the number of places (leave empty for no limit) and a "register by" date.
+7. **Tickets:** for a paid event, the tickets and their prices.
+8. **Feedback** (optional): ask attendees how it went.
+9. **Review and publish:** everything you entered, with **Edit** next to each step; then **Who can see it** (members of your organisation, or everyone on a public page) and the **Status**:
    - **Draft:** only admins see it, while you prepare it;
    - **Published:** members can see it and register;
    - **Cancelled:** it stays visible, marked cancelled, and nobody can register.
 
+Editing an event uses the same steps; every step is open, so click the one you want, change it and press **Save** (it is on every step).
+
 **Attendees** lists who registered, with their guests and notes. **Download CSV** gives the same list for Excel.
+
+**Check-in** (on the Attendees page) is for the entrance. Open it on a phone, press **Scan passes with the camera** and hold each pass's QR code in view; or type the code printed under the QR. Green means checked in, with the name and how many people the pass is for; scanning it again says when it was checked in. **Undo** puts back the last one. A pass that isn't paid yet, or is for another event, is turned away with the reason. The top shows how many people are in so far.
 
 You only see and edit the events of the organisations you manage. If you manage several, pick one in the header to see only its events.
 
@@ -42,7 +51,7 @@ A **free** event needs nothing more: people register with their guests.
 
 A **paid** event (needs the commerce and payment modules) has **its own tickets**. Everything else belongs to commerce:
 
-1. **On the event** (Manage events → the event → Edit), tick **Registration is paid**, then **Tickets → Add ticket**, one per price: name, price (0 for free), *how many can be sold* (shows *No limit* when left empty), *what's included* (e.g. Lunch, T-shirt), *only admins can give it* (crew, invited guests). Save: each ticket becomes a product in Commerce → Products. Change a price here any time; orders already made keep theirs. A ticket you remove goes off sale.
+1. **On the event** (Manage events → the event → Edit), tick **People pay to register**, then **Tickets → Add ticket**, one per price: name, price (0 for free), *how many can be sold* (shows *No limit* when left empty), *what's included* (e.g. Lunch, T-shirt), *only admins can give it* (crew, invited guests). Save: each ticket becomes a product in Commerce → Products. Change a price here any time; orders already made keep theirs. A ticket you remove goes off sale.
 2. **In Commerce → Products** (optional):
    - **Combinations**: a *Bundle* with one of the event's tickets inside (e.g. *Pass with membership* = the event's Pass + a membership product at ₹0). It is offered at registration next to the tickets.
    - **Donation**: a *Donation* product (the giver picks the amount). When the organisation has one, registration asks for an optional donation.
@@ -51,9 +60,58 @@ A **paid** event (needs the commerce and payment modules) has **its own tickets*
 
 Whether paying also approves a membership is a **community** setting (*approve_paid_memberships*, on by default).
 
+**Free passes and discounts** (the event's record → *Free passes and codes*): make a code and give it to people.
+
+- It gives **a free pass**, **percent off**, or **an amount off each ticket**; for one of the tickets or all of them.
+- *How many* limits its uses in all, *per person* limits one buyer, and it can have a last date. One ticket is one use.
+- People type it in **Discount or free pass code** when they register, and see at once what it takes off. A free pass is confirmed without payment.
+- Switch a code off any time; registrations already made keep theirs. **Attendees** shows who used which code.
+
 **People register** on the event page: their details, gender, meal and **ticket**, then each guest with their own ticket (a ticket with a membership inside needs that person's email). **Continue to payment** shows the total and the UPI QR. They pay, send the UTR and a screenshot, and the registration shows *Payment under review* until you verify it in **Payments**. Then it is *Confirmed*.
 
+**The time to book** (a super admin's setting, e.g. 25 minutes; at events with seating or a places limit): the clock starts at the first seat chosen (without seats, when the details are saved) and runs through the payment. The event page, the pass, My events and the payment page count it down. Until the payment details are sent, people may change their seats and who comes, or cancel, also after *Continue to payment*. If no payment details are sent in time, the registration is cancelled (*Not paid in time*) and its seats and places go to others; a late payment can't be sent. Someone who missed it can ask you to add them (**Add attendee**) while places are left. Payment details sent in time are kept for you to check, however long that takes; a payment you don't accept gives them a new time to pay.
+
 **Attendees** shows the counts for the caterer (confirmed people, veg / non-veg, adults / children) and each registration with everyone's ticket. **Add attendee** offers every ticket including admin-only ones (crew: ₹0, confirmed at once); for others record their cash in Payments → Record a payment with the order reference. **Download CSV** lists every person with their ticket.
+
+**Early-bird prices** (a ticket, under Tickets): tick *Early bird*, give the early price, and when it ends: a date and time, *for the first so many*, or both (whichever comes first). The price changes back by itself. The event page shows the regular price struck out and "Early bird until …, then ₹600". People who paid the early price keep it, also when they change their registration later.
+
+## Venues and seating
+
+Tick **Venue and seating** under *Features* to let people choose their seats.
+
+1. **Event → Venues → Add a venue**, once per place: its name, address, and its **zones** (blocks), front first. **Start from** a ready-made layout to have the zones filled in for you to change: a hall with an aisle, a theatre with three blocks and a balcony (with prices), round tables, an open lawn, or one hall set up two ways. The **Seat plan** under the zones shows the seats as people will see them and changes as you type; a zone that can't be drawn yet says what it needs. Each zone says (the rarer settings are under *More*, open by themselves when filled in):
+   - **Seats**: *Numbered seats in rows*, *Round tables with chairs*, or *Open* (just how many people: a lawn, standing).
+   - **Rows (or tables) and seats**, one line per group: `A-C: 10` is rows A, B and C with 10 seats each; a balcony's `AA-DD: 20` is rows AA, BB, CC and DD; for round tables `1-10: 8` is tables 1 to 10 with 8 chairs each. *Aisle after seat* (e.g. `5, 15`) leaves a gap there; *Seats nobody can choose* (e.g. `A1, B3-B5`) keeps seats back.
+   - **Price category** (VIP, Gold, Silver, Regular, or any name) and **Rows with another category** (e.g. `A-C: VIP; J-K: Silver`). Each category has its own colour on the plan.
+   - **Floor** (Ground, Balcony) and **Side** (Left, Centre, Right): blocks on one floor sit side by side; each floor is a tab for attendees. Leave both empty for a simple hall.
+   - **Entrance**: a zone's own gate; people see it with their seat.
+   - **Arrangement** (Theatre, Banquet): only for a venue set up in more than one way. Zone names must differ within one arrangement.
+
+   Saved, the venue shows its **Seat plan**: the stage, each arrangement, floors one above the other and blocks side by side, chairs coloured by category, round tables with their chairs, as people will see it. **Click a chair** on the plan so nobody can choose it (click again to free it); a seat someone already has at an event can't be blocked.
+2. **On the event**: choose the venue on the *Seating* step and, for a venue set up in more than one way, its **Arrangement** (empty: its first). Give each ticket the **seats it is for** (*Tickets* step): a price category (*VIP seats*: every VIP seat, whichever block) or a zone. A seat there is that ticket: VIP ₹2000, Gold ₹1200, Silver ₹800. *Any seat* covers seats with no ticket of their own.
+3. **People choose their seats** in the app or on the attendee website: each category with its price, a tab for each floor, the blocks side by side, then the seats; a block further back or upstairs says which way the stage is. At round tables they tap a chair, or the table to take its free chairs. They tap one seat per person coming in person; the seats are kept for them for 10 minutes while they fill in the form. If they choose none, or register on this website, everyone gets the best seats left for their ticket, side by side where possible.
+4. **Seats** (the event's links) shows the map with who sits where. Their pass, the event page and check-in show each person's seat and entrance.
+
+Once people have seats, the event's venue and arrangement can't change, and a zone with people's seats can't be removed or lose those seats. A zone can't move to another arrangement while an event uses it. Cancelling a registration, or someone moving to online, frees their seats.
+
+## Days and sessions
+
+Tick **Schedule** under *Features* for an event that runs over several days or has a programme. The event's links get **Days and sessions**:
+
+- **Days**: one for each date from the start to the end of the event (up to 31), named *Day 1*, *Day 2*… Change the end date and the days follow. Open a day to give it its own name ("Opening day"), its hours, and a **limit** on how many people may come that day.
+- **Which days will you come?** (more than one day): tick it and the registration form asks each person which days they come; a full day can't be ticked. They can change their days later from the event page or the app. Not ticked: everyone comes every day.
+- **Rooms**: where sessions are (a hall, a stage), with an optional note ("Second floor").
+- **Sessions**: a title, start and end, room, speakers (one per line or separated by commas), a description and an online link. A session falls on the day of its start time. **Limit the seats** for a workshop: people with a confirmed pass then reserve seats (for themselves and their guests) and a full session says so. With no limit, everyone with a pass may come. The limit can't be set below the seats already reserved.
+- **The event page and the app** show the schedule by day, with each session's time, room and speakers; people see *My schedule* (the sessions they reserved). Cancelling a registration gives the seats back.
+- **Check-in** asks where you check in: a day's **entrance** (each pass once that day; if someone didn't choose that day you're told, and they still get in) or a limited session's **own door** (only those with seats there). The counts are for that place. The attendee list and the CSV show the days each person chose.
+
+## Screens and the live feedback wall
+
+Tick **Screens** under *Features*. The event's links get **Screen and feedback wall**:
+
+- **The screen's address**: open it on the hall's computer or TV (press F11 for full screen). It needs no sign-in, so share it only with the people running the hall; *Make a new address* stops the old one.
+- **What it shows**: a welcome line, your **slides** (programme, lunch, thank-yous), the **live feedback wall**, the **rating so far** and a **QR code** to give feedback. It goes round them by itself and picks up new comments every few seconds.
+- **The wall**: when people give feedback they can tick *Show my comment on the screen*. With *Approve each comment* (on by default) a comment waits in the table below until you open it and choose *Show it*; you can hide any comment later. Anonymous feedback shows as "Anonymous". Feedback must be on for the event.
 
 ## Where and places
 

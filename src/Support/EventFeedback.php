@@ -39,11 +39,12 @@ class EventFeedback
 
     /**
      * @param  array<int|string, mixed>  $answers  question id => rating (1-5) | "1"/"0" | text
+     * @param  bool  $wall  they agreed to show their comment on the event's screen (Screens)
      *
      * @throws \DomainException when feedback is closed for the user
      * @throws ValidationException
      */
-    public function submit(Authenticatable $user, Event $event, array $answers, bool $anonymous = false): EventFeedbackResponse
+    public function submit(Authenticatable $user, Event $event, array $answers, bool $anonymous = false, bool $wall = false): EventFeedbackResponse
     {
         if ($reason = $this->closedReason($user, $event)) {
             throw new \DomainException($reason);
@@ -63,12 +64,16 @@ class EventFeedback
         }
         Validator::make(['answers' => $answers], $rules, ['answers.*.required' => 'Please answer this question.'], $attributes)->validate();
 
-        return DB::transaction(function () use ($user, $event, $questions, $answers, $anonymous) {
+        // Screens: a comment goes on the wall (or waits for approval) only with their yes.
+        $hasComment = $questions->where('type', EventFeedbackQuestion::TYPE_TEXT)->contains(fn ($q) => trim((string) ($answers[$q->id] ?? '')) !== '');
+        $wallStatus = $hasComment ? app(EventScreens::class)->wallStatusFor($event, $wall) : null;
+
+        return DB::transaction(function () use ($user, $event, $questions, $answers, $anonymous, $wallStatus) {
             $response = EventFeedbackResponse::create([
                 'event_id' => $event->id,
                 'user_id' => $user->getAuthIdentifier(),
                 'anonymous' => $anonymous && $event->feedback_anonymous,
-            ]);
+            ] + ($wallStatus ? ['wall' => true, 'wall_status' => $wallStatus] : []));
 
             foreach ($questions as $question) {
                 $value = $answers[$question->id] ?? null;

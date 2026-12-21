@@ -1,0 +1,111 @@
+# Event API (`/api/event/v1`)
+
+Declared in `composer.json` (`extra.platform.api`), routes in `routes/api.v1.php`. Answers use foundation's envelope (`response_schema.data`; lists have `response_schema.meta.pagination`). Times are UTC (ISO 8601, `2027-01-03T04:30:00Z`); apps show them in the phone's own zone.
+
+After adding or changing routes on a server that caches routes, run `php artisan route:cache` again (deploys do).
+
+## Events anyone can find (no sign-in)
+
+| | |
+|---|---|
+| `GET /public/events` | Public events; signed in, also the person's organisations' members-only ones. `q`, `when=upcoming\|week\|past`, `mode=in_person\|online`, `price=free\|paid`, `organisation`, `mine=1`, `page`, `per_page` (max 50). |
+| `GET /public/events/{uid}` | One event: the card, the description, tickets, seats left, going / interested, the viewer's `registration_status`, `register_url`. |
+
+Signed in means the website's session, or an app's `Authorization: Bearer {token}` (Sanctum).
+
+## My events (sign-in needed)
+
+| | |
+|---|---|
+| `GET /me/registrations?when=upcoming` | The person's registrations for events not over yet, soonest first. Only those holding places (confirmed, awaiting payment, payment being checked). |
+| `GET /me/registrations?when=past` | Registrations for events that are over (any status), latest first. |
+| `GET /me/registrations/{uid}` | One registration, plus `people`, `note`, `join_url`, `maps_url`, `registered_at`. |
+
+A registration:
+
+```json
+{
+  "uid": "01M9…",
+  "status": "registered",            // registered | awaiting_payment | payment_under_review | cancelled
+  "status_label": "Confirmed",       // "Event cancelled" when the event is
+  "people_count": 2,
+  "attend_label": "1 in person · 1 online",
+  "checked_in_at": null,
+  "pass_code": "01M9…",              // what the pass's QR holds; only once confirmed (null while waiting to pay, or cancelled)
+  "order_uid": "01M9…",              // paid registrations: pay or see it, /api/payment/v1/me/payments/{order_uid}
+  "to_pay": false,
+  "pay_by": null,                    // waiting to pay: the time to book (UTC), a countdown; not paid by then, it's cancelled
+  "cancel_reason": null,             // cancelled: why, e.g. "Not paid in time"
+  "event": { "uid": "…", "title": "…", "starts_at": "…", "where_label": "…", "colors": { "from": "…", "to": "…" }, … }
+}
+```
+
+- `join_url` (the online link) is given only once the registration is confirmed, and only to people joining online (an online event, or someone in the registration chose Online).
+- Someone else's registration answers 404.
+- `pass_code` is the registration's uid. The organisers scan it on the website's check-in page (*Attendees → Check-in*); then `checked_in_at` is set.
+
+## How many tickets are left
+
+`GET /public/events/{uid}` says it in words, worked out from the share left (`Support/PassesLeft.php`), so every app says the same:
+
+- each of `tickets`: `availability` (`available`, `filling_fast`, `low`, `sold_out`) and `availability_label` ("Only 3 left"; null while there are plenty or there is no limit).
+- `passes`, the event as a whole: `availability`, `label` ("Tickets available", "Only 5 tickets left"; in the app's word for a ticket), `note` (e.g. full in person, still open online; else null) and `sold_out` (nobody can register because of it: leave the register button out).
+
+A ticket's limit, the event's places and, with seating, the free seats it is for all count. Unpaid orders and kept seats are taken until they run out; the seats the viewer keeps are free to them. In the registration form a sold-out ticket's option has `disabled: true`.
+
+## Seats (Venue and seating)
+
+When an event has seating, `GET /public/events/{uid}` says `seating: true` and gives `venue` (name, address, city).
+
+- `GET /public/events/{uid}/seats`: the seat map. `hold_minutes`; `arrangement` (how the venue is set up for this event, e.g. Theatre); `categories` (the price categories in order: `name`, `color`, `tickets` with name and price); and `zones` front first: `uid`, `name`, `gate`, `color`, `numbered`, `capacity`, `left`, `tickets` (name, price: a seat here is that ticket, by its zone or its category), and where it is: `arrangement`, `floor` (null with one floor), `side` (`left`, `centre`, `right` or null for the whole width), `kind` (`numbered`, `tables`, `open`), `tables` (true: each row is a round table, its label the table's number), `category`. Numbered zones and tables add `aisles` (an aisle after these seat numbers) and `rows` (`label`, `count`, `taken`, `blocked`, `mine`, and `category` when the row's differs from its zone's); open zones add `mine` (places the viewer keeps). Signed in, the viewer's own seats are under `mine`, not `taken`. Apps draw floors as tabs and a floor's blocks side by side (zones with the same `floor`, `side` set).
+- `POST /me/events/{uid}/seats/hold` `{ seats: [keys] }`: keeps those seats for `hold_minutes` (the viewer's earlier ones go back; `[]` lets them all go). Answers `held`, `taken` (someone else has them) and `until` (null when every seat asked for is already the viewer's registration's own, as when changing who comes). The time runs from the first seat chosen: choosing again while seats are kept keeps it.
+- A seat's key is `{zone uid}/{row}/{number}` (`…/A/12`); an open zone's place is the zone's uid, once per place.
+- `quote` and `register` take `seats: [keys]`, one for each person coming in person, in order (the registrant, then the guests); each person's ticket comes from their seat: the ticket for its zone, else for its category. Without `seats`, the best seats left for each person's ticket are given. A seat taken meanwhile is refused with a message.
+- `GET /me/registrations/{uid}`: each person has `seat` ("Stalls A12") and `gate`.
+
+## Days and sessions (Schedule)
+
+When an event has the Schedule pack, `GET /public/events/{uid}` gives `schedule` (null otherwise):
+
+- `days`: each with `uid`, `label`, `date`, `starts_at`, `ends_at` (UTC, ISO 8601), `coming` (signed in: whether the viewer comes that day) and `sessions`.
+- A session: `uid`, `title`, `description`, `speakers` (a list), `starts_at`, `ends_at`, `room` (`name`, `note`), `limited`, `capacity`, `seats_left`, `full`, `over`, `reserved` (seats the viewer holds), `max_seats` (how many they may reserve: them and their guests), `has_online`, and `online_url` only for confirmed pass holders.
+- `ask_days`, `may_change_days`, `may_reserve` say what the viewer can do.
+
+Signed in (`/me/events/{uid}/…`), each answering `{ schedule, my_schedule }`:
+
+- `POST sessions/{session}/reserve` `{ seats }` (default 1): reserve at a limited session, or change how many. A full session, too many seats or an unconfirmed pass comes back as an error under `seats`.
+- `POST sessions/{session}/cancel`: give the seats back.
+- `PUT days` `{ days: [day uids] }`: change the days they come (when the event asks); a full day comes back under `days`.
+
+When the event asks, the registration form has a `days` checkbox field (`options`: one per day, `value` = the day's uid, `disabled` when full, `hint` with the places left); `register` takes `days: [uids]`. `GET /me/registrations/{uid}` adds `days` (the labels chosen, `[]` = every day) and `my_schedule` (the sessions reserved, each with its `day`).
+
+## Registering from the app (sign-in needed)
+
+| | |
+|---|---|
+| `GET /me/events/{uid}/registration` | `{kind: free\|paid, may_register, reason, registration, form: {fields, submit_label}, values}`. `form.fields` is the website's form schema (sections, text, select, radio, checkbox, repeater; `showWhen` / `requiredWhen`); `values` its prefill. When `may_register` is false, `reason` says why and `registration` is the one they have. |
+| `POST /me/events/{uid}/quote` | Paid only: the filled form in, `{lines, donation, discount, code, total}` out. A line: `who`, `ticket`, `price`, `discount` (what a code takes off it). `code`: null, or `{code, ok, message}` for the code typed in; after 15 different codes refused at the event, `ok` is false with *Too many codes tried. Please try again in N minutes.* (10 minutes from the last one; `register` then refuses a code on `errors.code` too). 60 a minute. |
+| `POST /me/events/{uid}/register` | The filled form (only the fields shown). Answers `registration` (`uid`, `status`, `status_label`, `order_uid`, `to_pay`); for a paid event, pay `order_uid` through the payment API. A 422 has `errors` keyed by field (`guests.0.relation`). 10 a minute. |
+
+## The viewer on event cards
+
+With a session or Bearer token, every event card (lists and one event) says where the viewer stands:
+
+| Field | Meaning |
+|---|---|
+| `registered` | any active registration: confirmed, waiting to pay, or payment being checked |
+| `registration_status` | `registered` (confirmed), `awaiting_payment`, `payment_under_review`, or `null` |
+| `to_pay` | `true` while it waits to pay: show **Pay now**, not "You're going" |
+| `my_registration_uid` | one event only: the viewer's registration (its pass, or Pay now, through `/me/registrations/{uid}`) |
+| `my_pay_by` | one event only, while it waits to pay: the time to book (UTC; `null`: no time limit). Show a countdown; not paid by then, it's cancelled |
+
+## The registrant's own actions (sign-in needed)
+
+`GET /me/registrations/{uid}` has `actions`: `{may_cancel, may_change, may_edit, feedback: {open, reason}}`, by the event page's rules. Then, with the **event's** uid:
+
+| | |
+|---|---|
+| `POST /me/events/{uid}/cancel` | Cancel, unpaid: with the time to book on, until payment details are sent (also after *Continue to payment*); off, until they go on to pay. Not once paid or being checked: the reason comes back as a 422. |
+| `GET` / `POST /me/events/{uid}/change` | Paid, until payment details are sent and within the time to book (setting off: until they go on to pay): the registration form again, filled in (no Terms); the change keeps the order and its number at today's prices, and opens it again if they had gone on to pay. The `GET` says `seating` (the app shows the seats step first, the registration's seats already chosen). Answers `{uid, status, order_uid, to_pay, pay_by, message}`; the time to book carries on. |
+| `GET` / `PUT /me/events/{uid}/details` | Correct names, mobiles, meals… until registration closes (people can't be added or removed here). |
+| `GET` / `POST /me/events/{uid}/feedback` | `{open, reason, form}`; send `q{question id}` answers (and `anonymous` when the event allows it). |

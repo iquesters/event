@@ -37,6 +37,9 @@ class PublicEventController extends Controller
             'event' => $event,
             'closedReason' => $event->registrationClosedReason(),
             'tickets' => $event->is_paid ? EventPaidRegistrar::prices($event) : [],
+            'passes' => \Iquesters\Event\Support\PassesLeft::of($event, auth()->id()),
+            // Schedule: the days and sessions (read only here).
+            'schedule' => app(\Iquesters\Event\Services\EventSchedule::class)->payload($event),
             // People, guests included: approved ("going"), and paid but their payment still being
             // checked ("interested"). Not yet paid, or cancelled: neither.
             'going' => (int) $event->registrations()->where('status', EventRegistration::STATUS_REGISTERED)->sum(\Illuminate\Support\Facades\DB::raw('1 + guests')),
@@ -44,7 +47,7 @@ class PublicEventController extends Controller
             'interestedWord' => \Iquesters\Event\Support\EventWords::interested(),
             // The organiser: its logo, and its public page when switched on.
             'logoUrl' => $organisation && class_exists($profile) && $organisation->getMetaValue($profile::LOGO) && Route::has('organisations.logo')
-                ? route('organisations.logo', $organisation->uid) : null,
+                ? (method_exists($profile, 'logoUrl') ? $profile::logoUrl($organisation) : route('organisations.logo', $organisation->uid)) : null,
             'organisationUrl' => $organisation && class_exists($profile) && $profile::isPublic($organisation) && Route::has('organisations.public')
                 ? route('organisations.public', $organisation->uid) : null,
             'membershipUrl' => Route::has('community.membership') ? route('community.membership', ['organisation' => $organisation?->uid]) : null,

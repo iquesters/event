@@ -8,6 +8,7 @@ use Iquesters\Commerce\Models\Product;
 use Iquesters\Commerce\Services\OrderService;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventProducts;
@@ -124,6 +125,36 @@ class EventPaidRegistrationTest extends TestCase
         \Iquesters\Event\Support\EventWords::flush();
     }
 
+    public function test_you_and_your_guests_are_asked_alike_and_the_mobile_label_is_a_setting(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $admin = $this->memberOf($organisation, 'admin');
+        $event = $this->paidEvent($organisation, $admin);
+        $same = function (array $form, array $ids) {
+            $fields = collect($form['fields']);
+            $guest = collect($fields->firstWhere('id', 'guests')['fields']);
+            foreach ($ids as $id) {
+                $this->assertSame(
+                    [$fields->firstWhere('id', $id)['type'], $fields->firstWhere('id', $id)['label']],
+                    [$guest->firstWhere('id', $id)['type'], $guest->firstWhere('id', $id)['label']],
+                    $id
+                );
+            }
+
+            return [$fields->firstWhere('id', 'phone')['label'], $fields->firstWhere('id', 'meal')['type']];
+        };
+
+        // Registering, adding an attendee and correcting details: the meal as buttons, one mobile label.
+        $this->assertSame(['Mobile (WhatsApp)', 'radio'], $same(EventForms::paidRegistration($event, false), ['phone', 'meal', 'gender']));
+        $same(EventForms::paidRegistration($event, true), ['phone', 'meal', 'gender']);
+        $same(EventRegistrationEditor::form($event, false), ['phone', 'meal', 'gender']);
+
+        // Organisers who don't use WhatsApp say just "Mobile".
+        ConfProvider::from(\Iquesters\Event\Enums\Module::EVENT)->update(['mobile_label' => 'Mobile']);
+        $this->assertSame(['Mobile', 'radio'], $same(EventForms::paidRegistration($event, false), ['phone']));
+        $this->assertSame(['Mobile', 'radio'], $same(EventRegistrationEditor::form($event, true), ['phone']));
+    }
+
     public function test_tickets_made_on_the_event_are_commerce_products_and_bundles_come_from_commerce(): void
     {
         $organisation = $this->makeOrganisation();
@@ -134,7 +165,7 @@ class EventPaidRegistrationTest extends TestCase
         $form = collect(EventForms::details()['fields']);
         $this->assertNotContains('donation_product_id', $form->pluck('id')->all());
         $this->assertNotContains('reference_prefix', $form->pluck('id')->all());
-        $this->assertSame(['product_id', 'name', 'price', 'limit', 'includes', 'for', 'attend', 'admin_only'], array_column($form->firstWhere('id', 'tickets')['fields'], 'id'));
+        $this->assertSame(['product_id', 'name', 'price', 'limit', 'includes', 'for', 'attend', 'early_bird', 'early_price', 'early_until', 'early_first', 'zone', 'admin_only'], array_column($form->firstWhere('id', 'tickets')['fields'], 'id'));
 
         $tickets = collect($event->paid_settings['tickets'])->keyBy('name');
         $this->assertSame(['Guest pass', 'Child', 'Crew'], $tickets->keys()->all());
@@ -165,11 +196,16 @@ class EventPaidRegistrationTest extends TestCase
         $this->assertSame([true, 50], [$early->track_stock, $early->stock_quantity]);
 
         // The public page says only whether tickets are left: names and prices after signing in.
+        // (Saved above without "registration open": closed, so it doesn't say there are any.)
         $event->forceFill(['visibility' => Event::VISIBILITY_PUBLIC])->save();
+        $this->get('/e/'.$event->uid)->assertOk()->assertSee('Registration is closed.')->assertDontSee('Tickets available');
+        $event->refresh()->forceFill(['registration_open' => true])->save();
         $this->get('/e/'.$event->uid)->assertOk()->assertSee('Tickets available')->assertDontSee('Early bird')->assertDontSee('₹650');
         // When every ticket is limited: few left, then sold out.
         Product::query()->whereIn('id', collect($event->fresh()->paid_settings['tickets'])->pluck('product_id'))->update(['track_stock' => true, 'stock_quantity' => 5, 'stock_reserved' => 0]);
-        $this->get('/e/'.$event->uid)->assertOk()->assertSeeText('tickets left');
+        $this->get('/e/'.$event->uid)->assertOk()->assertSee('Tickets available'); // none sold: no numbers
+        Product::query()->whereIn('id', collect($event->fresh()->paid_settings['tickets'])->pluck('product_id'))->update(['stock_reserved' => 4]);
+        $this->get('/e/'.$event->uid)->assertOk()->assertSeeTextInOrder(['Only', 'left']);
         Product::query()->whereIn('id', collect($event->fresh()->paid_settings['tickets'])->pluck('product_id'))->update(['stock_reserved' => 5]);
         $this->get('/e/'.$event->uid)->assertOk()->assertSee('Sold out');
     }
@@ -711,6 +747,36 @@ class EventPaidRegistrationTest extends TestCase
         // The wife's pass is for in person only too; the registrant's (with membership) as well. Meals change freely.
         $this->actingAs($admin)->putJson('/events/manage/registrations/'.$registration->uid, array_replace_recursive($edit, ['guests' => [1 => ['meal' => 'veg']]]))->assertOk();
         $this->assertSame([2, 0], [$registration->fresh()->veg, $registration->fresh()->non_veg]);
+    }
+
+    public function test_switching_to_in_person_needs_room_on_the_days_chosen(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $admin = $this->memberOf($organisation, 'admin');
+        $starts = now()->addWeek()->setTime(10, 0);
+        $event = $this->paidEvent($organisation, $admin, [
+            'location_type' => 'hybrid', 'online_url' => 'https://meet.example.test/ttv-meet', 'features' => ['schedule'],
+            'starts_at' => $starts->format('Y-m-d\TH:i'), 'ends_at' => $starts->copy()->addDay()->setTime(18, 0)->format('Y-m-d\TH:i'),
+            'tickets' => [['name' => 'Guest pass', 'price' => 600, 'for' => 'everyone']],
+        ]);
+        $this->actingAs($admin)->putJson("/events/manage/{$event->uid}/schedule", ['ask_days' => true])->assertOk();
+        [$one, $two] = $event->days()->get()->all();
+        $this->putJson("/events/manage/days/{$one->uid}", ['label' => 'Day 1', 'capacity' => 1])->assertOk();
+        // Day 1 has one place, taken; someone joins that day online, which takes none.
+        $this->register($event, $this->memberOf($organisation), ['attend_mode' => 'in_person', 'days' => [$one->uid]])->assertOk();
+        $online = $this->memberOf($organisation);
+        $this->register($event, $online, ['attend_mode' => 'online', 'meal' => null, 'days' => [$one->uid]])->assertOk();
+        $registration = EventRegistration::query()->where('user_id', $online->id)->sole();
+
+        $here = ['attend_mode' => 'in_person', 'meal' => 'veg'] + EventRegistrationEditor::formData($registration->fresh());
+        $this->actingAs($online)->putJson("/events/{$event->uid}/registration", $here)
+            ->assertStatus(422)->assertJsonValidationErrors(['attend_mode' => 'Day 1 is full.']);
+        $this->assertSame(1, $registration->fresh()->onlineCount());
+
+        // Coming on the other day: there is room.
+        $registration->fresh()->update(['days' => [$two->id]]);
+        $this->putJson("/events/{$event->uid}/registration", $here)->assertOk();
+        $this->assertSame([1, 1], array_values(app(EventSchedule::class)->dayCounts($event->fresh())));
     }
 
     public function test_the_registration_changes_before_going_on_to_pay_and_then_stays(): void

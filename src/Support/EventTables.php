@@ -4,7 +4,7 @@ namespace Iquesters\Event\Support;
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Illuminate\Support\Str;
+use Iquesters\Foundation\Support\Uid;
 
 /**
  * The module's generic tables (user-interface table schemas). The Attendees
@@ -16,6 +16,22 @@ class EventTables
     public const ATTENDEES = 'event-attendees';
 
     public const ATTENDEE_ROW = 'event.attendee';
+
+    /** A paid event's codes (free passes, money off). */
+    public const CODES = 'event-codes';
+
+    /** Saved venues (Venue and seating). */
+    public const VENUES = 'event-venues';
+
+    /** An event's feedback for its screen's wall (Screens). */
+    public const WALL = 'event-wall';
+
+    /** Schedule: an event's days, rooms and sessions. */
+    public const DAYS = 'event-days';
+
+    public const ROOMS = 'event-rooms';
+
+    public const SESSIONS = 'event-sessions';
 
     public static function attendees(): array
     {
@@ -47,30 +63,191 @@ class EventTables
         ];
     }
 
+    public static function codes(): array
+    {
+        return [
+            'entity' => 'product_discounts',
+            // Replaced per event by the codes page.
+            'data_url' => '/events/manage/codes/data',
+            'dt-options' => [
+                'columns' => [
+                    ['data' => 'name', 'title' => 'For', 'visible' => true, 'link' => true, 'form-schema-uid' => EventForms::CODE],
+                    ['data' => 'code', 'title' => 'Code', 'visible' => true],
+                    ['data' => 'what_label', 'title' => 'Gives', 'visible' => true],
+                    ['data' => 'ticket_label', 'title' => 'Ticket', 'visible' => true, 'orderable' => false],
+                    ['data' => 'used_label', 'title' => 'Used', 'visible' => true],
+                    ['data' => 'until_label', 'title' => 'Until', 'visible' => true],
+                    ['data' => 'status_label', 'title' => 'Status', 'visible' => true],
+                ],
+                'options' => ['pageLength' => 25, 'order' => [], 'responsive' => true],
+            ],
+            'default_view_mode' => 'table',
+        ];
+    }
+
+    public static function venues(): array
+    {
+        return [
+            'entity' => 'event_venues',
+            'data_url' => '/events/manage/venues/data',
+            // The venue, then its seat plan: the zones, rows and seat numbers as people will see them.
+            'record' => [['form' => EventForms::VENUE, 'mode' => 'view'], ['html' => '/events/manage/venues/{uid}/plan', 'title' => 'Seat plan']],
+            'dt-options' => [
+                'columns' => [
+                    ['data' => 'name', 'title' => 'Venue', 'visible' => true, 'link' => true, 'form-schema-uid' => EventForms::VENUE],
+                    ['data' => 'city', 'title' => 'City', 'visible' => true],
+                    ['data' => 'zones_label', 'title' => 'Zones', 'visible' => true, 'orderable' => false],
+                    ['data' => 'capacity_label', 'title' => 'Holds', 'visible' => true, 'orderable' => false],
+                    ['data' => 'organisation', 'title' => 'Organisation', 'visible' => true, 'orderable' => false],
+                    ['data' => 'status_label', 'title' => 'Status', 'visible' => true],
+                ],
+                'options' => ['pageLength' => 25, 'order' => [], 'responsive' => true],
+            ],
+            'default_view_mode' => 'table',
+        ];
+    }
+
+    public static function wall(): array
+    {
+        return [
+            'entity' => 'event_feedback_responses',
+            // Replaced per event by the screen page.
+            'data_url' => '/events/manage/screen/wall',
+            'dt-options' => [
+                'columns' => [
+                    ['data' => 'text', 'title' => 'Feedback', 'visible' => true, 'link' => true, 'form-schema-uid' => EventForms::WALL_POST, 'orderable' => false],
+                    ['data' => 'who', 'title' => 'From', 'visible' => true, 'orderable' => false],
+                    ['data' => 'rating_label', 'title' => 'Rating', 'visible' => true, 'orderable' => false],
+                    ['data' => 'wall_label', 'title' => 'On the screen', 'visible' => true],
+                    ['data' => 'sent_at', 'title' => 'Sent', 'visible' => true],
+                ],
+                'options' => ['pageLength' => 25, 'order' => [], 'responsive' => true],
+            ],
+            'default_view_mode' => 'table',
+        ];
+    }
+
+    /** Schedule: an event's days (made from its dates; a row opens the form event-day). */
+    public static function days(): array
+    {
+        return [
+            'entity' => 'event_days',
+            // Replaced per event by the schedule page.
+            'data_url' => '/events/manage/schedule/days',
+            'dt-options' => [
+                'columns' => [
+                    ['data' => 'label', 'title' => 'Day', 'visible' => true, 'link' => true, 'form-schema-uid' => ScheduleForms::DAY, 'orderable' => false],
+                    ['data' => 'date_label', 'title' => 'Date', 'visible' => true, 'orderable' => false],
+                    ['data' => 'hours_label', 'title' => 'Hours', 'visible' => true, 'orderable' => false],
+                    ['data' => 'coming_label', 'title' => 'Coming', 'visible' => true, 'orderable' => false],
+                    ['data' => 'checked_in_label', 'title' => 'Checked in', 'visible' => true, 'orderable' => false],
+                    ['data' => 'sessions_label', 'title' => 'Sessions', 'visible' => true, 'orderable' => false],
+                ],
+                'options' => ['pageLength' => 50, 'order' => [], 'responsive' => true],
+            ],
+            'default_view_mode' => 'table',
+        ];
+    }
+
+    public static function rooms(): array
+    {
+        return [
+            'entity' => 'event_rooms',
+            'data_url' => '/events/manage/schedule/rooms',
+            'dt-options' => [
+                'columns' => [
+                    ['data' => 'name', 'title' => 'Room', 'visible' => true, 'link' => true, 'form-schema-uid' => ScheduleForms::ROOM, 'orderable' => false],
+                    ['data' => 'capacity_label', 'title' => 'Seats', 'visible' => true, 'orderable' => false],
+                    ['data' => 'note', 'title' => 'Where', 'visible' => true, 'orderable' => false],
+                    ['data' => 'sessions_label', 'title' => 'Sessions', 'visible' => true, 'orderable' => false],
+                ],
+                'options' => ['pageLength' => 50, 'order' => [], 'responsive' => true],
+            ],
+            'default_view_mode' => 'table',
+        ];
+    }
+
+    public static function sessions(): array
+    {
+        return [
+            'entity' => 'event_sessions',
+            'data_url' => '/events/manage/schedule/sessions',
+            'dt-options' => [
+                'columns' => [
+                    ['data' => 'title', 'title' => 'Session', 'visible' => true, 'link' => true, 'form-schema-uid' => ScheduleForms::SESSION, 'orderable' => false],
+                    ['data' => 'day_label', 'title' => 'Day', 'visible' => true, 'orderable' => false],
+                    ['data' => 'time_label', 'title' => 'Time', 'visible' => true, 'orderable' => false],
+                    ['data' => 'room_label', 'title' => 'Room', 'visible' => true, 'orderable' => false],
+                    ['data' => 'speakers_label', 'title' => 'Speakers', 'visible' => true, 'orderable' => false],
+                    ['data' => 'seats_label', 'title' => 'Seats', 'visible' => true, 'orderable' => false],
+                    ['data' => 'checked_in_label', 'title' => 'At the door', 'visible' => true, 'orderable' => false],
+                ],
+                'options' => ['pageLength' => 50, 'order' => [], 'responsive' => true],
+            ],
+            'default_view_mode' => 'table',
+        ];
+    }
+
+    public static function ensureDays()
+    {
+        return self::ensure(self::DAYS, 'Event days', 'The days of a multi-day event', self::days());
+    }
+
+    public static function ensureRooms()
+    {
+        return self::ensure(self::ROOMS, 'Event rooms', 'Where sessions are', self::rooms());
+    }
+
+    public static function ensureSessions()
+    {
+        return self::ensure(self::SESSIONS, 'Event sessions', 'Talks, workshops and more, by day', self::sessions());
+    }
+
+    public static function ensureVenues()
+    {
+        return self::ensure(self::VENUES, 'Venues', 'Saved venues with their zones and seats', self::venues());
+    }
+
+    public static function ensureWall()
+    {
+        return self::ensure(self::WALL, 'Feedback wall', 'Feedback people agreed to show on the event screen', self::wall());
+    }
+
     /** The Attendees table schema (made or brought up to date), as user-interface's TableSchema. */
     public static function ensureAttendees()
+    {
+        return self::ensure(self::ATTENDEES, 'Attendees', 'Who registered for the event', self::attendees());
+    }
+
+    /** The codes table schema, likewise. */
+    public static function ensureCodes()
+    {
+        return self::ensure(self::CODES, 'Free passes and codes', 'Codes people type when they register', self::codes());
+    }
+
+    private static function ensure(string $slug, string $name, string $description, array $table)
     {
         $model = 'Iquesters\UserInterface\Models\TableSchema';
         if (! class_exists($model) || ! Schema::hasTable('table_schemas')) {
             return null;
         }
-        $schema = json_encode(self::attendees(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        $row = DB::table('table_schemas')->where('slug', self::ATTENDEES)->first();
+        $schema = json_encode($table, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $row = DB::table('table_schemas')->where('slug', $slug)->first();
         if (! $row) {
             DB::table('table_schemas')->insert([
-                'uid' => (string) Str::ulid(),
-                'slug' => self::ATTENDEES,
-                'name' => 'Attendees',
-                'description' => 'Who registered for the event',
+                'uid' => Uid::make(),
+                'slug' => $slug,
+                'name' => $name,
+                'description' => $description,
                 'schema' => $schema,
                 'status' => 'active',
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
-        } elseif (json_decode((string) $row->schema, true) != self::attendees()) {
+        } elseif (json_decode((string) $row->schema, true) != $table) {
             DB::table('table_schemas')->where('id', $row->id)->update(['schema' => $schema, 'updated_at' => now()]);
         }
 
-        return $model::query()->where('slug', self::ATTENDEES)->first();
+        return $model::query()->where('slug', $slug)->first();
     }
 }

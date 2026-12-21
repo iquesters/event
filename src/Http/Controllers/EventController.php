@@ -3,6 +3,7 @@
 namespace Iquesters\Event\Http\Controllers;
 
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Route;
@@ -10,12 +11,16 @@ use Illuminate\View\View;
 use Iquesters\Commerce\Support\OrderException;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Services\EventSchedule;
+use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Support\EventAccess;
+use Iquesters\Event\Support\EventBooking;
 use Iquesters\Event\Support\EventFeedback;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventRegistrar;
 use Iquesters\Event\Support\EventRegistrationEditor;
+use Iquesters\Foundation\Support\PublicSite;
 use Iquesters\Organisation\Support\OrganisationAccess;
 use Iquesters\Organisation\Support\OrganisationContext;
 
@@ -27,9 +32,20 @@ class EventController extends Controller
 {
     public function __construct(private EventRegistrar $registrar, private OrganisationContext $context, private EventFeedback $feedback, private EventPaidRegistrar $paid) {}
 
-    public function index(Request $request): View
+    public function index(Request $request): View|RedirectResponse
     {
         $user = $request->user();
+        // Attendee pages on the public site (public_pages off, e.g. host.shoz.in): an organiser
+        // (also a member somewhere) is here to run events, so Manage events; anyone else goes to
+        // the public site, as the other attendee pages do.
+        if (! PublicSite::pagesOn('event')) {
+            if (EventAccess::canManage($user)) {
+                return redirect()->route('events.manage.index');
+            }
+            abort_unless(PublicSite::isElsewhere(), 404);
+
+            return redirect()->away(PublicSite::url($request->getRequestUri()));
+        }
         // The organisation they work in (header switcher), else all of theirs.
         $organisationIds = $this->context->id($user)
             ? [$this->context->id($user)]
@@ -60,19 +76,39 @@ class EventController extends Controller
     {
         $event = $this->find($request, $uid);
         $user = $request->user();
+        // A booking whose time ran out is cancelled first: the page doesn't offer to pay it.
+        if ($user) {
+            app(EventBooking::class)->expireDue($event);
+        }
         $registration = $this->registrar->registrationOf($user, $event);
         // Before going on to pay, they may still change who comes.
         $mayChange = $registration && $event->is_paid && EventPaidRegistrar::mayChange($registration->setRelation('event', $event));
-        // The registration (and change) form follows what's on sale now (e.g. a bundle whose sale starts today).
-        if ($event->is_paid && (! $registration || $mayChange)) {
+        // Correcting their details (names, mobiles, meals…), until registration closes.
+        $mayEdit = $registration && EventRegistrationEditor::mayEdit($user, $registration->setRelation('event', $event));
+        // The registration (and change) form follows what's on sale now (e.g. a bundle whose sale starts today),
+        // and the forms the page shows always exist (e.g. after the move to UUIDs gave the event a new uid).
+        if ($event->is_paid && (! $registration || $mayChange || $mayEdit)) {
             EventForms::syncPaid($event);
         }
+
+        $schedule = app(EventSchedule::class);
+        $active = $registration?->setRelation('event', $event);
 
         return view('event::events.show', [
             'event' => $event,
             'registration' => $registration,
+            // The free registration form (the event's own when it asks which days people come).
+            'registrationFormId' => $event->is_paid ? null : EventForms::registrationFormFor($event),
+            // Schedule: the days and sessions, the seats they reserved, and changing their days.
+            'schedule' => $schedule->payload($event, $active),
+            'mySchedule' => $active ? $schedule->mySchedule($active) : [],
+            'myDaysFormId' => $active && ! $event->isPast() ? EventForms::syncMyDays($event) : null,
+            'myDaysFormData' => $active ? ['days' => $event->days()->whereIn('id', (array) ($registration->days ?? $event->days()->pluck('id')->all()))->pluck('uid')->all()] : null,
             'paidFormId' => $event->is_paid ? EventForms::paidRegistrationSlug($event) : null,
+            // Venue and seating: where each of them sits ("Stalls A12 (Gate 2)").
+            'seats' => $registration ? app(EventSeating::class)->labels($registration) : [],
             'prices' => $event->is_paid ? EventPaidRegistrar::prices($event) : [],
+            'passes' => \Iquesters\Event\Support\PassesLeft::of($event, $user ? (int) $user->getAuthIdentifier() : null),
             'payUrl' => $registration?->order && ! $registration->order->isPaid() && Route::has('payment.pay')
                 ? route('payment.pay', ['uid' => $registration->order->uid, 'return' => '/events/'.$event->uid])
                 : null,
@@ -80,28 +116,25 @@ class EventController extends Controller
             // Prefill: their account, and their membership details (e.g. their school records) when the membership module knows them.
             // Their name only when it's a real one (not guessed from their email at sign-up); else their membership record's, else empty.
             // Their mobile only when it is theirs (verified, or saved by them in Settings), as code + number.
-            'paidFormData' => array_filter(['name' => \Iquesters\Foundation\Support\PersonName::real($user)])
-                + array_combine(['phone_code', 'phone'], \Iquesters\Foundation\Support\PersonPhone::real($user) ?? ['+91', ''])
-                + ['email' => $user->email ?? '', 'guests' => []]
-                + ($event->is_paid && app()->bound(\Iquesters\Event\Contracts\MembershipDetails::class)
-                    ? app(\Iquesters\Event\Contracts\MembershipDetails::class)->prefill($event, $user)
-                    : []),
+            'paidFormData' => EventForms::paidPrefill($event, $user),
             // Closed: new people can still become members (membership on its own).
             'membershipUrl' => Route::has('community.membership') ? route('community.membership', ['organisation' => $event->organisation?->uid]) : null,
             'closedReason' => $event->registrationClosedReason(),
             // Correcting their details (names, mobiles, meals…), until registration closes.
-            'editFormId' => $registration && EventRegistrationEditor::mayEdit($user, $registration->setRelation('event', $event)) ? EventRegistrationEditor::slug($event) : null,
+            'editFormId' => $mayEdit ? EventRegistrationEditor::slug($event) : null,
             'editFormData' => $registration && is_array($registration->people) ? EventRegistrationEditor::formData($registration) : null,
-            // Change who comes (the same order, at today's prices), until they go on to pay.
+            // Change who comes (the same order, at today's prices), until the payment details are sent.
             'changeFormId' => $mayChange ? EventForms::paidChangeSlug($event) : null,
             'changeFormData' => $mayChange && is_array($registration->people) ? EventRegistrationEditor::changeFormData($registration) : null,
-            // Gone on to pay: they can't cancel here (they may have paid by UPI already).
-            'mayCancel' => ! ($registration?->order && ! $registration->order->isPaid() && $registration->order->paymentStarted()),
+            // Payment details sent: they can't cancel here (the organisers check them first).
+            'mayCancel' => ! ($registration?->order && ! $registration->order->isPaid() && ! EventBooking::open($registration->order)),
+            // The time to book: when it runs out, payment details not sent (null: no time).
+            'payBy' => $registration?->status === EventRegistration::STATUS_AWAITING_PAYMENT ? $registration->pay_by : null,
             'mayRegister' => EventAccess::mayRegister($user, $event),
             'canManage' => EventAccess::canManageEvent($user, $event),
             // In person and online: the link only for those joining online once confirmed (and the organisers).
             'showOnlineLink' => ! $event->isHybrid() || EventAccess::canManageEvent($user, $event)
-                || ($registration && $registration->status === \Iquesters\Event\Models\EventRegistration::STATUS_REGISTERED && $registration->setRelation('event', $event)->anyOnline()),
+                || ($registration && $registration->status === EventRegistration::STATUS_REGISTERED && $registration->setRelation('event', $event)->anyOnline()),
             'feedbackClosed' => $this->feedback->closedReason($user, $event),
             'rating' => $event->isPast() ? $this->feedback->summary($event) : null,
         ]);
@@ -114,10 +147,13 @@ class EventController extends Controller
         $validated = $request->validate([
             'guests' => ['nullable', 'integer', 'min:0', 'max:'.EventRegistration::MAX_GUESTS],
             'note' => ['nullable', 'string', 'max:500'],
+            // Schedule: the days they come (when the event asks).
+            'days' => ['nullable', 'array'],
+            'days.*' => ['nullable', 'string', 'max:40'],
         ]);
 
         try {
-            $this->registrar->register($request->user(), $event, (int) ($validated['guests'] ?? 0), $validated['note'] ?? null);
+            $this->registrar->register($request->user(), $event, (int) ($validated['guests'] ?? 0), $validated['note'] ?? null, $validated['days'] ?? null);
         } catch (\DomainException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
@@ -140,10 +176,10 @@ class EventController extends Controller
 
         try {
             $registration = $this->paid->register($event, $data, $request->user());
-        } catch (\DomainException $e) {
-            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         } catch (OrderException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage(), 'errors' => $e->errors], 422);
+        } catch (\DomainException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
 
         return $this->toPayment($event, $registration, $registration->order?->isPaid() ? "You're registered." : 'Registered: now pay '.$registration->order?->reference.' to confirm.');
@@ -164,10 +200,10 @@ class EventController extends Controller
 
         try {
             $registration = $this->paid->change($registration->setRelation('event', $event), $data, $request->user());
-        } catch (\DomainException $e) {
-            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         } catch (OrderException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage(), 'errors' => $e->errors], 422);
+        } catch (\DomainException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
 
         return $this->toPayment($event, $registration, $registration->order?->isPaid() ? "You're registered." : 'Changes saved: the total is now ₹'.number_format((float) $registration->order?->total, 2).'.');

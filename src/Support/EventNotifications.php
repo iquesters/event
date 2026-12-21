@@ -3,13 +3,20 @@
 namespace Iquesters\Event\Support;
 
 use Illuminate\Support\Facades\Route;
+use Iquesters\Event\Enums\Module;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\Foundation\Support\LocalTime;
+use Iquesters\Foundation\Support\PublicSite;
 
 /**
  * The messages the event module sends, when iquesters/notifications is
  * installed (without it nothing is sent): a paid registration received
- * (payment due) and a registration confirmed with nothing to pay. Payment
+ * (payment due, with until when the places are held where there's a time to
+ * book), a registration confirmed with nothing to pay, changed before paying,
+ * cancelled because time ran out ("Time's up") and cancelled by the person
+ * (where the app turns it on: setting email_on_cancel). Payment
  * confirmations come from the payment module. The wording is the
  * notifications module's template (editable per organisation).
  */
@@ -40,11 +47,13 @@ class EventNotifications
             'amount' => 'Amount',
             'event_url' => 'Event page link',
             'pay_url' => 'Pay page link',
+            'deadline' => 'Where there\'s a time to book: until when the places are held (a sentence; empty otherwise)',
         ];
         $sample = [
             'name' => 'Rahul Sen', 'organisation' => 'Riverside Alumni Association', 'event' => 'Annual Alumni Meet',
             'date' => 'Sat, 3 Jan 2027, 10:00 AM', 'place' => 'School Auditorium', 'people' => '4 people',
             'reference' => 'ORD-0001', 'amount' => '₹1,900', 'event_url' => url('/events/01ABCDEFGHJKMNPQRSTVWXYZ00'), 'pay_url' => url('/pay/01ABCDEFGHJKMNPQRSTVWXYZ00'),
+            'deadline' => 'Your places are on hold until **6:15 PM IST**: pay before then, or they go back to everyone else.',
         ];
         $types = app(self::TYPES);
 
@@ -56,8 +65,9 @@ class EventNotifications
             'sample' => $sample,
             'defaults' => ['email' => [
                 'subject' => 'Registered for {{event}}: please pay {{reference}}',
-                'body' => "Dear {{name}},\n\nThank you for registering for **{{event}}** ({{date}}, {{place}}) for {{people}}.\n\nTo confirm your place, please pay **{{amount}}** for order **{{reference}}** by UPI:\n\n[Pay now]({{pay_url}})\n\nAfter paying, send the UTR and a screenshot on the same page; we'll confirm by email.\n\n[See the event]({{event_url}})\n\n{{organisation}}",
+                'body' => "Dear {{name}},\n\nThank you for registering for **{{event}}** ({{date}}, {{place}}) for {{people}}.\n\nTo confirm your place, please pay **{{amount}}** for order **{{reference}}** by UPI:\n\n[Pay now]({{pay_url}})\n\n{{deadline}}\n\nAfter paying, send the UTR and a screenshot on the same page; we'll confirm by email.\n\n[See the event]({{event_url}})\n\n{{organisation}}",
             ]],
+            'whatsapp' => ['text' => "You're booked for {{event}} ({{date}}) for {{people}}. To confirm your place, please pay {{amount}} for order {{reference}}. {{deadline}}", 'link' => '{{pay_url}}'],
         ]);
         $types->register('event.registration.confirmed', [
             'label' => 'Registration confirmed (nothing to pay)',
@@ -69,6 +79,7 @@ class EventNotifications
                 'subject' => 'You\'re registered for {{event}}',
                 'body' => "Dear {{name}},\n\nYou're registered for **{{event}}** ({{date}}, {{place}}) for {{people}}. See you there!\n\n[See the event]({{event_url}})\n\n{{organisation}}",
             ]],
+            'whatsapp' => ['text' => "You're registered for {{event}} ({{date}}, {{place}}) for {{people}}. See you there!", 'link' => '{{event_url}}', 'recommended' => true],
         ]);
         $types->register('event.registration.updated', [
             'label' => 'Registration changed (payment due)',
@@ -89,12 +100,40 @@ The amount to pay is now **{{amount}}** (it was {{previous_amount}}) for order *
 
 [Pay now]({{pay_url}})
 
+{{deadline}}
+
 After paying, send the UTR and a screenshot on the same page; we'll confirm by email.
 
 [See the event]({{event_url}})
 
 {{organisation}}",
             ]],
+            'whatsapp' => ['text' => 'Your registration for {{event}} is updated ({{changes}}). The amount to pay is now {{amount}} for order {{reference}}. {{deadline}}', 'link' => '{{pay_url}}'],
+        ]);
+        $types->register('event.registration.expired', [
+            'label' => 'Time\'s up (not paid in time)',
+            'description' => 'Where bookings have a time limit: the payment didn\'t come in time, so the registration is cancelled and its places are free again.',
+            'module' => 'event',
+            'variables' => array_diff_key($variables, array_flip(['pay_url', 'deadline'])),
+            'sample' => array_diff_key($sample, array_flip(['pay_url', 'deadline'])),
+            'defaults' => ['email' => [
+                'subject' => 'Time\'s up for {{event}}: your places went back',
+                'body' => "Dear {{name}},\n\nTime's up! We held your spot for **{{event}}** ({{date}}, {{place}}), but the payment for order **{{reference}}** didn't come through in time, so your places went back up for grabs.\n\nStill want in? Book again while places last:\n\n[Book again]({{event_url}})\n\nAlready paid? Send the organisers your reference **{{reference}}** and they'll look into it.\n\n{{organisation}}",
+            ]],
+            'whatsapp' => ['text' => "Time's up! The payment for {{event}} (order {{reference}}) didn't come through in time, so your places went back. Still want in? Book again while places last.", 'link' => '{{event_url}}', 'recommended' => true],
+        ]);
+        $who = ['name', 'organisation', 'event', 'date', 'place', 'people', 'event_url'];
+        $types->register('event.registration.cancelled', [
+            'label' => 'Registration cancelled (by the person)',
+            'description' => 'Someone cancelled their own registration: it is cancelled and their places are free for others.',
+            'module' => 'event',
+            'variables' => array_intersect_key($variables, array_flip($who)),
+            'sample' => array_intersect_key($sample, array_flip($who)),
+            'defaults' => ['email' => [
+                'subject' => 'Your registration for {{event}} is cancelled',
+                'body' => "Dear {{name}},\n\nAs you asked, your registration for **{{event}}** ({{date}}, {{place}}) is cancelled, and your places are free for others now.\n\nChanged your mind? You're welcome back while places last:\n\n[See the event]({{event_url}})\n\n{{organisation}}",
+            ]],
+            'whatsapp' => ['text' => "As you asked, your registration for {{event}} ({{date}}) is cancelled and your places are free for others. You're welcome back while places last.", 'link' => '{{event_url}}'],
         ]);
         $types->register('event.online.join', [
             'label' => 'Joining online: the link',
@@ -114,6 +153,7 @@ After paying, send the UTR and a screenshot on the same page; we'll confirm by e
                 'subject' => 'Your link to join {{event}} online',
                 'body' => "Dear {{name}},\n\nYou're registered for **{{event}}** ({{date}}): {{people}} joining online.\n\n[Join online]({{online_url}})\n\nThe link: {{online_url}}\n\nPlease keep it to yourself. It also stays on the event page while you're signed in.\n\n[See the event]({{event_url}})\n\n{{organisation}}",
             ]],
+            'whatsapp' => ['text' => "You're registered for {{event}} ({{date}}): {{people}} joining online. Here's your link to join; please keep it to yourself.", 'link' => '{{online_url}}'],
         ]);
     }
 
@@ -131,18 +171,14 @@ After paying, send the UTR and a screenshot on the same page; we'll confirm by e
         }
         $people = $registration->onlineCount();
 
-        (self::SENDER)::send('event.online.join', $event->organisation_id, [
-            'email' => $registration->email ?: $registration->user?->email,
-            'name' => $registration->displayName(),
-            'user_id' => $registration->user_id,
-        ], [
+        (self::SENDER)::send('event.online.join', $event->organisation_id, self::recipient($registration), [
             'name' => (string) $registration->displayName(),
             'organisation' => $event->organisation?->name ?? '',
             'event' => $event->title,
             'date' => self::eventDate($event, $registration),
             'people' => $people === 1 ? '1 person' : $people.' people',
             'online_url' => (string) $event->online_url,
-            'event_url' => Route::has('events.show') ? route('events.show', $event->uid) : '',
+            'event_url' => Route::has('events.show') ? PublicSite::route('events.show', $event->uid) : '',
         ], $registration);
     }
 
@@ -197,12 +233,43 @@ After paying, send the UTR and a screenshot on the same page; we'll confirm by e
         ], $registration);
     }
 
-    /** Who gets a registration's emails: the person registering. */
+    /** Time's up: not paid in time, so cancelled and its places free again (EventBooking::expireDue). */
+    public static function timeUp(EventRegistration $registration): void
+    {
+        if (! self::available()) {
+            return;
+        }
+        $registration->loadMissing(['event.organisation', 'order', 'user']);
+        if (! $registration->event || ! $registration->order) {
+            return;
+        }
+
+        (self::SENDER)::send('event.registration.expired', $registration->event->organisation_id,
+            self::recipient($registration), self::details($registration), $registration);
+    }
+
+    /** They cancelled their own registration: only where the app turns it on (setting email_on_cancel). */
+    public static function cancelled(EventRegistration $registration): void
+    {
+        if (! self::available() || ! ConfProvider::from(Module::EVENT)->email_on_cancel) {
+            return;
+        }
+        $registration->loadMissing(['event.organisation', 'user']);
+        if (! $registration->event) {
+            return;
+        }
+
+        (self::SENDER)::send('event.registration.cancelled', $registration->event->organisation_id,
+            self::recipient($registration), self::basics($registration), $registration);
+    }
+
+    /** Who gets a registration's messages: the person registering (their mobile for WhatsApp, where the organisation sends it). */
     private static function recipient(EventRegistration $registration): array
     {
         return [
             'email' => $registration->email ?: $registration->user?->email,
             'name' => $registration->displayName(),
+            'phone' => $registration->phone,
             'user_id' => $registration->user_id,
         ];
     }
@@ -215,10 +282,21 @@ After paying, send the UTR and a screenshot on the same page; we'll confirm by e
     /** A registration's email variables (event, people, order, links). */
     private static function details(EventRegistration $registration): array
     {
-        $event = $registration->event;
         $order = $registration->order;
+
+        return self::basics($registration) + [
+            'reference' => $order->reference,
+            'amount' => self::money($order->currency, (float) $order->total),
+            'pay_url' => Route::has('payment.pay') ? route('payment.pay', $order->uid) : '',
+            'deadline' => self::deadline($registration),
+        ];
+    }
+
+    /** The event and the people (no order: also for a free registration). */
+    private static function basics(EventRegistration $registration): array
+    {
+        $event = $registration->event;
         $people = 1 + (int) $registration->guests;
-        $money = self::money($order->currency, (float) $order->total);
 
         return [
             'name' => (string) $registration->displayName(),
@@ -227,11 +305,23 @@ After paying, send the UTR and a screenshot on the same page; we'll confirm by e
             'date' => self::eventDate($event, $registration),
             'place' => $registration->attendsOnline() ? 'Online' : trim(implode(', ', array_filter([$event->venue, $event->address]))),
             'people' => $people === 1 ? '1 person' : $people.' people',
-            'reference' => $order->reference,
-            'amount' => $money,
-            'event_url' => Route::has('events.show') ? route('events.show', $event->uid) : '',
-            'pay_url' => Route::has('payment.pay') ? route('payment.pay', $order->uid) : '',
+            'event_url' => Route::has('events.show') ? PublicSite::route('events.show', $event->uid) : '',
         ];
+    }
+
+    /**
+     * Where there's a time to book and it is still running: until when the places are held,
+     * in the person's own time zone. Empty otherwise (the email then reads as before).
+     */
+    private static function deadline(EventRegistration $registration): string
+    {
+        $payBy = $registration->pay_by;
+        if (! $payBy || $payBy->isPast() || $registration->status !== EventRegistration::STATUS_AWAITING_PAYMENT) {
+            return '';
+        }
+        $time = self::inTheirZone($registration, fn () => LocalTime::at($payBy)->format(LocalTime::style('time').' T'));
+
+        return "Your places are on hold until **{$time}**: pay before then, or they go back to everyone else.";
     }
 
     /**
@@ -244,12 +334,18 @@ After paying, send the UTR and a screenshot on the same page; we'll confirm by e
         if (! $event->starts_at) {
             return '';
         }
-        $format = fn () => $event->localStart()->format(\Iquesters\Foundation\Support\LocalTime::style('daytime').' T');
+
+        return self::inTheirZone($registration, fn () => $event->localStart()->format(LocalTime::style('daytime').' T'));
+    }
+
+    /** Run a formatting in the recipient's own time zone and format (see eventDate). */
+    private static function inTheirZone(?EventRegistration $registration, callable $format): string
+    {
         $preferences = 'Iquesters\UserManagement\Support\TimePreferences';
         $user = $registration?->user;
 
-        return $user && class_exists($preferences)
-            ? \Iquesters\Foundation\Support\LocalTime::as($preferences::forUser($user), $format)
-            : \Iquesters\Foundation\Support\LocalTime::as([], $format);
+        return (string) ($user && class_exists($preferences)
+            ? LocalTime::as($preferences::forUser($user), $format)
+            : LocalTime::as([], $format));
     }
 }

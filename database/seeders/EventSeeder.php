@@ -68,6 +68,14 @@ class EventSeeder extends BaseSeeder
                     ],
                 ],
             ],
+            [
+                // Venue and seating: saved venues with their zones and seats.
+                'key' => 'venues',
+                'icon' => 'fas fa-building',
+                'label' => 'Venues',
+                'route' => 'events.manage.venues',
+                'permission' => self::MANAGE_PERMISSION,
+            ],
         ],
     ];
 
@@ -90,5 +98,12 @@ class EventSeeder extends BaseSeeder
         EventForms::syncAll();
         // The Attendees list (generic table).
         \Iquesters\Event\Support\EventTables::ensureAttendees();
+        // Venues, and the screen's feedback wall (generic tables).
+        \Iquesters\Event\Support\EventTables::ensureVenues();
+        \Iquesters\Event\Support\EventTables::ensureWall();
+        // Schedule: an event's days, rooms and sessions.
+        \Iquesters\Event\Support\EventTables::ensureDays();
+        \Iquesters\Event\Support\EventTables::ensureRooms();
+        \Iquesters\Event\Support\EventTables::ensureSessions();
     }
 }

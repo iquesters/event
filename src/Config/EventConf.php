@@ -16,6 +16,13 @@ class EventConf extends BaseConf
     /** Whether events can be public (a page anyone can open). */
     protected bool $public_events;
 
+    /**
+     * The attendee pages served here: /e/{uid}, /explore/events and the
+     * /events pages (register, change, feedback). Off: they go to the public
+     * site (foundation public_site_url) at the same path; managing stays.
+     */
+    protected bool $public_pages;
+
     /** What people get for an event, as the pages and emails call it (e.g. "pass"): one, and several. */
     protected string $ticket_word;
 
@@ -27,13 +34,54 @@ class EventConf extends BaseConf
      */
     protected string $interested_word;
 
+    /**
+     * The mobile number's label on the registration forms, the same for the
+     * person registering and their guests (e.g. "Mobile" when the organisers
+     * don't use WhatsApp).
+     */
+    protected string $mobile_label;
+
+    /** An event must say when it ends (its end date and time), not only when it starts. */
+    protected bool $require_end_time;
+
+    /**
+     * An event in person (or in person and online) must have a Google Maps link: typed, or
+     * from the saved venue chosen for it.
+     */
+    protected bool $require_maps_link;
+
+    /**
+     * The time to book, in minutes, where places are limited (seats to choose or a places
+     * limit): from the first seat chosen (or, with no seats, the details saved) until the
+     * payment details are sent. Not sent by then: the registration is cancelled ("Not paid in
+     * time") and its seats and places are free again. 0: no time limit, as before (seats
+     * chosen are kept 10 minutes while registering, an unpaid registration keeps them).
+     */
+    protected int $booking_minutes;
+
+    /**
+     * Email the person when they cancel their own registration: it is cancelled and their places
+     * are free for others (they're welcome back while places last). The "Time's up" email (not
+     * paid in time) needs no setting: it goes only where there's a time to book.
+     */
+    protected bool $email_on_cancel;
+
     protected function prepareDefault(BaseConf $default_values)
     {
         $default_values->event_types = 'Meet-up,Reunion,Seminar,Workshop,Sports,Cultural,Fundraiser,Other';
         $default_values->public_events = true;
+        $default_values->public_pages = true;
         $default_values->ticket_word = 'ticket';
         $default_values->ticket_word_plural = 'tickets';
         $default_values->interested_word = 'interested';
+        $default_values->mobile_label = 'Mobile (WhatsApp)';
+        // Off as before; an app turns them on (Shoz does).
+        $default_values->require_end_time = false;
+        $default_values->require_maps_link = false;
+        // Off as before; an app sets its time (Shoz: 25 minutes).
+        $default_values->booking_minutes = 0;
+        // Off as before; an app turns it on (Shoz does).
+        $default_values->email_on_cancel = false;
     }
 
     protected function rules(): array
@@ -41,9 +89,15 @@ class EventConf extends BaseConf
         return [
             'event_types' => 'string|max:1000',
             'public_events' => 'boolean',
+            'public_pages' => 'boolean',
             'ticket_word' => 'string|min:2|max:30',
             'ticket_word_plural' => 'string|min:2|max:30',
             'interested_word' => 'string|min:2|max:40',
+            'mobile_label' => 'string|min:2|max:40',
+            'require_end_time' => 'boolean',
+            'require_maps_link' => 'boolean',
+            'booking_minutes' => 'integer|min:0|max:240',
+            'email_on_cancel' => 'boolean',
         ];
     }
 

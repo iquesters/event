@@ -6,6 +6,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Str;
 use Iquesters\Commerce\Models\Order;
+use Iquesters\Event\Services\EventSeating;
+use Iquesters\Foundation\Support\Uid;
 use Iquesters\Foundation\Support\UserModel;
 
 /** A person's registration for an event (one per person per event). */
@@ -21,6 +23,9 @@ class EventRegistration extends Model
     public const STATUS_UNDER_REVIEW = 'payment_under_review';
 
     public const STATUS_CANCELLED = 'cancelled';
+
+    /** What its order's ref_type says (ref_id: the registration). */
+    public const ORDER_REF = 'event_registration';
 
     /** Holding places. */
     public const ACTIVE_STATUSES = [self::STATUS_REGISTERED, self::STATUS_AWAITING_PAYMENT, self::STATUS_UNDER_REVIEW];
@@ -70,6 +75,9 @@ class EventRegistration extends Model
         'event_id',
         'user_id',
         'status',
+        // The time to book: payment details not sent by then, it's cancelled (EventBooking).
+        'pay_by',
+        'cancel_reason',
         'guests',
         'note',
         'checked_in_at',
@@ -88,6 +96,7 @@ class EventRegistration extends Model
         'non_veg',
         'donation',
         'people',
+        'days',
         'source',
         'terms_accepted_at',
         'added_by',
@@ -103,14 +112,25 @@ class EventRegistration extends Model
         'online_people' => 'integer',
         'donation' => 'decimal:2',
         'people' => 'array',
+        // Schedule: the days they come (event_days ids); null: every day.
+        'days' => 'array',
         'terms_accepted_at' => 'datetime',
         'checked_in_at' => 'datetime',
+        'pay_by' => 'datetime',
     ];
 
     protected static function booted(): void
     {
         static::creating(function (self $registration) {
-            $registration->uid ??= (string) Str::ulid();
+            $registration->uid ??= Uid::make();
+        });
+        // Cancelled: its seats are free for others.
+        static::updated(function (self $registration) {
+            if ($registration->wasChanged('status') && $registration->status === self::STATUS_CANCELLED) {
+                EventSeating::releaseAll([(int) $registration->id]);
+                // Schedule: the seats it reserved at sessions too.
+                EventSessionReservation::query()->where('registration_id', $registration->id)->delete();
+            }
         });
     }
 
