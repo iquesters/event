@@ -374,12 +374,20 @@ class PublicEvents
         if (! $event->is_paid) {
             return 'Free';
         }
+        // A meal everyone must take is part of what it costs.
+        $meal = EventMeals::describe($event);
+        $must = $meal && $meal['required'] ? $meal['price'] : 0.0;
         if ($priceFrom === null) {
-            return 'Paid';
+            // Tickets at ₹0, and the meal is what people pay for.
+            return match (true) {
+                $must > 0 => 'Meal '.EventMeals::money($must),
+                $meal !== null && $meal['price'] > 0 => 'Free',
+                default => 'Paid',
+            };
         }
         $amount = '₹'.rtrim(rtrim(number_format($priceFrom, 2), '0'), '.');
 
-        return count(array_unique(self::paidPrices($event))) > 1 ? 'From '.$amount : $amount;
+        return (count(array_unique(self::paidPrices($event))) > 1 ? 'From '.$amount : $amount).($must > 0 ? ' + meal' : '');
     }
 
     /**
@@ -390,12 +398,13 @@ class PublicEvents
     {
         try {
             $prices = array_map('floatval', array_column(EventPaidRegistrar::prices($event), 'price'));
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            PageWarnings::once('prices', 'An event is shown without its prices', $e, ['event' => $event->uid]);
             $prices = [];
         }
         $prices = array_values(array_filter($prices, fn (float $p) => $p > 0));
         if ($prices === []) {
-            $had = array_map('floatval', array_column((array) ($event->paid_settings['tickets'] ?? []), 'price'));
+            $had = array_map('floatval', array_column(\Iquesters\Event\Support\EventProducts::ticketRows($event), 'price'));
             $prices = array_values(array_filter($had, fn (float $p) => $p > 0));
         }
 

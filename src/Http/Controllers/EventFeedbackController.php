@@ -22,9 +22,6 @@ class EventFeedbackController extends Controller
         $event = $this->find($request, $uid);
 
         $closed = $this->feedback->closedReason($request->user(), $event);
-        if (! $closed) {
-            EventForms::syncFeedback($event); // the form follows the current questions
-        }
 
         return view('event::feedback.form', [
             'event' => $event,

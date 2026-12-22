@@ -10,11 +10,14 @@ use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventDay;
 use Iquesters\Event\Models\EventDayCheckIn;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Models\EventRegistrationDay;
 use Iquesters\Event\Models\EventRoom;
 use Iquesters\Event\Models\EventSession;
 use Iquesters\Event\Models\EventSessionReservation;
+use Iquesters\Event\Support\EventActivity;
 use Iquesters\Event\Support\EventFeatures;
 use Iquesters\Event\Support\EventWords;
+use Iquesters\Foundation\Activity\ActivityLog;
 use Iquesters\Foundation\Support\LocalTime;
 use Iquesters\Foundation\System\Traits\Loggable;
 
@@ -68,9 +71,9 @@ class EventSchedule
         $dates = $this->dates($event);
         $existing = $event->days()->get()->keyBy(fn (EventDay $day) => $day->date->toDateString());
         // Days someone chose (registrations keep day ids): never deleted, so no stale ids.
-        $chosen = $event->registrations()->where('status', '!=', EventRegistration::STATUS_CANCELLED)->whereNotNull('days')->get(['id', 'days'])
-            ->flatMap(fn (EventRegistration $r) => is_array($r->days) ? $r->days : [])
-            ->map(fn ($id) => (int) $id)->unique()->all();
+        $chosen = EventRegistrationDay::query()
+            ->whereHas('registration', fn ($q) => $q->where('event_id', $event->id)->where('status', '!=', EventRegistration::STATUS_CANCELLED))
+            ->distinct()->pluck('day_id')->map(fn ($id) => (int) $id)->all();
 
         DB::transaction(function () use ($event, $dates, $existing, $chosen) {
             foreach ($dates as $index => $date) {
@@ -205,12 +208,15 @@ class EventSchedule
         if ($starts && $ends && $ends->lte($starts)) {
             throw ValidationException::withMessages(['ends_at' => 'The day must close after it opens.']);
         }
+        $old = clone $day;
         $day->update([
             'label' => trim((string) $data['label']),
             'starts_at' => $starts,
             'ends_at' => $ends,
             'capacity' => isset($data['capacity']) && $data['capacity'] !== '' ? (int) $data['capacity'] : null,
         ]);
+        $this->recordChange('event.day_changed', $day, $old, ['label', 'starts_at', 'ends_at', 'capacity'], (int) $day->event->organisation_id);
+        static::logInfo('Day changed', ['event' => $day->event->uid, 'day' => $day->uid, 'by' => auth()->id()]);
 
         return $day;
     }
@@ -230,10 +236,11 @@ class EventSchedule
         $event->registrations()
             ->whereIn('status', EventRegistration::ACTIVE_STATUSES)
             ->when($exceptRegistrationId, fn ($q) => $q->whereKeyNot($exceptRegistrationId))
+            ->with('dayChoices')
             ->get()
             ->each(function (EventRegistration $registration) use (&$counts, $event) {
                 $coming = $this->inPerson($registration->setRelation('event', $event));
-                $chosen = is_array($registration->days) ? array_map('intval', $registration->days) : array_keys($counts);
+                $chosen = $registration->dayIds() ?? array_keys($counts);
                 foreach ($chosen as $id) {
                     if (isset($counts[$id])) {
                         $counts[$id] += $coming;
@@ -301,17 +308,20 @@ class EventSchedule
     /** Whether a registration comes on a day (no days chosen: every day). */
     public function comesOn(EventRegistration $registration, EventDay $day): bool
     {
-        return ! is_array($registration->days) || in_array((int) $day->id, array_map('intval', $registration->days), true);
+        $chosen = $registration->dayIds();
+
+        return $chosen === null || in_array((int) $day->id, $chosen, true);
     }
 
     /** @return list<string> the labels of the days a registration chose ([] when every day) */
     public function chosenLabels(EventRegistration $registration): array
     {
-        if (! is_array($registration->days)) {
+        $chosen = $registration->dayIds();
+        if ($chosen === null) {
             return [];
         }
 
-        return EventDay::query()->whereIn('id', $registration->days)->orderBy('date')->pluck('label')->all();
+        return EventDay::query()->whereIn('id', $chosen)->orderBy('date')->pluck('label')->all();
     }
 
     /**
@@ -344,6 +354,17 @@ class EventSchedule
         ];
     }
 
+    /** What the last save of a record changed: these fields with their values, any other by its name only. */
+    private function recordChange(string $action, EventDay|EventSession $record, EventDay|EventSession $old, array $shown, int $organisationId, ?int $by = null, array $details = []): void
+    {
+        $changed = array_diff(array_keys($record->getChanges()), ['updated_at', 'updated_by']);
+        $changes = [];
+        foreach (array_intersect($shown, $changed) as $field) {
+            $changes[$field] = [$old->getAttribute($field), $record->getAttribute($field)];
+        }
+        EventActivity::changed($action, $record, $changes, $details + ['also_changed' => array_values(array_diff($changed, $shown)) ?: null], $organisationId, $by);
+    }
+
     /** The registrant changes the days they come (their registration stays as it is). */
     public function changeDays(EventRegistration $registration, mixed $input): EventRegistration
     {
@@ -355,13 +376,19 @@ class EventSchedule
             throw new \DomainException('This registration is cancelled.');
         }
 
-        return DB::transaction(function () use ($registration, $event, $input) {
+        $before = $registration->dayIds();
+        DB::transaction(function () use ($registration, $event, $input) {
             Event::query()->whereKey($event->id)->lockForUpdate()->first();
             $days = $this->chosenDays($event, $input, $this->inPerson($registration), $registration);
-            $registration->update(['days' => $days]);
-
-            return $registration;
+            $registration->saveDays($days);
         });
+        $after = $registration->dayIds();
+        if ($after !== $before) {
+            EventActivity::registrationChanged($registration, $event, ['days' => [$before ?? 'Every day', $after ?? 'Every day']], [], (int) $registration->user_id ?: null);
+            static::logInfo('Registration: days changed', ['event' => $event->uid, 'registration' => $registration->uid, 'by' => auth()->id()]);
+        }
+
+        return $registration;
     }
 
     // ---- Rooms ----
@@ -375,11 +402,15 @@ class EventSchedule
         ];
         if ($room) {
             $room->update($values);
+            static::logInfo('Room changed', ['event' => $event->uid, 'room' => $room->uid, 'by' => auth()->id()]);
 
             return $room;
         }
 
-        return EventRoom::create($values + ['event_id' => $event->id, 'sort' => (int) $event->rooms()->max('sort') + 1]);
+        $room = EventRoom::create($values + ['event_id' => $event->id, 'sort' => (int) $event->rooms()->max('sort') + 1]);
+        static::logInfo('Room added', ['event' => $event->uid, 'room' => $room->uid, 'by' => auth()->id()]);
+
+        return $room;
     }
 
     // ---- Sessions ----
@@ -425,16 +456,21 @@ class EventSchedule
             'updated_by' => $by,
         ];
         if ($session) {
+            $old = clone $session;
             $session->update($values);
             // No limit any more: nothing to reserve.
-            if ($capacity === null) {
-                $session->reservations()->delete();
-            }
+            $freed = $capacity === null ? (int) $session->reservations()->delete() : 0;
+            // Its words (title, speakers, description) may name people: only that they changed.
+            $this->recordChange('event.session_changed', $session, $old, ['day_id', 'room_id', 'starts_at', 'ends_at', 'capacity'], (int) $event->organisation_id, $by, ['event' => $event->uid, 'reservations_removed' => $freed ?: null]);
+            static::logInfo('Session changed', ['event' => $event->uid, 'session' => $session->uid, 'by' => $by]);
 
             return $session;
         }
 
-        return EventSession::create($values + ['event_id' => $event->id, 'created_by' => $by]);
+        $session = EventSession::create($values + ['event_id' => $event->id, 'created_by' => $by]);
+        ActivityLog::record('event.session_created', $session, ['event' => $event->uid, 'starts_at' => $starts, 'capacity' => $capacity], (int) $event->organisation_id, $by);
+
+        return $session;
     }
 
     /** "3 Jan – 5 Jan 2027" */
@@ -496,6 +532,7 @@ class EventSchedule
             throw new \DomainException('This session is over.');
         }
         $session->reservations()->where('registration_id', $registration->id)->delete();
+        static::logInfo('Session seats given back', ['session' => $session->uid, 'registration' => $registration->uid]);
     }
 
     /** @throws \DomainException why a registration can't reserve at a session */
@@ -653,13 +690,15 @@ class EventSchedule
         return $at ? Carbon::parse($at) : null;
     }
 
-    /** Undo a day's check-in (the registration's own time: its first day left, else none). */
-    public function undoDay(EventRegistration $registration, EventDay $day): void
+    /** Undo a day's check-in (the registration's own time: its first day left, else none). False: there was none. */
+    public function undoDay(EventRegistration $registration, EventDay $day): bool
     {
-        DB::transaction(function () use ($registration, $day) {
-            EventDayCheckIn::query()->where('day_id', $day->id)->where('registration_id', $registration->id)->delete();
+        return DB::transaction(function () use ($registration, $day) {
+            $undone = EventDayCheckIn::query()->where('day_id', $day->id)->where('registration_id', $registration->id)->delete();
             $first = EventDayCheckIn::query()->where('registration_id', $registration->id)->min('checked_in_at');
             $registration->forceFill(['checked_in_at' => $first])->save();
+
+            return $undone > 0;
         });
     }
 
@@ -681,9 +720,10 @@ class EventSchedule
         return 'checked_in';
     }
 
-    public function undoSession(EventRegistration $registration, EventSession $session): void
+    /** Undo a check-in at a session's door. False: there was none. */
+    public function undoSession(EventRegistration $registration, EventSession $session): bool
     {
-        $session->reservations()->where('registration_id', $registration->id)->update(['checked_in_at' => null]);
+        return $session->reservations()->where('registration_id', $registration->id)->whereNotNull('checked_in_at')->update(['checked_in_at' => null]) > 0;
     }
 
     /**

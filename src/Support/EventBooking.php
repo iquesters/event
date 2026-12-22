@@ -10,6 +10,7 @@ use Iquesters\Event\Models\EventPlace;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Services\EventSeating;
 use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\Foundation\Support\Deploying;
 use Iquesters\Foundation\System\Traits\Loggable;
 
 /**
@@ -98,7 +99,7 @@ class EventBooking
         }
         if ($userId) {
             $held = fn () => EventPlace::query()->where('event_id', $event->id)->whereNull('registration_id')->where('held_by', $userId);
-            $kept = $held()->where('held_until', '>', now())->min('held_until');
+            $kept = $held()->where('held_until', '>', Deploying::clock())->min('held_until');
             if ($kept) {
                 return Carbon::parse($kept);
             }
@@ -129,6 +130,10 @@ class EventBooking
      */
     public function expireDue(?Event $event = null, ?int $userId = null): int
     {
+        // The clock stands still while a new version goes live: who waits to pay keeps their place.
+        if (Deploying::on()) {
+            return 0;
+        }
         $due = EventRegistration::query()
             ->where('status', EventRegistration::STATUS_AWAITING_PAYMENT)
             ->whereNotNull('pay_by')->where('pay_by', '<=', now())
@@ -166,7 +171,7 @@ class EventBooking
 
         // Nothing for the organisers to check: never paid, or a payment they turned down.
         return $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT
-            && $registration->pay_by !== null && $registration->pay_by->isPast()
+            && $registration->pay_by !== null && $registration->pay_by->lt(Deploying::clock())
             && (! $order || in_array($order->status, [Order::STATUS_AWAITING_PAYMENT, Order::STATUS_REJECTED], true));
     }
 }

@@ -12,13 +12,16 @@ use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventFeedbackQuestion;
 use Iquesters\Event\Support\EventAccess;
 use Iquesters\Event\Support\EventFeedback;
-use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\FeedbackPresets;
+use Iquesters\Foundation\Activity\ActivityLog;
+use Iquesters\Foundation\System\Traits\Loggable;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /** The admin's side of feedback: the questions, the results (and CSV), and the QR poster. */
 class EventFeedbackManageController extends Controller
 {
+    use Loggable;
+
     public function __construct(private EventFeedback $feedback) {}
 
     public function questions(Request $request, string $uid): View
@@ -40,7 +43,6 @@ class EventFeedbackManageController extends Controller
         $event = $this->find($request, $uid);
         $event->feedbackQuestions()->delete();
         FeedbackPresets::apply($event);
-        EventForms::syncFeedback($event);
         session()->flash('success', 'Questions set from the '.($event->type ?: 'general').' set.');
 
         return response()->json(['success' => true, 'message' => 'Questions replaced.', 'redirect_url' => route('events.manage.feedback.questions', $event->uid)]);
@@ -82,7 +84,6 @@ class EventFeedbackManageController extends Controller
             $kept[] = $question->id;
         }
         $event->feedbackQuestions()->whereNotIn('id', $kept)->delete();
-        EventForms::syncFeedback($event);
 
         return response()->json(['success' => true, 'message' => 'Questions saved.']);
     }
@@ -100,6 +101,8 @@ class EventFeedbackManageController extends Controller
         $event = $this->find($request, $uid);
         $questions = $event->feedbackQuestions()->get();
         $responses = $event->feedbackResponses()->with(['answers', 'user:id,name,email'])->orderBy('created_at')->get();
+        ActivityLog::record('event.list_downloaded', $event, ['list' => 'Feedback', 'rows' => $responses->count()]);
+        static::logInfo('Feedback downloaded', ['event' => $event->uid, 'rows' => $responses->count(), 'by' => $request->user()->id]);
 
         return response()->streamDownload(function () use ($questions, $responses) {
             $out = fopen('php://output', 'w');

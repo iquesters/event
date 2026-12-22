@@ -2,6 +2,8 @@
 
 namespace Iquesters\Event\Support;
 
+use Iquesters\Foundation\Support\Author;
+use Iquesters\Event\Models\EventTicket;
 use Iquesters\Event\Services\EventSeating;
 use Illuminate\Support\Facades\DB;
 use Iquesters\Commerce\Models\Product;
@@ -24,7 +26,7 @@ use Iquesters\Event\Models\EventRegistration;
  *
  * - A ticket may have an early-bird price (commerce price phase).
  *
- * paid_settings: tickets [{product_id, name, price, limit, includes, admin_only, early}].
+ * The tickets: event_tickets (Models\EventTicket), read as rows by ticketRows().
  */
 class EventProducts
 {
@@ -42,15 +44,15 @@ class EventProducts
      * Make or update the event's ticket products from the form's rows.
      *
      * @param  array<int, array{product_id?: mixed, name: string, price: mixed, limit?: mixed, admin_only?: mixed}>  $rows
-     * @return array<int, array> the tickets as stored in paid_settings
+     * @return array<int, array> the tickets as saved (ticketRows())
      */
     public static function sync(Event $event, array $rows, ?int $by = null): array
     {
         return DB::transaction(function () use ($event, $rows, $by) {
-            $previous = collect((array) (((array) $event->paid_settings)['tickets'] ?? []))->keyBy('product_id');
+            $previous = collect(self::ticketRows($event, true))->keyBy('product_id');
             $common = [
                 'organisation_id' => $event->organisation_id, 'currency' => 'INR', 'kind' => Product::KIND_VIRTUAL, 'type' => 'ticket',
-                'status' => Product::STATUS_ACTIVE, 'updated_by' => $by ?? 0,
+                'status' => Product::STATUS_ACTIVE, 'updated_by' => $by ?? Author::current(),
                 'sale_until' => $event->registration_closes_at ?? $event->starts_at,
                 'validity' => Product::VALIDITY_FIXED,
                 // Its dates as the organiser sees them (times are stored in UTC).
@@ -95,14 +97,42 @@ class EventProducts
                 Product::query()->whereIn('id', $gone)->where('ref_type', self::REF_TYPE)->where('ref_id', $event->id)->update(['status' => Product::STATUS_INACTIVE]);
             }
 
+            // Saved as the event's ticket rows (one per product; a ticket kept keeps its uid).
+            $kept = EventTicket::query()->where('event_id', $event->id)->get()->keyBy('product_id');
+            foreach ($tickets as $ticket) {
+                $columns = EventTicket::columns($ticket);
+                ($kept->get($ticket['product_id']) ?? new EventTicket(['event_id' => $event->id]))->fill($columns)->save();
+            }
+            EventTicket::query()->where('event_id', $event->id)->whereNotIn('product_id', array_column($tickets, 'product_id') ?: [0])->delete();
+            $event->unsetRelation('tickets');
+
             return $tickets;
         });
+    }
+
+    /**
+     * The event's tickets as rows: product_id, name, price, limit, includes, for, attend,
+     * admin_only, early, zone, sort (Models\EventTicket::toRow()). Read once per event
+     * object; $fresh reads them again.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function ticketRows(Event $event, bool $fresh = false): array
+    {
+        if (! $event->exists) {
+            return [];
+        }
+        if ($fresh) {
+            $event->unsetRelation('tickets');
+        }
+
+        return $event->tickets->map(fn (EventTicket $ticket) => $ticket->toRow())->values()->all();
     }
 
     /** All the event's tickets off sale (it isn't paid any more). */
     public static function stopSelling(Event $event): void
     {
-        $ids = collect((array) (((array) $event->paid_settings)['tickets'] ?? []))->pluck('product_id')->filter()->all();
+        $ids = collect(self::ticketRows($event))->pluck('product_id')->filter()->all();
         if ($ids) {
             Product::query()->whereIn('id', $ids)->where('ref_type', self::REF_TYPE)->where('ref_id', $event->id)->update(['status' => Product::STATUS_INACTIVE]);
         }
@@ -116,7 +146,7 @@ class EventProducts
      */
     public static function tickets(Event $event, bool $withAdminOnly = false): array
     {
-        $rows = collect((array) (((array) $event->paid_settings)['tickets'] ?? []));
+        $rows = collect(self::ticketRows($event));
         $ids = $rows->pluck('product_id')->filter()->map(fn ($id) => (int) $id)->all();
         if ($ids === []) {
             return [];
@@ -379,8 +409,8 @@ class EventProducts
             'description' => 'Any amount, given with a payment.',
             'ref_type' => 'organisation',
             'ref_id' => $event->organisation_id,
-            'created_by' => $by ?? 0,
-            'updated_by' => $by ?? 0,
+            'created_by' => $by ?? Author::current(),
+            'updated_by' => $by ?? Author::current(),
         ]);
     }
 
@@ -393,7 +423,7 @@ class EventProducts
             return (int) $product->id;
         }
 
-        return (int) Product::create($values + ['ref_type' => self::REF_TYPE, 'ref_id' => $event->id, 'created_by' => $by ?? 0])->id;
+        return (int) Product::create($values + ['ref_type' => self::REF_TYPE, 'ref_id' => $event->id, 'created_by' => $by ?? Author::current(), 'updated_by' => $by ?? Author::current()])->id;
     }
 
     /** A message in the app's word for "ticket". */

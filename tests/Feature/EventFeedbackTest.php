@@ -2,7 +2,6 @@
 
 namespace Iquesters\Event\Tests\Feature;
 
-use Illuminate\Support\Facades\DB;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventFeedbackQuestion;
 use Iquesters\Event\Models\EventFeedbackResponse;
@@ -77,7 +76,7 @@ class EventFeedbackTest extends TestCase
         $this->get("/events/{$event->uid}")->assertSee('Give feedback');
         // The page holds the event's feedback form (form schema built from its questions).
         $this->get("/events/{$event->uid}/feedback")->assertOk()->assertSee('id="event-feedback-'.strtolower($event->uid).'"', false);
-        $schema = json_decode(DB::table('form_schemas')->where('slug', 'event-feedback-'.strtolower($event->uid))->value('schema'), true);
+        $schema = $this->openedForm('event-feedback-'.strtolower($event->uid));
         $this->assertSame('How was the event overall?', $schema['fields'][0]['label']);
 
         $this->postJson("/events/{$event->uid}/feedback", $this->formAnswers($event) + ['anonymous' => '1'])

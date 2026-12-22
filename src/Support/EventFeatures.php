@@ -77,10 +77,36 @@ final class EventFeatures
         return in_array($pack, self::of($event), true);
     }
 
-    /** The packs saved on the event (keys; Core not included). */
+    /** The packs saved on the event (keys; Core not included): its feature_{pack} columns. */
     public static function of(?Event $event): array
     {
-        return array_values(array_filter((array) ($event?->features ?? []), fn ($key) => is_string($key) && isset(self::PACKS[$key])));
+        if (! $event) {
+            return [];
+        }
+
+        return array_values(array_filter(array_keys(self::PACKS), fn (string $key) => (bool) $event->getAttribute(self::column($key))));
+    }
+
+    /** The event's column for a pack: "feature_schedule". */
+    public static function column(string $pack): string
+    {
+        return 'feature_'.$pack;
+    }
+
+    /**
+     * What to save for the packs chosen: every pack's column, yes or no.
+     *
+     * @param  array<int, string>  $chosen  as fromInput() gives them
+     * @return array<string, bool>
+     */
+    public static function columns(array $chosen): array
+    {
+        $columns = [];
+        foreach (array_keys(self::PACKS) as $key) {
+            $columns[self::column($key)] = in_array($key, $chosen, true);
+        }
+
+        return $columns;
     }
 
     /**

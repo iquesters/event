@@ -34,6 +34,9 @@ final class ScheduleForms
     public const UNRESERVE = 'event-session-unreserve';
 
     /** @return array<string, array{0: string, 1: array}> slug => [name, schema] */
+    /** The start of the slug of one event's "Change days" form. */
+    public const MY_DAYS = 'event-days-';
+
     public static function all(): array
     {
         return [
@@ -157,7 +160,7 @@ final class ScheduleForms
     /** The registrant's "Change days" of one event (its days as choices): event-days-{uid}. */
     public static function myDaysSlug(string $eventUid): string
     {
-        return 'event-days-'.strtolower($eventUid);
+        return self::MY_DAYS.strtolower($eventUid);
     }
 
     public static function myDays(array $daysField): array

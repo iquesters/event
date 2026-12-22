@@ -10,6 +10,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Iquesters\Event\Support\PageWarnings;
 use Iquesters\Organisation\Models\Organisation;
 use Iquesters\Foundation\Support\Uid;
 
@@ -78,8 +79,22 @@ class Event extends Model
         'feedback_enabled',
         'feedback_anonymous',
         'is_paid',
-        'paid_settings',
-        'features',
+        'child_age',
+        'ask_donation',
+        'with_membership',
+        'meal_mode',
+        'meal_price',
+        'meal_required',
+        'meal_product_id',
+        'feature_schedule',
+        'feature_venue',
+        'feature_sponsors',
+        'feature_on_site',
+        'feature_screens',
+        'feature_engagement',
+        'feature_online',
+        'feature_merchandise',
+        'feature_stay',
         'ask_days',
         'venue_id',
         'venue_arrangement',
@@ -100,11 +115,28 @@ class Event extends Model
         'feedback_anonymous' => 'boolean',
         'capacity' => 'integer',
         'is_paid' => 'boolean',
-        'paid_settings' => 'array',
-        // The feature packs switched on (Support\EventFeatures); null = Core only.
-        'features' => 'array',
-        // Screens: the screen's settings (Support\EventScreens).
-        'screen' => 'array',
+        'child_age' => 'integer',
+        'ask_donation' => 'boolean',
+        'with_membership' => 'boolean',
+        'meal_price' => 'float',
+        'meal_required' => 'boolean',
+        'meal_product_id' => 'integer',
+        // The feature packs switched on (Support\EventFeatures), one column each.
+        'feature_schedule' => 'boolean',
+        'feature_venue' => 'boolean',
+        'feature_sponsors' => 'boolean',
+        'feature_on_site' => 'boolean',
+        'feature_screens' => 'boolean',
+        'feature_engagement' => 'boolean',
+        'feature_online' => 'boolean',
+        'feature_merchandise' => 'boolean',
+        'feature_stay' => 'boolean',
+        // Screens: the screen's settings (Support\EventScreens), its slides in event_screen_slides.
+        'screen_wall' => 'boolean',
+        'screen_approve' => 'boolean',
+        'screen_rating' => 'boolean',
+        'screen_qr' => 'boolean',
+        'screen_seconds' => 'integer',
         // Schedule: the registration form asks "Which days will you come?".
         'ask_days' => 'boolean',
     ];
@@ -183,7 +215,7 @@ class Event extends Model
             return null;
         }
         // A short share link (maps.app.goo.gl/…) names nothing itself: follow it once.
-        $full = self::expandMapsLink($link);
+        $full = self::expandMapsLink($link, $this->uid);
         $place = self::mapsPlace($full) ?? self::mapsPlace($link);
         // The link's exact place (its coordinates), else what it names, else the venue.
         $query = $place['coords'] ?? $place['name'] ?? trim($this->venue.' '.$this->address);
@@ -218,7 +250,7 @@ class Event extends Model
     }
 
     /** The full address behind a short Maps link (followed once, remembered); the link itself when it isn't short or can't be followed. */
-    public static function expandMapsLink(string $link): string
+    public static function expandMapsLink(string $link, ?string $eventUid = null): string
     {
         if (! preg_match('#^https?://(maps\.app\.goo\.gl|goo\.gl/maps)/#i', $link)) {
             return $link;
@@ -242,6 +274,8 @@ class Event extends Model
                 }
             }
         } catch (\Throwable $e) {
+            PageWarnings::once('maps', 'A Google Maps link could not be followed', $e, ['event' => $eventUid]);
+
             return $link; // not remembered: tried again next time
         }
         // Remembered only once it leads somewhere (a link never changes where it points).
@@ -259,7 +293,7 @@ class Event extends Model
     }
 
     /**
-     * Paid-registration settings (paid_settings): tickets (made as commerce
+     * Paid-registration settings, each a column (the tickets: event_tickets, made as commerce
      * products, see EventProducts).
      */
     public const PAID_DEFAULTS = [
@@ -304,6 +338,18 @@ class Event extends Model
     public function registrations(): HasMany
     {
         return $this->hasMany(EventRegistration::class);
+    }
+
+    /** A paid event's tickets, in their order (EventProducts). */
+    public function tickets(): HasMany
+    {
+        return $this->hasMany(EventTicket::class)->orderBy('sort')->orderBy('id');
+    }
+
+    /** Screens: the slides, in their order. */
+    public function screenSlides(): HasMany
+    {
+        return $this->hasMany(EventScreenSlide::class)->orderBy('sort')->orderBy('id');
     }
 
     /** Schedule: its days, first first. */
@@ -431,10 +477,10 @@ class Event extends Model
                 : '1 + guests'));
     }
 
-    /** A paid-registration setting (paid_settings), with its default. */
+    /** A paid-registration setting (child_age, ask_donation, with_membership), with its default. */
     public function paid(string $key, mixed $default = null): mixed
     {
-        return ((array) $this->paid_settings)[$key] ?? self::PAID_DEFAULTS[$key] ?? $default;
+        return array_key_exists($key, self::PAID_DEFAULTS) ? ($this->getAttribute($key) ?? self::PAID_DEFAULTS[$key]) : $default;
     }
 
     public function seatsLeft(): ?int

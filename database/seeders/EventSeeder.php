@@ -2,9 +2,11 @@
 
 namespace Iquesters\Event\Database\Seeders;
 
+use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Foundation\Database\Seeders\BaseSeeder;
 use Iquesters\Foundation\Models\Module;
+use Iquesters\Foundation\Support\MasterList;
 use Spatie\Permission\Models\Role;
 
 class EventSeeder extends BaseSeeder
@@ -48,6 +50,7 @@ class EventSeeder extends BaseSeeder
                     'description' => 'Events of the organisations you manage',
                     'schema' => [
                         'entity' => 'events',
+                        'history' => true,
                         'data_url' => '/events/manage/data',
                         'create' => ['form' => 'event-details', 'label' => 'New event'],
                         'record' => [
@@ -79,6 +82,34 @@ class EventSeeder extends BaseSeeder
         ],
     ];
 
+    /**
+     * Its tables as entities (foundation's EntityDefinitions): whose record it is, which fields are
+     * personal (masked in logs, in the person's export), what it belongs to. Changed only by this
+     * module's own code: the generic entity API may only read them (platform admins).
+     */
+    protected array $entities = [
+        'events' => ['table_name' => 'events', 'fields' => [], 'parent' => ['organisations', 'organisation_id'], 'api_writes' => false],
+        'event_registrations' => ['table_name' => 'event_registrations', 'fields' => [], 'person' => 'user_id', 'personal' => ['name', 'email', 'phone', 'gender', 'note', 'cancel_reason'], 'parent' => ['events', 'event_id'], 'api_writes' => false],
+        'event_registration_people' => ['table_name' => 'event_registration_people', 'fields' => [], 'personal' => ['name', 'email', 'phone', 'gender', 'age_group', 'relation'], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false],
+        'event_registration_days' => ['table_name' => 'event_registration_days', 'fields' => [], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false],
+        // No "person": it belongs to the registration; user_id is who made the change, perhaps an organiser.
+        'event_registration_edits' => ['table_name' => 'event_registration_edits', 'fields' => [], 'personal' => ['by_name', 'what_changed'], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false],
+        'event_tickets' => ['table_name' => 'event_tickets', 'fields' => [], 'parent' => ['events', 'event_id'], 'api_writes' => false],
+        'event_days' => ['table_name' => 'event_days', 'fields' => [], 'parent' => ['events', 'event_id'], 'api_writes' => false],
+        'event_day_checkins' => ['table_name' => 'event_day_checkins', 'fields' => [], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false],
+        'event_places' => ['table_name' => 'event_places', 'fields' => [], 'personal' => ['person'], 'parent' => ['events', 'event_id'], 'api_writes' => false],
+        'event_rooms' => ['table_name' => 'event_rooms', 'fields' => [], 'parent' => ['events', 'event_id'], 'api_writes' => false],
+        'event_sessions' => ['table_name' => 'event_sessions', 'fields' => [], 'personal' => ['speakers'], 'parent' => ['events', 'event_id'], 'api_writes' => false],
+        'event_session_reservations' => ['table_name' => 'event_session_reservations', 'fields' => [], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false],
+        'event_screen_slides' => ['table_name' => 'event_screen_slides', 'fields' => [], 'parent' => ['events', 'event_id'], 'api_writes' => false],
+        'event_feedback_questions' => ['table_name' => 'event_feedback_questions', 'fields' => [], 'parent' => ['events', 'event_id'], 'api_writes' => false],
+        'event_feedback_responses' => ['table_name' => 'event_feedback_responses', 'fields' => [], 'person' => 'user_id', 'parent' => ['events', 'event_id'], 'api_writes' => false],
+        'event_feedback_answers' => ['table_name' => 'event_feedback_answers', 'fields' => [], 'personal' => ['text'], 'parent' => ['event_feedback_responses', 'event_feedback_response_id'], 'api_writes' => false],
+        'event_venues' => ['table_name' => 'event_venues', 'fields' => [], 'parent' => ['organisations', 'organisation_id'], 'api_writes' => false],
+        'event_venue_zones' => ['table_name' => 'event_venue_zones', 'fields' => [], 'parent' => ['event_venues', 'venue_id'], 'api_writes' => false],
+        'event_venue_stages' => ['table_name' => 'event_venue_stages', 'fields' => [], 'parent' => ['event_venues', 'venue_id'], 'api_writes' => false],
+    ];
+
     protected array $permissions = [
         self::MANAGE_PERMISSION,
         self::USE_PERMISSION,
@@ -94,6 +125,8 @@ class EventSeeder extends BaseSeeder
 
         Module::where('name', $this->moduleName)->first()?->assignRoles($roles->pluck('id')->all());
 
+        // Master data: a guest's relation (what an admin changed stays).
+        MasterList::seed(EventRegistration::RELATION_LIST);
         // The module's form schemas (rebuilt on every seed).
         EventForms::syncAll();
         // The Attendees list (generic table).

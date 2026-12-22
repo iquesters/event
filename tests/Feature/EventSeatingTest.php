@@ -67,9 +67,7 @@ class EventSeatingTest extends TestCase
         $save($zones())->assertOk();
         // Nobody has registered; the "Lawn" pass is for the Lawn, the "Stalls" pass for Gold seats.
         $event = $this->event($venue->fresh('zones'));
-        $settings = $event->paid_settings;
-        $settings['tickets'][0]['zone'] = 'cat:Gold';
-        $event->update(['paid_settings' => $settings]);
+        $event->tickets()->orderBy('sort')->firstOrFail()->update(['zone' => 'cat:Gold']);
 
         $save($zones(withLawn: false))->assertStatus(422)
             ->assertJsonValidationErrors(['zones' => '"Lawn" of Concert is for Lawn: it can\'t be removed. Change the ticket first.']);
@@ -264,11 +262,11 @@ class EventSeatingTest extends TestCase
         $this->assertSame(2000 + 1200 + 500, (int) $quote['total']);
         $this->actingAs($rahul, 'sanctum')->postJson('/api/event/v1/me/events/'.$gala->uid.'/register', $this->people(2, ['seats' => ["{$centre->uid}/A/3", "{$centre->uid}/C/3", "{$balcony->uid}/AA/1"]]))->assertOk();
         $registration = EventRegistration::query()->sole();
-        $this->assertSame(['VIP', 'Gold', 'Regular'], array_column(array_values($registration->people), 'ticket'));
+        $this->assertSame(['VIP', 'Gold', 'Regular'], array_column(array_values($registration->peopleList()), 'ticket'));
 
         // Someone with Silver passes and no seats chosen: they get Silver seats (a side block), front first.
         $priya = $this->makeUser();
-        $silver = collect($gala->fresh()->paid_settings['tickets'])->firstWhere('name', 'Silver');
+        $silver = collect(\Iquesters\Event\Support\EventProducts::ticketRows($gala->fresh()))->firstWhere('name', 'Silver');
         $this->actingAs($priya, 'sanctum')->postJson('/api/event/v1/me/events/'.$gala->uid.'/register', $this->people(1, ['name' => 'Priya Das', 'email' => 'priya@example.test', 'ticket' => $silver['product_id'], 'guests' => [['name' => 'Guest A', 'relation' => array_key_first(EventRegistration::RELATIONS), 'gender' => 'female', 'age_group' => 'adult', 'meal' => 'veg', 'ticket' => $silver['product_id']]]]))->assertOk();
         $places = EventPlace::query()->where('registration_id', '!=', $registration->id)->with('zone')->get();
         $this->assertSame(2, $places->count());
@@ -327,7 +325,7 @@ class EventSeatingTest extends TestCase
             'organisation_id' => $this->club->id, 'title' => 'Concert', 'status' => 'published', 'visibility' => 'public',
             'starts_at' => now()->addMonth()->setTime(18, 0)->format('Y-m-d\TH:i'), 'venue' => 'Town Hall', 'registration_open' => true, 'is_paid' => true,
             'features' => ['venue'], 'venue_id' => null,
-            'tickets' => array_map(fn ($t) => ['product_id' => $t['product_id'], 'name' => $t['name'], 'price' => $t['price'], 'for' => 'everyone', 'zone' => $t['zone'] ?? null], $event->fresh()->paid_settings['tickets']),
+            'tickets' => array_map(fn ($t) => ['product_id' => $t['product_id'], 'name' => $t['name'], 'price' => $t['price'], 'for' => 'everyone', 'zone' => $t['zone'] ?? null], \Iquesters\Event\Support\EventProducts::ticketRows($event->fresh())),
         ])->assertStatus(422)->assertJsonValidationErrors('venue_id');
 
         // Cancelled: the seats are free again.
@@ -396,13 +394,13 @@ class EventSeatingTest extends TestCase
     {
         $venue = $this->venue();
         $event = $this->event($venue);
-        $stallsTicket = collect($event->paid_settings['tickets'])->firstWhere('name', 'Stalls')['product_id'];
+        $stallsTicket = collect(\Iquesters\Event\Support\EventProducts::ticketRows($event, true))->firstWhere('name', 'Stalls')['product_id'];
 
         // The website's form: no seat map. Two in the Stalls: A2 is alone before the aisle (A1 kept back), so A3 and A4.
         $member = $this->makeUser();
         $this->actingAs($member)->postJson('/events/'.$event->uid.'/pay-register', $this->people(0, ['ticket' => $stallsTicket, 'guests' => [['name' => 'Guest A', 'relation' => array_key_first(EventRegistration::RELATIONS), 'gender' => 'female', 'age_group' => 'adult', 'meal' => 'veg', 'ticket' => $stallsTicket]]]))->assertOk();
         $registration = EventRegistration::query()->sole();
-        $this->assertSame(['Stalls A3', 'Stalls A4'], array_column($registration->people, 'seat_label'));
+        $this->assertSame(['Stalls A3', 'Stalls A4'], array_column($registration->peopleList(), 'seat_label'));
         $this->actingAs($member)->get('/events/'.$event->uid)->assertOk()->assertSee('Your seats: Stalls A3 (Gate 1), Stalls A4 (Gate 1)');
 
         // Check-in names the seats.
@@ -436,7 +434,7 @@ class EventSeatingTest extends TestCase
 
         // Without choosing (the website): the child's seat is one no ticket of its own is for (none here), never a Stalls one.
         $priya = $this->makeUser();
-        $stallsTicket = collect($event->fresh()->paid_settings['tickets'])->firstWhere('name', 'Stalls')['product_id'];
+        $stallsTicket = collect(\Iquesters\Event\Support\EventProducts::ticketRows($event->fresh()))->firstWhere('name', 'Stalls')['product_id'];
         $this->actingAs($priya)->postJson('/events/'.$event->uid.'/pay-register', $this->people(0, ['email' => 'priya@example.test', 'ticket' => $stallsTicket, 'guests' => [$child()]]))
             ->assertStatus(422)->assertJsonPath('message', 'No seats are left.');
         $this->assertSame(0, EventPlace::query()->whereNotNull('registration_id')->count());

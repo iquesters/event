@@ -24,6 +24,8 @@ use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionServiceProvider;
 use Iquesters\Foundation\Support\Uid;
 
+use function Orchestra\Testbench\load_migration_paths;
+
 #[WithMigration]
 abstract class TestCase extends Orchestra
 {
@@ -62,9 +64,18 @@ abstract class TestCase extends Orchestra
         $app['config']->set('permission.cache.store', 'array');
     }
 
+    /** Only says where they are: the tables are built once a run, and each test's changes are undone (loadMigrationsFrom() rebuilt them for every test). */
     protected function defineDatabaseMigrations(): void
     {
-        $this->loadMigrationsFrom(__DIR__.'/database/migrations');
+        load_migration_paths($this->app, __DIR__.'/database/migrations');
+    }
+
+    /** A form as its page gets it: built now (an event's own), else the saved one. */
+    protected function openedForm(string $slug): ?array
+    {
+        $live = \Iquesters\UserInterface\Support\LiveForms::find($slug);
+
+        return json_decode((string) ($live ? json_encode($live) : \Illuminate\Support\Facades\DB::table('form_schemas')->where('slug', $slug)->value('schema')), true);
     }
 
     protected function makeUser(?string $role = null): User
@@ -106,6 +117,11 @@ abstract class TestCase extends Orchestra
 
     protected function makeEvent(Organisation $organisation, array $attributes = []): Event
     {
+        // The packs as their columns (feature_venue …), as the event form saves them.
+        if (array_key_exists('features', $attributes)) {
+            $attributes = \Iquesters\Event\Support\EventFeatures::columns((array) $attributes['features']) + array_diff_key($attributes, ['features' => 1]);
+        }
+
         return Event::create($attributes + [
             'organisation_id' => $organisation->id,
             'title' => 'Annual Reunion',

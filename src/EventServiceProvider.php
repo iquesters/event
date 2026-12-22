@@ -2,12 +2,12 @@
 
 namespace Iquesters\Event;
 
+use Iquesters\Event\Models\EventPlace;
+use Illuminate\Support\Facades\DB;
+use Iquesters\Foundation\Support\Deploying;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Event as Events;
 use Iquesters\Commerce\Events\OrderStatusChanged;
-use Iquesters\Commerce\Models\Product;
-use Iquesters\Commerce\Models\ProductBundleItem;
-use Iquesters\Commerce\Models\ProductDiscount;
 use Iquesters\Event\Console\ExpireBookings;
 use Iquesters\Event\Console\TimesToUtc;
 use Iquesters\Event\Models\Event;
@@ -15,6 +15,7 @@ use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Reports\EventNumbers;
 use Iquesters\Event\Reports\RegistrationsReport;
 use Iquesters\Event\Support\AccountData;
+use Iquesters\Event\Support\EventActivity;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventMoneyHold;
 use Iquesters\Event\Support\EventNotifications;
@@ -22,6 +23,7 @@ use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventTables;
 use Iquesters\Foundation\Reporting\DashboardNumbers;
 use Iquesters\Foundation\Reporting\Report;
+use Iquesters\Foundation\Support\MasterList;
 use Iquesters\Foundation\Support\PublicSite;
 use Iquesters\Foundation\Support\Uid;
 use Iquesters\Foundation\System\Providers\BaseServiceProvider;
@@ -50,9 +52,28 @@ class EventServiceProvider extends BaseServiceProvider
         // Uids are UUIDv7 now (foundation Support\Uid): old links with their ULIDs still work.
         Uid::acceptLegacyFor('Iquesters\\Event\\Http\\Controllers', '2026_12_09_000002_event_uids_to_uuid7');
 
+        // A guest's relation: master data an admin edits (event:seed writes the first choices).
+        MasterList::define(EventRegistration::RELATION_LIST, 'Relation', EventRegistration::RELATIONS);
+
+        // The forms of one event (registration, change, add attendee, days, feedback): built when opened.
+        EventForms::registerLive();
+
+        // Its actions in the activity log, with their words.
+        EventActivity::register();
+
         // Deleting or merging accounts (foundation AccountLifecycle): paid upcoming registrations
         // wait, registrations kept as "Deleted user", or moved (both kept when in one event).
         AccountData::register();
+
+        // A new version went live: the time to pay stood still meanwhile (foundation Deploying).
+        Deploying::whenOver('event', fn (int $seconds) => EventRegistration::query()
+            ->whereIn('status', [EventRegistration::STATUS_AWAITING_PAYMENT])
+            ->where('pay_by', '>', Deploying::since())
+            ->update(['pay_by' => DB::raw('DATE_ADD(pay_by, INTERVAL '.$seconds.' SECOND)')]));
+
+        Deploying::whenOver('event seats', fn (int $seconds) => EventPlace::query()
+            ->whereNull('registration_id')->where('held_until', '>', Deploying::since())
+            ->update(['held_until' => DB::raw('DATE_ADD(held_until, INTERVAL '.$seconds.' SECOND)')]));
 
         // Once after updating: older events' times (typed in local time) to UTC. Every minute:
         // bookings not paid in time (the time to book, setting booking_minutes) are cancelled.
@@ -110,31 +131,6 @@ class EventServiceProvider extends BaseServiceProvider
 
                 return view('event::public.organisation-events', ['upcoming' => $upcoming, 'past' => $past])->render();
             }, 20);
-        }
-
-        // A product of the organisation changes (e.g. a donation or a bundle made after the event):
-        // its paid events' registration forms are rebuilt, so they offer it.
-        if (class_exists(Product::class)) {
-            $resync = function ($product) {
-                Event::query()
-                    ->with('organisation')
-                    ->where('organisation_id', $product->organisation_id)
-                    ->where('is_paid', true)
-                    ->where(fn ($q) => $q->whereNull('ends_at')->where('starts_at', '>=', now()->startOfDay())->orWhere('ends_at', '>=', now()))
-                    ->get()
-                    ->each(fn ($event) => EventForms::syncPaid($event));
-            };
-            Product::saved($resync);
-            Product::deleted($resync);
-            // A code for its tickets (free pass, money off): the form asks for one, or no more.
-            ProductDiscount::saved($resync);
-            ProductDiscount::deleted($resync);
-            // A bundle's items are saved after the bundle (e.g. a ticket + a membership): rebuild then too.
-            if (class_exists(ProductBundleItem::class)) {
-                $byItem = fn ($item) => ($bundle = Product::query()->find($item->bundle_id)) ? $resync($bundle) : null;
-                ProductBundleItem::saved($byItem);
-                ProductBundleItem::deleted($byItem);
-            }
         }
     }
 }

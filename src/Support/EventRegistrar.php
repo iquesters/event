@@ -10,6 +10,7 @@ use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Models\EventSessionReservation;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
+use Iquesters\Foundation\System\Traits\Loggable;
 
 /**
  * Registering and cancelling, with the capacity checked under a lock so two
@@ -17,15 +18,18 @@ use Iquesters\Event\Services\EventSeating;
  */
 class EventRegistrar
 {
+    use Loggable;
+
     public function __construct(private EventSeating $seating, private EventSchedule $schedule) {}
 
     /**
      * @param  mixed  $days  Schedule: the days they come (day uids), when the event asks
+     * @param  array{veg?: mixed, non_veg?: mixed}  $meals  how many of each, when the event has food
      *
      * @throws \DomainException with a message for the person
-     * @throws ValidationException a day is full, or none chosen
+     * @throws ValidationException a day is full, or none chosen; the meals don't match the people
      */
-    public function register(Authenticatable $user, Event $event, int $guests = 0, ?string $note = null, mixed $days = null, mixed $seats = null): EventRegistration
+    public function register(Authenticatable $user, Event $event, int $guests = 0, ?string $note = null, mixed $days = null, mixed $seats = null, array $meals = []): EventRegistration
     {
         if (! EventAccess::mayRegister($user, $event)) {
             throw new \DomainException('Only members of '.$event->organisation?->name.' can register.');
@@ -37,7 +41,7 @@ class EventRegistrar
 
         $guests = max(0, min(EventRegistration::MAX_GUESTS, $guests));
 
-        return DB::transaction(function () use ($user, $event, $guests, $note, $days, $seats) {
+        $registration = DB::transaction(function () use ($user, $event, $guests, $note, $days, $seats, $meals) {
             // Lock the event row: registrations for it are counted one at a time.
             $event = Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
 
@@ -59,17 +63,25 @@ class EventRegistrar
 
             $values = ['status' => EventRegistration::STATUS_REGISTERED, 'guests' => $guests, 'note' => $note ? mb_substr(trim($note), 0, 500) : null];
             // Schedule: "Which days will you come?" (each day with room for them).
-            $values['days'] = $this->schedule->chosenDays($event, $days, $event->isOnline() ? 0 : 1 + $guests, $existing);
+            $chosenDays = $this->schedule->chosenDays($event, $days, $event->isOnline() ? 0 : 1 + $guests, $existing);
+
+            $values += EventMeals::counts($event, $meals, 1 + $guests);
 
             $registration = $existing
                 ? tap($existing)->update($values)
                 : EventRegistration::create($values + ['event_id' => $event->id, 'user_id' => $user->getAuthIdentifier()]);
+            $registration->saveDays($chosenDays);
             // Seating: the seats chosen (one for each person), else the best left, together
             // (no seats left: not registered).
             $this->seating->sync($registration->setRelation('event', $event), is_array($seats) ? $seats : null);
 
             return $registration;
         });
+        $by = (int) $user->getAuthIdentifier();
+        EventActivity::registered($registration, $event, $by);
+        static::logInfo('Free registration', ['event' => $event->uid, 'registration' => $registration->uid, 'people' => 1 + $guests, 'by' => $by]);
+
+        return $registration;
     }
 
     public function cancel(Authenticatable $user, Event $event): void
@@ -84,8 +96,13 @@ class EventRegistrar
         // Schedule: the seats they reserved at sessions.
         EventSessionReservation::query()->whereIn('registration_id', $ids)->delete();
         $registrations->update(['status' => EventRegistration::STATUS_CANCELLED]);
-        // Their email (where the app turns it on).
-        $cancelled->each(fn (EventRegistration $registration) => EventNotifications::cancelled($registration->setRelation('event', $event)));
+        $by = (int) $user->getAuthIdentifier();
+        foreach ($cancelled as $registration) {
+            EventActivity::cancelled($registration, $event, EventActivity::BY_PERSON, $by);
+            static::logInfo('Registration cancelled', ['event' => $event->uid, 'registration' => $registration->uid, 'by' => $by]);
+            // Their email (where the app turns it on).
+            EventNotifications::cancelled($registration->setRelation('event', $event));
+        }
     }
 
     /** Their registration holding places (confirmed, or a paid one waiting for payment). */

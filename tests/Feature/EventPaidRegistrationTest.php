@@ -114,7 +114,7 @@ class EventPaidRegistrationTest extends TestCase
         $setup = json_decode(DB::table('form_schemas')->where('slug', EventForms::DETAILS)->value('schema'), true);
         $tickets = collect($setup['fields'])->firstWhere('id', 'tickets');
         $this->assertSame(['Passes', 'Add pass'], [$tickets['label'], $tickets['addLabel']]);
-        $registration = collect(json_decode(DB::table('form_schemas')->where('slug', EventForms::paidRegistrationSlug($event))->value('schema'), true)['fields']);
+        $registration = collect($this->openedForm(EventForms::paidRegistrationSlug($event))['fields']);
         $this->assertStringStartsWith("Your details for the organisers.\nSelected Pass: Alumnus pass", $registration->firstWhere('id', 'you')['description']);
         // Messages and pages.
         $member = $this->memberOf($organisation);
@@ -167,7 +167,7 @@ class EventPaidRegistrationTest extends TestCase
         $this->assertNotContains('reference_prefix', $form->pluck('id')->all());
         $this->assertSame(['product_id', 'name', 'price', 'limit', 'includes', 'for', 'attend', 'early_bird', 'early_price', 'early_until', 'early_first', 'zone', 'admin_only'], array_column($form->firstWhere('id', 'tickets')['fields'], 'id'));
 
-        $tickets = collect($event->paid_settings['tickets'])->keyBy('name');
+        $tickets = collect(\Iquesters\Event\Support\EventProducts::ticketRows($event, true))->keyBy('name');
         $this->assertSame(['Guest pass', 'Child', 'Crew'], $tickets->keys()->all());
         $products = $tickets->map(fn ($t) => Product::query()->find($t['product_id']));
         $this->assertSame(['ticket', 'ticket', 'ticket'], $products->pluck('type')->values()->all());
@@ -180,7 +180,7 @@ class EventPaidRegistrationTest extends TestCase
         // People pick: the public tickets and commerce's bundle with the pass inside; admins also Crew.
         $this->assertSame(['Guest pass', 'Child', 'Alumnus pass'], array_column(EventProducts::tickets($event), 'name'));
         $this->assertSame(['Guest pass', 'Child', 'Crew', 'Alumnus pass'], array_column(EventProducts::tickets($event, true), 'name'));
-        $this->assertNotNull(DB::table('form_schemas')->where('slug', EventForms::paidRegistrationSlug($event))->first());
+        $this->assertNotNull($this->openedForm(EventForms::paidRegistrationSlug($event)));
 
         // Edit: change a price, drop the child ticket, add Early bird with a limit.
         $rows = $tickets->except('Child')->map(fn ($t) => ['product_id' => $t['product_id'], 'name' => $t['name'], 'price' => $t['name'] === 'Guest pass' ? 650 : $t['price'], 'admin_only' => $t['admin_only']])->values()->all();
@@ -192,7 +192,7 @@ class EventPaidRegistrationTest extends TestCase
 
         $this->assertSame('650.00', Product::query()->find($tickets['Guest pass']['product_id'])->price);
         $this->assertSame(Product::STATUS_INACTIVE, Product::query()->find($tickets['Child']['product_id'])->status);
-        $early = Product::query()->find(collect($event->fresh()->paid_settings['tickets'])->firstWhere('name', 'Early bird')['product_id']);
+        $early = Product::query()->find(collect(\Iquesters\Event\Support\EventProducts::ticketRows($event->fresh()))->firstWhere('name', 'Early bird')['product_id']);
         $this->assertSame([true, 50], [$early->track_stock, $early->stock_quantity]);
 
         // The public page says only whether tickets are left: names and prices after signing in.
@@ -202,11 +202,11 @@ class EventPaidRegistrationTest extends TestCase
         $event->refresh()->forceFill(['registration_open' => true])->save();
         $this->get('/e/'.$event->uid)->assertOk()->assertSee('Tickets available')->assertDontSee('Early bird')->assertDontSee('₹650');
         // When every ticket is limited: few left, then sold out.
-        Product::query()->whereIn('id', collect($event->fresh()->paid_settings['tickets'])->pluck('product_id'))->update(['track_stock' => true, 'stock_quantity' => 5, 'stock_reserved' => 0]);
+        Product::query()->whereIn('id', collect(\Iquesters\Event\Support\EventProducts::ticketRows($event->fresh()))->pluck('product_id'))->update(['track_stock' => true, 'stock_quantity' => 5, 'stock_reserved' => 0]);
         $this->get('/e/'.$event->uid)->assertOk()->assertSee('Tickets available'); // none sold: no numbers
-        Product::query()->whereIn('id', collect($event->fresh()->paid_settings['tickets'])->pluck('product_id'))->update(['stock_reserved' => 4]);
+        Product::query()->whereIn('id', collect(\Iquesters\Event\Support\EventProducts::ticketRows($event->fresh()))->pluck('product_id'))->update(['stock_reserved' => 4]);
         $this->get('/e/'.$event->uid)->assertOk()->assertSeeTextInOrder(['Only', 'left']);
-        Product::query()->whereIn('id', collect($event->fresh()->paid_settings['tickets'])->pluck('product_id'))->update(['stock_reserved' => 5]);
+        Product::query()->whereIn('id', collect(\Iquesters\Event\Support\EventProducts::ticketRows($event->fresh()))->pluck('product_id'))->update(['stock_reserved' => 5]);
         $this->get('/e/'.$event->uid)->assertOk()->assertSee('Sold out');
     }
 
@@ -215,7 +215,7 @@ class EventPaidRegistrationTest extends TestCase
         $organisation = $this->makeOrganisation();
         $event = $this->paidEvent($organisation, $this->memberOf($organisation, 'admin'));
         $member = $this->memberOf($organisation);
-        $field = fn () => collect(json_decode(DB::table('form_schemas')->where('slug', EventForms::paidRegistrationSlug($event))->value('schema'), true)['fields'])->firstWhere('id', 'donation');
+        $field = fn () => collect($this->openedForm(EventForms::paidRegistrationSlug($event))['fields'])->firstWhere('id', 'donation');
 
         // The donation product's minimum (₹1 here): no negative, no zero.
         $this->assertSame(1, (int) $field()['min']);
@@ -224,7 +224,6 @@ class EventPaidRegistrationTest extends TestCase
 
         // A minimum of ₹100 and a maximum of ₹5,000 set on the product: the form and the server follow them.
         Product::query()->where('type', 'donation')->where('organisation_id', $organisation->id)->update(['min_amount' => 100, 'max_amount' => 5000]);
-        EventForms::syncPaid($event->fresh('organisation'));
         $this->assertSame([100, 5000], [(int) $field()['min'], (int) $field()['max']]);
         $this->assertStringContainsString('₹100 to ₹5,000', $field()['helperText']);
         $this->register($event, $member, ['donation' => 50])->assertStatus(422)->assertJsonPath('errors.donation.0', 'A donation is ₹100 to ₹5,000 (or leave it empty).');
@@ -242,8 +241,7 @@ class EventPaidRegistrationTest extends TestCase
         $donation->setMetaValue(Product::META_DONATION_AMOUNTS, '100, 500, 1000, 2000');
         $donation->setMetaValue(Product::META_DONATION_HIGHLIGHT, '1000');
         $donation->setMetaValue(Product::META_DONATION_MESSAGE, 'Your gift funds scholarships.');
-        EventForms::syncPaid($event->fresh('organisation'));
-        $fields = collect(json_decode(DB::table('form_schemas')->where('slug', EventForms::paidRegistrationSlug($event))->value('schema'), true)['fields']);
+        $fields = collect($this->openedForm(EventForms::paidRegistrationSlug($event))['fields']);
 
         // The product's message; its amounts as buttons (₹100 is below its ₹500 minimum: left out), one suggested, nothing picked.
         $this->assertSame('Your gift funds scholarships.', $fields->firstWhere('id', 'giving')['description']);
@@ -292,13 +290,13 @@ class EventPaidRegistrationTest extends TestCase
         $donation = Product::query()->where('type', 'donation')->sole();
         $this->assertSame(['Donation', true, '1.00', 'organisation'], [$donation->name, $donation->custom_amount, $donation->min_amount, $donation->ref_type]);
         $gala = Event::query()->where('title', 'Gala')->firstOrFail();
-        $this->assertTrue(collect(DB::table('form_schemas')->where('slug', EventForms::paidRegistrationSlug($gala))->value('schema') ? json_decode(DB::table('form_schemas')->where('slug', EventForms::paidRegistrationSlug($gala))->value('schema'), true)['fields'] : [])->contains('id', 'donation'));
-        $this->assertFalse(collect(json_decode(DB::table('form_schemas')->where('slug', EventForms::paidRegistrationSlug($quiet))->value('schema'), true)['fields'])->contains('id', 'donation'));
+        $this->assertTrue(collect($this->openedForm(EventForms::paidRegistrationSlug($gala))['fields'])->contains('id', 'donation'));
+        $this->assertFalse(collect($this->openedForm(EventForms::paidRegistrationSlug($quiet))['fields'])->contains('id', 'donation'));
 
         // The organisation offers its donation with every paid order: the event that didn't ask offers it too.
         $donation->setMetaValue(Product::META_OFFER_WITH_EVERY_ORDER, '1');
         $donation->touch();
-        $this->assertTrue(collect(json_decode(DB::table('form_schemas')->where('slug', EventForms::paidRegistrationSlug($quiet))->value('schema'), true)['fields'])->contains('id', 'donation'));
+        $this->assertTrue(collect($this->openedForm(EventForms::paidRegistrationSlug($quiet))['fields'])->contains('id', 'donation'));
         $this->actingAs($member)->postJson('/events/'.$quiet->uid.'/pay-register', ['name' => 'A', 'email' => 'a@example.test', 'phone' => '9800000001', 'gender' => 'male', 'meal' => 'veg', 'accept_terms' => true, 'donation' => 50])
             ->assertOk();
         $this->assertSame('350.00', EventRegistration::query()->where('event_id', $quiet->id)->sole()->order->total);
@@ -311,7 +309,7 @@ class EventPaidRegistrationTest extends TestCase
         $member = $this->memberOf($organisation);
         // The membership bundle starts selling in 2 days.
         Product::query()->where('name', 'Alumnus pass')->update(['sale_from' => now()->addDays(2)]);
-        $guestFields = fn () => collect(collect(json_decode(DB::table('form_schemas')->where('slug', EventForms::paidRegistrationSlug($event))->value('schema'), true)['fields'])->firstWhere('id', 'guests')['fields'])->pluck('id')->all();
+        $guestFields = fn () => collect(collect($this->openedForm(EventForms::paidRegistrationSlug($event))['fields'])->firstWhere('id', 'guests')['fields'])->pluck('id')->all();
 
         $this->actingAs($member)->get('/events/'.$event->uid)->assertOk();
         $this->assertNotContains('member', $guestFields());
@@ -360,9 +358,9 @@ class EventPaidRegistrationTest extends TestCase
         $order = $registration->order;
         $this->assertSame(EventRegistration::STATUS_AWAITING_PAYMENT, $registration->status);
         $this->assertSame([4, 3, 1, 3, 1], [1 + $registration->guests, $registration->adults, $registration->children, $registration->veg, $registration->non_veg]);
-        $this->assertSame(['Alumnus pass', 'Alumnus pass', 'Child', 'Guest pass'], array_column($registration->people, 'ticket'));
+        $this->assertSame(['Alumnus pass', 'Alumnus pass', 'Child', 'Guest pass'], array_column($registration->peopleList(), 'ticket'));
         // Mobile numbers keep their country code (default +91).
-        $this->assertSame(['+91 98000 00001', '+44 7911 123456'], [$registration->people[0]['phone'], $registration->people[1]['phone']]);
+        $this->assertSame(['+91 98000 00001', '+44 7911 123456'], [$registration->peopleList()[0]['phone'], $registration->peopleList()[1]['phone']]);
         // The bundle expands in the order: the event's pass and the membership for each alumnus.
         $this->assertSame(2, $order->lines->where('product_type', 'membership')->count());
         $this->assertSame('TTV-MEET-0001', $order->reference);
@@ -372,7 +370,7 @@ class EventPaidRegistrationTest extends TestCase
         $this->assertSame(['Rahul Sen', 'Priya Sen'], $memberships->map(fn ($l) => $l->meta['person'])->values()->all());
         $this->assertSame('priya@example.test', $memberships->last()->meta['email']);
         // The member form asks no "are you a member?" of the registrant (they join); guests are asked.
-        $fields = collect(json_decode(DB::table('form_schemas')->where('slug', EventForms::paidRegistrationSlug($event))->value('schema'), true)['fields']);
+        $fields = collect($this->openedForm(EventForms::paidRegistrationSlug($event))['fields']);
         $this->assertFalse($fields->contains('id', 'member'));
         $this->assertTrue(collect($fields->firstWhere('id', 'guests')['fields'])->contains('id', 'member'));
         // No Ticket list (no choice); the form says what they get and its price.
@@ -382,11 +380,8 @@ class EventPaidRegistrationTest extends TestCase
         $this->assertStringContainsString("Alumnus pass — ₹600\nThis ticket includes your membership, valid from 1 January 2027 to 31 December 2027.\nAlready paid for your 2027 membership? You will be issued the event ticket at no additional membership charge.", $fields->firstWhere('id', 'you')['description']);
 
         // Without "Registration includes membership": a plain ticketed event, even with the bundle there.
-        $plain = $event->paid_settings;
-        $plain['with_membership'] = false;
-        $event->forceFill(['paid_settings' => $plain])->save();
-        EventForms::syncPaid($event->fresh('organisation'));
-        $fields = collect(json_decode(DB::table('form_schemas')->where('slug', EventForms::paidRegistrationSlug($event))->value('schema'), true)['fields']);
+        $event->forceFill(['with_membership' => false])->save();
+        $fields = collect($this->openedForm(EventForms::paidRegistrationSlug($event))['fields']);
         $this->assertFalse(collect($fields->firstWhere('id', 'guests')['fields'])->contains('id', 'member'));
         $this->assertStringContainsString('Selected Ticket: Guest pass — ₹600', $fields->firstWhere('id', 'you')['description']);
         $other = $this->memberOf($organisation);
@@ -426,7 +421,7 @@ class EventPaidRegistrationTest extends TestCase
             ->assertJsonPath('data.total', 1850);
 
         // The form: the total sits just before the terms; guests are cards, the question is plain.
-        $fields = collect(json_decode(DB::table('form_schemas')->where('slug', EventForms::paidRegistrationSlug($event))->value('schema'), true)['fields']);
+        $fields = collect($this->openedForm(EventForms::paidRegistrationSlug($event))['fields']);
         $ids = $fields->pluck('id')->all();
         $this->assertSame(array_search('summary', $ids) + 1, array_search('agree', $ids));
         $guests = $fields->firstWhere('id', 'guests');
@@ -448,7 +443,7 @@ class EventPaidRegistrationTest extends TestCase
         // An adult guest who isn't a member: no email or mobile needed.
         $this->register($event, $member, ['guests' => [['name' => 'Amit', 'relation' => 'sibling', 'gender' => 'male', 'age_group' => 'adult', 'meal' => 'veg']]])
             ->assertOk();
-        $this->assertSame('sibling', EventRegistration::query()->latest('id')->first()->people[1]['relation']);
+        $this->assertSame('sibling', EventRegistration::query()->latest('id')->first()->peopleList()[1]['relation']);
         // Cancelled, so the next tries register afresh.
         app(\Iquesters\Event\Support\EventPaidRegistrar::class)->cancel(EventRegistration::query()->latest('id')->first());
         // A member is an adult: "Child" goes away after Yes, and the server refuses a child member.
@@ -495,7 +490,8 @@ class EventPaidRegistrationTest extends TestCase
             ['name' => 'Priya', 'relation' => 'spouse', 'member' => true, 'gender' => 'female', 'age_group' => 'adult', 'meal' => 'veg', 'email' => 'priya@example.test', 'phone' => '9800000004', 'school_year' => 2005],
         ]])->assertOk();
         $lines = EventRegistration::query()->sole()->order->lines->where('product_type', '!=', 'membership')->values();
-        $this->assertSame([['year' => 2020], ['year' => 2005]], [$lines[0]->meta['member_details'], $lines[1]->meta['member_details']]);
+        // A line's notes come back as text (commerce order_line_metas); the membership module reads the year as a number.
+        $this->assertSame([['year' => '2020'], ['year' => '2005']], [$lines[0]->meta['member_details'], $lines[1]->meta['member_details']]);
     }
 
     public function test_details_are_corrected_by_the_registrant_until_registration_closes_and_by_admins_any_time(): void
@@ -510,7 +506,7 @@ class EventPaidRegistrationTest extends TestCase
         ]])->assertOk();
         $registration = EventRegistration::query()->sole();
         $total = $registration->order->total;
-        $this->assertNotNull(DB::table('form_schemas')->where('slug', \Iquesters\Event\Support\EventRegistrationEditor::slug($event))->first());
+        $this->assertNotNull($this->openedForm(\Iquesters\Event\Support\EventRegistrationEditor::slug($event)));
 
         $edit = fn (array $overrides = []) => array_replace_recursive([
             'name' => 'Rahul Sen', 'phone_code' => '+91', 'phone' => '9800000001', 'gender' => 'male', 'meal' => 'non_veg',
@@ -525,7 +521,7 @@ class EventPaidRegistrationTest extends TestCase
         // The registrant corrects names, mobiles and meals.
         $this->actingAs($member)->putJson('/events/'.$event->uid.'/registration', $edit())->assertOk();
         $registration->refresh();
-        $people = $registration->people;
+        $people = $registration->peopleList();
         $this->assertSame(['Rahul Sen', 'Priya Sen', 'Tutun Sen'], array_column($people, 'name'));
         $this->assertSame(['non_veg', 'non_veg', 'veg'], array_column($people, 'meal'));
         $this->assertSame([1, 2], [$registration->veg, $registration->non_veg]);
@@ -534,7 +530,7 @@ class EventPaidRegistrationTest extends TestCase
         $this->assertSame(['adult', true, 'priya@example.test'], [$people[1]['age_group'], $people[1]['member'], $people[1]['email']]);
         $this->assertSame($total, $registration->order->fresh()->total);
         // History, and the unpaid order's lines follow (the membership will be made for "Priya Sen").
-        $this->assertStringContainsString('Guest 1 name: Priya → Priya Sen', implode(' | ', $registration->edit_history[0]['changes']));
+        $this->assertStringContainsString('Guest 1 name: Priya → Priya Sen', implode(' | ', $registration->edits[0]->lines()));
         $this->assertContains('Priya Sen', $registration->order->lines()->get()->pluck('meta.person')->all());
 
         // Guests can't be added or removed here.
@@ -546,7 +542,7 @@ class EventPaidRegistrationTest extends TestCase
         $this->actingAs($member)->putJson('/events/'.$event->uid.'/registration', $edit(['meal' => 'veg']))->assertStatus(422);
         $this->actingAs($admin)->putJson('/events/manage/registrations/'.$registration->uid, $edit(['meal' => 'veg']))->assertOk();
         $this->assertSame('veg', $registration->fresh()->meal);
-        $this->assertTrue($registration->fresh()->edit_history[1]['admin']);
+        $this->assertTrue($registration->fresh()->edits[1]->admin);
         // The registration page shows the form and the changes.
         $this->actingAs($admin)->get('/events/manage/registrations/'.$registration->uid)->assertOk()
             ->assertSee(\Iquesters\Event\Support\EventRegistrationEditor::adminSlug($event))->assertSee('Registrant meal: Non-veg → Veg');
@@ -568,14 +564,14 @@ class EventPaidRegistrationTest extends TestCase
         $this->register($event, $member, ['ticket' => $this->ticket($event, 'Crew')])->assertStatus(422)->assertJsonValidationErrors('ticket');
 
         $this->register($event, $member)->assertOk();
-        app(OrderService::class)->markPaid(EventRegistration::query()->sole()->order, 'Verified', 1);
+        app(OrderService::class)->markPaid(EventRegistration::query()->sole()->order, 'Verified', $this->makeUser()->id);
 
         // Another event with the same membership in its own bundle: Rahul has it already.
         $second = Event::create(['organisation_id' => $organisation->id, 'title' => 'Picnic', 'starts_at' => now()->addMonths(2), 'status' => Event::STATUS_PUBLISHED, 'visibility' => Event::VISIBILITY_MEMBERS, 'registration_open' => true, 'is_paid' => true]);
-        $second->forceFill(['paid_settings' => ['with_membership' => true, 'tickets' => EventProducts::sync($second, [['name' => 'Guest pass', 'price' => 400, 'for' => 'adults']])]])->save();
+        EventProducts::sync($second, [['name' => 'Guest pass', 'price' => 400, 'for' => 'adults']]);
+        $second->forceFill(['with_membership' => true])->save();
         $membership = Product::query()->where('type', 'membership')->where('organisation_id', $organisation->id)->firstOrFail();
         $this->alumnusBundle($second, $membership, 'Picnic with membership');
-        EventForms::syncPaid($second->fresh('organisation'));
 
         // Choosing the membership again is refused…
         $this->register($second, $member, ['ticket' => $this->ticket($second, 'Picnic with membership')])
@@ -598,7 +594,7 @@ class EventPaidRegistrationTest extends TestCase
         $this->assertSame(EventRegistration::STATUS_UNDER_REVIEW, $registration->fresh()->status);
         $orders->reject($registration->order->fresh(), 'Not found');
         $this->assertSame(EventRegistration::STATUS_AWAITING_PAYMENT, $registration->fresh()->status);
-        $orders->markPaid($registration->order->fresh(), 'Verified', 1);
+        $orders->markPaid($registration->order->fresh(), 'Verified', $this->makeUser()->id);
         $this->assertSame(EventRegistration::STATUS_REGISTERED, $registration->fresh()->status);
     }
 
@@ -640,7 +636,7 @@ class EventPaidRegistrationTest extends TestCase
         $this->assertSame(['School auditorium', 'https://meet.example.test/ttv-meet'], [$event->venue, $event->online_url]);
 
         // The form: how you attend first; meals (yours and each guest's) only for In person.
-        $fields = collect(json_decode(DB::table('form_schemas')->where('slug', EventForms::paidRegistrationSlug($event))->value('schema'), true)['fields']);
+        $fields = collect($this->openedForm(EventForms::paidRegistrationSlug($event))['fields']);
         $this->assertSame('attend_mode', $fields->where('type', '!=', 'section')->first()['id']);
         $inPerson = ['field' => 'attend_mode', 'equals' => 'in_person'];
         $this->assertSame($inPerson, $fields->firstWhere('id', 'meal')['showWhen']);
@@ -663,15 +659,15 @@ class EventPaidRegistrationTest extends TestCase
         $this->register($event, $member, ['attend_mode' => 'online', 'meal' => null, 'guests' => [$guest + ['attend_mode' => 'online']]])->assertOk();
         $online = EventRegistration::query()->sole();
         $this->assertSame('online', $online->attend_mode);
-        $this->assertSame([null, null], array_column($online->people, 'meal'));
-        $this->assertSame(['Online pass', 'Online pass'], array_column($online->people, 'ticket'));
+        $this->assertSame([null, null], array_column($online->peopleList(), 'meal'));
+        $this->assertSame(['Online pass', 'Online pass'], array_column($online->peopleList(), 'ticket'));
         $this->assertSame([0, 0], [$online->veg, $online->non_veg]);
         $this->assertSame('400.00', (string) $online->order->total);
         $this->assertSame(2, $event->fresh()->seatsLeft());
 
         // The link: not before they are confirmed, nor for others; then on their event page.
         $this->actingAs($member)->get('/events/'.$event->uid)->assertOk()->assertDontSee('meet.example.test/ttv-meet');
-        app(OrderService::class)->markPaid($online->order, 'Verified', 1);
+        app(OrderService::class)->markPaid($online->order, 'Verified', $this->makeUser()->id);
         $this->assertSame(EventRegistration::STATUS_REGISTERED, $online->fresh()->status);
         $this->actingAs($member)->get('/events/'.$event->uid)->assertOk()->assertSee('meet.example.test/ttv-meet');
         $other = $this->memberOf($organisation);
@@ -693,7 +689,7 @@ class EventPaidRegistrationTest extends TestCase
             ->assertStatus(422)->assertJsonValidationErrors('attend_mode');
 
         // The organisers see how each comes, and the confirmed counts (once both are paid).
-        app(OrderService::class)->markPaid($there->order, 'Verified', 1);
+        app(OrderService::class)->markPaid($there->order, 'Verified', $this->makeUser()->id);
         $this->actingAs($admin)->get('/events/manage/'.$event->uid.'/attendees')->assertOk()->assertSee('2 in person · 2 online');
         $this->assertSame('Online', $online->fresh()->attendLabel());
     }
@@ -727,16 +723,16 @@ class EventPaidRegistrationTest extends TestCase
         // You in person, your brother abroad online, your wife in person.
         $this->register($event, $member, ['attend_mode' => 'in_person', 'guests' => [$brother, $wife + ['meal' => 'non_veg']]])->assertOk();
         $registration = EventRegistration::query()->sole();
-        $this->assertSame(['in_person', 'online', 'in_person'], array_column($registration->people, 'attend_mode'));
-        $this->assertSame(['veg', null, 'non_veg'], array_column($registration->people, 'meal'));
-        $this->assertSame(['Alumnus pass', 'Online pass', 'Guest pass'], array_column($registration->people, 'ticket'));
+        $this->assertSame(['in_person', 'online', 'in_person'], array_column($registration->peopleList(), 'attend_mode'));
+        $this->assertSame(['veg', null, 'non_veg'], array_column($registration->peopleList(), 'meal'));
+        $this->assertSame(['Alumnus pass', 'Online pass', 'Guest pass'], array_column($registration->peopleList(), 'ticket'));
         $this->assertSame([1, 1, 1], [$registration->online_people, $registration->veg, $registration->non_veg]);
         $this->assertSame('2 in person · 1 online', $registration->attendLabel());
         // Only those coming in person take places.
         $this->assertSame(3, $event->fresh()->seatsLeft());
 
         // Paid: the registrant gets the link (someone joins online) and sees it.
-        app(OrderService::class)->markPaid($registration->order, 'Verified', 1);
+        app(OrderService::class)->markPaid($registration->order, 'Verified', $this->makeUser()->id);
         $this->actingAs($member)->get('/events/'.$event->uid)->assertOk()->assertSee('meet.example.test/ttv-meet');
 
         // Switching a guest: the brother's online pass is for online only (the price would change).
@@ -774,7 +770,7 @@ class EventPaidRegistrationTest extends TestCase
         $this->assertSame(1, $registration->fresh()->onlineCount());
 
         // Coming on the other day: there is room.
-        $registration->fresh()->update(['days' => [$two->id]]);
+        $registration->fresh()->saveDays([$two->id]);
         $this->putJson("/events/{$event->uid}/registration", $here)->assertOk();
         $this->assertSame([1, 1], array_values(app(EventSchedule::class)->dayCounts($event->fresh())));
     }
@@ -803,7 +799,7 @@ class EventPaidRegistrationTest extends TestCase
         $this->assertSame([$order->id, $order->reference], [$registration->order->id, $registration->order->reference]);
         $this->assertSame(['1800.00', 2, 3], [(string) $registration->order->total, $registration->guests, $registration->veg]);
         $this->assertSame(0, $event->fresh()->seatsLeft());
-        $this->assertStringContainsString('Added Bina', implode(' | ', collect($registration->edit_history)->last()['changes']));
+        $this->assertStringContainsString('Added Bina', implode(' | ', $registration->edits->last()->lines()));
         // No room for a fourth (the event has 3 places).
         $change([$guest('Amit'), $guest('Bina'), $guest('Chandan')])->assertStatus(422)->assertJsonPath('message', 'Only 3 places are left.');
         // Remove a guest: the place is free again.
@@ -845,7 +841,7 @@ class EventPaidRegistrationTest extends TestCase
             ->assertJsonPath('errors.phone.0', 'Enter a valid India mobile number (e.g. 081234 56789), without the country code.');
         $this->register($event, $member, ['guests' => [array_replace($guest('A'), ['phone_code' => '+971', 'phone' => '04 123 4567'])]])->assertStatus(422)->assertJsonValidationErrors('guests.0.phone');
         // The form offers every country, India first.
-        $codes = collect(json_decode(DB::table('form_schemas')->where('slug', EventForms::paidRegistrationSlug($event))->value('schema'), true)['fields'])->firstWhere('id', 'phone_code')['options'];
+        $codes = collect($this->openedForm(EventForms::paidRegistrationSlug($event))['fields'])->firstWhere('id', 'phone_code')['options'];
         $this->assertSame(['value' => '+91', 'label' => 'India (+91)'], $codes[0]);
         $this->assertGreaterThan(200, count($codes));
 

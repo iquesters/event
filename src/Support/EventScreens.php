@@ -2,11 +2,13 @@
 
 namespace Iquesters\Event\Support;
 
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventFeedbackResponse;
+use Iquesters\Event\Models\EventScreenSlide;
 use Iquesters\Foundation\Support\PublicSite;
 use Iquesters\Foundation\System\Traits\Loggable;
 
@@ -111,10 +113,27 @@ class EventScreens
         return self::installed() && EventFeatures::on($event, EventFeatures::SCREENS);
     }
 
-    /** @return array{message: ?string, slides: array, wall: bool, approve: bool, rating: bool, qr: bool, seconds: int, theme: string} */
+    /**
+     * The event's screen_* columns and its slides.
+     *
+     * @return array{message: ?string, slides: array, wall: bool, approve: bool, rating: bool, qr: bool, seconds: int, theme: string}
+     */
     public function settings(Event $event): array
     {
-        return array_replace(self::DEFAULTS, array_intersect_key((array) ($event->screen ?? []), self::DEFAULTS));
+        $slides = $event->exists
+            ? $event->screenSlides->map(fn (EventScreenSlide $slide) => ['title' => $slide->title, 'text' => $slide->text])->values()->all()
+            : [];
+
+        return [
+            'message' => $event->screen_message,
+            'slides' => $slides,
+            'wall' => (bool) ($event->screen_wall ?? self::DEFAULTS['wall']),
+            'approve' => (bool) ($event->screen_approve ?? self::DEFAULTS['approve']),
+            'rating' => (bool) ($event->screen_rating ?? self::DEFAULTS['rating']),
+            'qr' => (bool) ($event->screen_qr ?? self::DEFAULTS['qr']),
+            'seconds' => (int) ($event->screen_seconds ?: self::DEFAULTS['seconds']),
+            'theme' => isset(self::THEMES[$event->screen_theme ?? '']) ? $event->screen_theme : self::DEFAULTS['theme'],
+        ];
     }
 
     /** The screen's address, made the first time it is asked for. */
@@ -152,21 +171,31 @@ class EventScreens
 
     public function save(Event $event, array $data, int $by): Event
     {
-        $settings = [
-            'message' => trim((string) ($data['message'] ?? '')) ?: null,
-            'slides' => array_values(array_map(fn ($s) => ['title' => trim((string) $s['title']), 'text' => trim((string) ($s['text'] ?? '')) ?: null], $data['slides'] ?? [])),
-            'wall' => filter_var($data['wall'] ?? false, FILTER_VALIDATE_BOOLEAN),
-            'approve' => filter_var($data['approve'] ?? false, FILTER_VALIDATE_BOOLEAN),
-            'rating' => filter_var($data['rating'] ?? false, FILTER_VALIDATE_BOOLEAN),
-            'qr' => filter_var($data['qr'] ?? false, FILTER_VALIDATE_BOOLEAN),
-            'seconds' => (int) ($data['seconds'] ?? self::DEFAULTS['seconds']) ?: self::DEFAULTS['seconds'],
-            'theme' => $data['theme'] ?? self::DEFAULTS['theme'],
+        $slides = array_values(array_map(fn ($s) => ['title' => trim((string) $s['title']), 'text' => trim((string) ($s['text'] ?? '')) ?: null], $data['slides'] ?? []));
+        $changes = [
+            'screen_message' => trim((string) ($data['message'] ?? '')) ?: null,
+            'screen_wall' => filter_var($data['wall'] ?? false, FILTER_VALIDATE_BOOLEAN),
+            'screen_approve' => filter_var($data['approve'] ?? false, FILTER_VALIDATE_BOOLEAN),
+            'screen_rating' => filter_var($data['rating'] ?? false, FILTER_VALIDATE_BOOLEAN),
+            'screen_qr' => filter_var($data['qr'] ?? false, FILTER_VALIDATE_BOOLEAN),
+            'screen_seconds' => (int) ($data['seconds'] ?? self::DEFAULTS['seconds']) ?: self::DEFAULTS['seconds'],
+            'screen_theme' => $data['theme'] ?? self::DEFAULTS['theme'],
+            'updated_by' => $by,
         ];
-        $changes = ['screen' => $settings, 'updated_by' => $by];
         if (filter_var($data['new_key'] ?? false, FILTER_VALIDATE_BOOLEAN) || ! $event->screen_key) {
             $changes['screen_key'] = Str::random(32);
         }
-        $event->forceFill($changes)->save();
+        $old = clone $event;
+        DB::transaction(function () use ($event, $changes, $slides) {
+            $event->forceFill($changes)->save();
+            // The slides in their new order (a list of its own: event_screen_slides).
+            EventScreenSlide::query()->where('event_id', $event->id)->delete();
+            foreach ($slides as $sort => $slide) {
+                EventScreenSlide::create($slide + ['event_id' => $event->id, 'sort' => $sort]);
+            }
+        });
+        $event->unsetRelation('screenSlides');
+        EventActivity::eventChanged($event, $old, [...array_keys($event->getChanges()), 'screen'], $by);
         static::logInfo('Event screen saved', ['event' => $event->uid, 'new_address' => isset($changes['screen_key']), 'by' => $by]);
 
         return $event;

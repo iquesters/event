@@ -77,7 +77,7 @@ class MyRegistrationActionsApiTest extends TestCase
         $values = $details['values'];
         $values['guests'][0]['name'] = 'Asha R. Sen';
         $this->putJson(self::API.$event->uid.'/details', $values)->assertOk();
-        $this->assertSame('Asha R. Sen', EventRegistration::query()->where('uid', $data['uid'])->first()->people[1]['name']);
+        $this->assertSame('Asha R. Sen', EventRegistration::query()->where('uid', $data['uid'])->first()->peopleList()[1]['name']);
         $values['guests'][] = self::GUEST;
         $this->putJson(self::API.$event->uid.'/details', $values)->assertStatus(422)->assertJsonValidationErrors('guests', 'response_schema.errors');
 

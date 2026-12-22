@@ -43,7 +43,17 @@
                                     @include('event::partials.ticket-membership', ['ticket' => $ticket, 'event' => $event, 'money' => $money])
                                 </li>
                             @endforeach
+                            {{-- A meal people pay for: its own price under the tickets. --}}
+                            @if ($meal && $meal['price'] > 0)
+                                <li class="py-1">
+                                    <div class="d-flex justify-content-between gap-2"><span>{{ $meal['label'] }}</span><span class="fw-semibold text-nowrap">{{ $money($meal['price']) }}</span></div>
+                                    <div class="text-muted">{{ $meal['note'] }}</div>
+                                </li>
+                            @endif
                         </ul>
+                    @endif
+                    @if ($meal && $meal['price'] <= 0)
+                        <div class="small"><i class="fas fa-fw fa-utensils text-muted"></i> {{ $meal['label'] }}</div>
                     @endif
 
                     @if ($registration)

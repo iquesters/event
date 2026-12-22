@@ -68,9 +68,12 @@ class EventScheduleTest extends TestCase
 
     private function pass(Event $event, int $guests = 0, ?array $days = null): EventRegistration
     {
-        return $event->registrations()->create([
-            'user_id' => $this->memberOf($this->club)->id, 'status' => EventRegistration::STATUS_REGISTERED, 'guests' => $guests, 'days' => $days,
-        ])->setRelation('event', $event);
+        $registration = $event->registrations()->create([
+            'user_id' => $this->memberOf($this->club)->id, 'status' => EventRegistration::STATUS_REGISTERED, 'guests' => $guests,
+        ]);
+        $registration->saveDays($days);
+
+        return $registration->setRelation('event', $event);
     }
 
     public function test_the_event_gets_a_day_for_each_date_and_keeps_them_in_step(): void
@@ -176,7 +179,7 @@ class EventScheduleTest extends TestCase
 
         $ann = $this->memberOf($this->club);
         $this->actingAs($ann)->postJson("/events/{$event->uid}/register", ['guests' => 1, 'days' => [$one->uid]])->assertOk();
-        $this->assertSame([$one->id], array_map('intval', EventRegistration::query()->where('user_id', $ann->id)->sole()->days));
+        $this->assertSame([$one->id], array_map('intval', EventRegistration::query()->where('user_id', $ann->id)->sole()->dayIds()));
 
         $ben = $this->memberOf($this->club);
         $this->actingAs($ben)->postJson("/events/{$event->uid}/register", ['days' => []])->assertStatus(422)->assertJsonValidationErrors('days');

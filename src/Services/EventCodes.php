@@ -7,7 +7,9 @@ use Illuminate\Validation\Rule;
 use Iquesters\Commerce\Models\ProductDiscount;
 use Iquesters\Commerce\Services\DiscountCodes;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Support\EventActivity;
 use Iquesters\Event\Support\EventProducts;
+use Iquesters\Foundation\Activity\ActivityLog;
 use Iquesters\Foundation\Support\LocalTime;
 use Iquesters\Foundation\System\Traits\Loggable;
 
@@ -32,6 +34,9 @@ class EventCodes
         self::PERCENT => 'Percent off',
         self::FIXED => 'An amount off each ticket',
     ];
+
+    /** What the activity log shows of a code (not the code, nor its name: it may be a person's). */
+    private const SHOWN = ['kind', 'value', 'max_uses', 'max_uses_per_user', 'valid_until', 'status'];
 
     public function __construct(private DiscountCodes $codes) {}
 
@@ -69,7 +74,9 @@ class EventCodes
             'status' => 'active',
             'created_by' => $by,
         ] + ['updated_by' => $by]);
-        static::logInfo('Event code made', ['event' => $event->uid, 'code' => $code->code, 'by' => $by]);
+        // Its uid, not the code itself: who reads it could use it.
+        ActivityLog::record('event.code_created', $code, ['event' => $event->uid] + $code->only(self::SHOWN), (int) $event->organisation_id, $by);
+        static::logInfo('Event code made', ['event' => $event->uid, 'discount' => $code->uid, 'by' => $by]);
 
         return $code;
     }
@@ -77,8 +84,15 @@ class EventCodes
     /** The code itself and its ticket stay: people have it already. */
     public function change(ProductDiscount $code, array $data, int $by): ProductDiscount
     {
+        $old = clone $code;
         $code->update($this->values($data) + ['status' => $data['status'] ?? $code->status, 'updated_by' => $by]);
-        static::logInfo('Event code changed', ['code' => $code->code, 'status' => $code->status, 'by' => $by]);
+        $changed = array_diff(array_keys($code->getChanges()), ['updated_at', 'updated_by']);
+        $changes = [];
+        foreach (array_intersect(self::SHOWN, $changed) as $field) {
+            $changes[$field] = [$old->getAttribute($field), $code->getAttribute($field)];
+        }
+        EventActivity::changed('event.code_changed', $code, $changes, ['also_changed' => array_values(array_diff($changed, self::SHOWN)) ?: null], (int) $code->organisation_id, $by);
+        static::logInfo('Event code changed', ['discount' => $code->uid, 'status' => $code->status, 'by' => $by]);
 
         return $code;
     }

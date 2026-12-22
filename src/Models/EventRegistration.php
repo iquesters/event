@@ -4,9 +4,14 @@ namespace Iquesters\Event\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Iquesters\Commerce\Models\Order;
 use Iquesters\Event\Services\EventSeating;
+use Iquesters\Foundation\Support\Author;
+use Iquesters\Foundation\Support\MasterList;
+use Iquesters\Foundation\Support\PersonGender;
 use Iquesters\Foundation\Support\Uid;
 use Iquesters\Foundation\Support\UserModel;
 
@@ -37,7 +42,14 @@ class EventRegistration extends Model
         self::STATUS_CANCELLED => 'Cancelled',
     ];
 
+    /** @deprecated The genders asked are master data now: genders() (foundation's list "gender", without "Prefer not to say"). */
     public const GENDERS = ['male' => 'Male', 'female' => 'Female', 'other' => 'Other'];
+
+    /** Not "Prefer not to say": a ticket's guest list (and the T-shirts, the rooms) needs one. */
+    public const GENDERS_EXCEPT = [PersonGender::NOT_SAID];
+
+    /** The master data list of a guest's relation (MasterList); RELATIONS are its first choices. */
+    public const RELATION_LIST = 'relation';
 
     public const MEALS = ['veg' => 'Veg', 'non_veg' => 'Non-veg'];
 
@@ -48,7 +60,7 @@ class EventRegistration extends Model
 
     public const ATTEND_MODES = [self::ATTEND_IN_PERSON => 'In person', self::ATTEND_ONLINE => 'Online'];
 
-    /** A guest's relation to the person registering. */
+    /** A guest's relation to the person registering: the first choices of the list RELATION_LIST (relations() for the ones offered now). */
     public const RELATIONS = [
         'spouse' => 'Spouse', 'child' => 'Child', 'parent' => 'Parent', 'sibling' => 'Brother / sister',
         'relative' => 'Other relative', 'friend' => 'Friend', 'colleague' => 'Colleague', 'other' => 'Other',
@@ -64,6 +76,40 @@ class EventRegistration extends Model
         '+49' => 'Germany (+49)', '+33' => 'France (+33)', '+353' => 'Ireland (+353)', '+31' => 'Netherlands (+31)',
         '+41' => 'Switzerland (+41)', '+46' => 'Sweden (+46)', '+81' => 'Japan (+81)', '+27' => 'South Africa (+27)',
     ];
+
+    /** The genders asked now, in the admin's order (master data). @return array<string, string> */
+    public static function genders(): array
+    {
+        return MasterList::choices(PersonGender::LIST, self::GENDERS_EXCEPT);
+    }
+
+    /** A guest's relations offered now (master data). @return array<string, string> */
+    public static function relations(): array
+    {
+        return MasterList::choices(self::RELATION_LIST);
+    }
+
+    /** A form field's options of these lists, filled in when the form is served. */
+    public static function genderOptions(): array
+    {
+        return MasterList::from(PersonGender::LIST, self::GENDERS_EXCEPT);
+    }
+
+    public static function relationOptions(): array
+    {
+        return MasterList::from(self::RELATION_LIST);
+    }
+
+    /** The words of a saved gender or relation, also one hidden since; '' for none. */
+    public static function genderLabel(?string $key): string
+    {
+        return (string) MasterList::label(PersonGender::LIST, $key);
+    }
+
+    public static function relationLabel(?string $key): string
+    {
+        return (string) MasterList::label(self::RELATION_LIST, $key);
+    }
 
     /** Most guests one person may bring. */
     public const MAX_GUESTS = 10;
@@ -81,7 +127,6 @@ class EventRegistration extends Model
         'guests',
         'note',
         'checked_in_at',
-        'edit_history',
         'order_id',
         'name',
         'email',
@@ -95,15 +140,12 @@ class EventRegistration extends Model
         'veg',
         'non_veg',
         'donation',
-        'people',
-        'days',
         'source',
         'terms_accepted_at',
         'added_by',
     ];
 
     protected $casts = [
-        'edit_history' => 'array',
         'guests' => 'integer',
         'adults' => 'integer',
         'children' => 'integer',
@@ -111,9 +153,6 @@ class EventRegistration extends Model
         'non_veg' => 'integer',
         'online_people' => 'integer',
         'donation' => 'decimal:2',
-        'people' => 'array',
-        // Schedule: the days they come (event_days ids); null: every day.
-        'days' => 'array',
         'terms_accepted_at' => 'datetime',
         'checked_in_at' => 'datetime',
         'pay_by' => 'datetime',
@@ -137,6 +176,109 @@ class EventRegistration extends Model
     public function event(): BelongsTo
     {
         return $this->belongsTo(Event::class);
+    }
+
+    /** A paid registration's people, the person registering first (event_registration_people). */
+    public function persons(): HasMany
+    {
+        return $this->hasMany(EventRegistrationPerson::class, 'registration_id')->orderBy('position');
+    }
+
+    /** Schedule: the days they come (none: every day). */
+    public function dayChoices(): HasMany
+    {
+        return $this->hasMany(EventRegistrationDay::class, 'registration_id');
+    }
+
+    /** The changes made to it, oldest first. */
+    public function edits(): HasMany
+    {
+        return $this->hasMany(EventRegistrationEdit::class, 'registration_id')->orderBy('created_at')->orderBy('id');
+    }
+
+    /**
+     * Each person as an array (name, email, phone, gender, meal, attend_mode, age_group,
+     * relation, member, member_details, member_input, ticket_id, role, ticket, seat …), the
+     * person registering first. [] for a free registration (it keeps only how many come).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function peopleList(): array
+    {
+        if (! $this->exists) {
+            return [];
+        }
+        if (! $this->relationLoaded('persons')) {
+            $this->load('persons.metas');
+        }
+
+        return $this->persons->map(fn (EventRegistrationPerson $person) => $person->toPerson())->values()->all();
+    }
+
+    /** Does it keep each person (a paid registration)? */
+    public function hasPeople(): bool
+    {
+        return $this->peopleList() !== [];
+    }
+
+    /**
+     * Keep these people (in this order) in place of the ones it had.
+     *
+     * @param  array<int, array<string, mixed>>  $people
+     */
+    public function savePeople(array $people): void
+    {
+        DB::transaction(function () use ($people) {
+            EventRegistrationPerson::query()->where('registration_id', $this->id)->delete();
+            foreach (array_values(array_filter($people, 'is_array')) as $position => $person) {
+                [$columns, $metas] = EventRegistrationPerson::split($person, $position);
+                $row = EventRegistrationPerson::create($columns + ['registration_id' => $this->id]);
+                foreach ($metas as $key => $value) {
+                    EventRegistrationPersonMeta::create(['ref_parent' => $row->id, 'meta_key' => $key, 'meta_value' => $value, 'created_by' => Author::current(), 'updated_by' => Author::current()]);
+                }
+            }
+        });
+        $this->unsetRelation('persons');
+    }
+
+    /** @return ?list<int> the ids of the days they come; null: every day */
+    public function dayIds(): ?array
+    {
+        if (! $this->exists) {
+            return null;
+        }
+        $ids = $this->dayChoices->pluck('day_id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+
+        return $ids === [] ? null : $ids;
+    }
+
+    /** @param ?array<int, int> $dayIds null or none: every day */
+    public function saveDays(?array $dayIds): void
+    {
+        $dayIds = array_values(array_unique(array_map('intval', (array) $dayIds)));
+        DB::transaction(function () use ($dayIds) {
+            EventRegistrationDay::query()->where('registration_id', $this->id)->whereNotIn('day_id', $dayIds ?: [0])->delete();
+            $had = EventRegistrationDay::query()->where('registration_id', $this->id)->pluck('day_id')->map(fn ($id) => (int) $id)->all();
+            foreach (array_diff($dayIds, $had) as $dayId) {
+                EventRegistrationDay::create(['registration_id' => $this->id, 'day_id' => $dayId]);
+            }
+        });
+        $this->unsetRelation('dayChoices');
+    }
+
+    /**
+     * Note a change in its history (the registration card shows it).
+     *
+     * @param  array<int, string>  $changes  one change each, in words
+     */
+    public function recordEdit(array $changes, ?int $by, ?string $byName, bool $admin): void
+    {
+        $changes = array_values(array_filter(array_map(fn ($c) => trim(str_replace(["\r", "\n"], ' ', (string) $c)), $changes), fn ($c) => $c !== ''));
+        if ($changes === []) {
+            return;
+        }
+        EventRegistrationEdit::create(['registration_id' => $this->id, 'user_id' => $by, 'by_name' => $byName, 'admin' => $admin, 'what_changed' => implode("\n", $changes)]);
+        $this->unsetRelation('edits');
     }
 
     public function user(): BelongsTo
@@ -214,7 +356,7 @@ class EventRegistration extends Model
     /** Each person's way is kept with them (registered since guests choose for themselves). */
     private function choseEach(): bool
     {
-        foreach ((array) $this->people as $person) {
+        foreach ($this->peopleList() as $person) {
             if (array_key_exists('attend_mode', (array) $person)) {
                 return true;
             }

@@ -67,7 +67,7 @@ class EventCodeTest extends TestCase
 
     private function fieldIds(string $slug): array
     {
-        return array_column(json_decode((string) DB::table('form_schemas')->where('slug', $slug)->value('schema'), true)['fields'], 'id');
+        return array_column($this->openedForm($slug)['fields'], 'id');
     }
 
     public function test_the_form_asks_for_a_code_only_when_there_is_one(): void
