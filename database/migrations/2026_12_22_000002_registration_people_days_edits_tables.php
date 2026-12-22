@@ -1,16 +1,22 @@
 <?php
 
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Iquesters\Foundation\Support\Author;
 
 return new class extends Migration
 {
     /** A person's values kept as columns; anything else (membership details) becomes their metas. */
     private const COLUMNS = ['role', 'name', 'email', 'phone', 'gender', 'meal', 'attend_mode', 'age_group', 'relation', 'member',
         'ticket_id', 'ticket', 'ticket_product_id', 'with_membership', 'meal_price', 'seat', 'seat_label', 'gate'];
+
+    /** What each text column holds. */
+    private const LENGTHS = ['email' => 255, 'phone' => 40, 'gender' => 30, 'meal' => 30, 'attend_mode' => 12, 'relation' => 40, 'ticket' => 255,
+        'seat' => 60, 'seat_label' => 255, 'gate' => 255];
 
     /** Worked out while registering, never kept. */
     private const PASSING = ['seat_key', 'seat_zone', 'seat_category', 'ticket_zone'];
@@ -110,7 +116,8 @@ return new class extends Migration
         }
         DB::table('event_registrations')->select(['id', 'event_id', ...$columns])->orderBy('id')->chunkById(200, function ($registrations) {
             foreach ($registrations as $registration) {
-                $this->convert($registration);
+                // Whole or not at all; again after a stop halfway: once.
+                DB::transaction(fn () => $this->convert($registration));
             }
         });
 
@@ -121,13 +128,19 @@ return new class extends Migration
     public function convert(object $registration): void
     {
         $now = now();
+        foreach (['event_registration_people', 'event_registration_days', 'event_registration_edits'] as $table) {
+            DB::table($table)->where('registration_id', $registration->id)->delete();
+        }
         foreach (array_values(array_filter($this->decode($registration->people ?? null), 'is_array')) as $position => $person) {
             $person = array_diff_key($person, array_flip(self::PASSING));
             $row = ['registration_id' => $registration->id, 'position' => $position, 'created_at' => $now, 'updated_at' => $now];
             foreach (self::COLUMNS as $column) {
                 $row[$column] = $person[$column] ?? null;
             }
-            $row['role'] = $row['role'] ?: ($position === 0 ? 'registrant' : 'guest');
+            $row['role'] = is_string($row['role']) && $row['role'] !== '' ? mb_substr($row['role'], 0, 12) : ($position === 0 ? 'registrant' : 'guest');
+            foreach (self::LENGTHS as $column => $length) {
+                $row[$column] = is_scalar($row[$column]) ? mb_substr((string) $row[$column], 0, $length) : null;
+            }
             $row['name'] = mb_substr(trim((string) $row['name']), 0, 255);
             $row['age_group'] = $row['age_group'] === 'child' ? 'child' : 'adult';
             $row['member'] = (bool) $row['member'];
@@ -143,7 +156,7 @@ return new class extends Migration
                     continue;
                 }
                 $metas[] = ['ref_parent' => $id, 'meta_key' => mb_substr((string) $key, 0, 191), 'meta_value' => is_bool($value) ? ($value ? '1' : '0') : (string) $value,
-                    'status' => 'active', 'created_at' => $now, 'updated_at' => $now];
+                    'status' => 'active', 'created_at' => $now, 'updated_at' => $now, ...Author::system()];
             }
             if ($metas) {
                 DB::table('event_registration_person_metas')->insert($metas);
@@ -158,7 +171,8 @@ return new class extends Migration
         }
 
         foreach (array_values(array_filter($this->decode($registration->edit_history ?? null), 'is_array')) as $edit) {
-            $at = ! empty($edit['at']) ? \Carbon\CarbonImmutable::parse((string) $edit['at'])->utc()->format('Y-m-d H:i:s') : $now;
+            $at = is_string($edit['at'] ?? null) ? strtotime($edit['at']) : false;
+            $at = $at ? gmdate('Y-m-d H:i:s', $at) : $now;
             DB::table('event_registration_edits')->insert([
                 'registration_id' => $registration->id,
                 'user_id' => ! empty($edit['by']) ? (int) $edit['by'] : null,
@@ -214,7 +228,7 @@ return new class extends Migration
                 }
                 $days = DB::table('event_registration_days')->where('registration_id', $registration->id)->orderBy('day_id')->pluck('day_id')->map(fn ($id) => (int) $id)->all();
                 $edits = DB::table('event_registration_edits')->where('registration_id', $registration->id)->orderBy('created_at')->orderBy('id')->get()
-                    ->map(fn ($edit) => ['at' => \Carbon\CarbonImmutable::parse($edit->created_at, 'UTC')->toIso8601String(), 'by' => $edit->user_id === null ? null : (int) $edit->user_id,
+                    ->map(fn ($edit) => ['at' => CarbonImmutable::parse($edit->created_at, 'UTC')->toIso8601String(), 'by' => $edit->user_id === null ? null : (int) $edit->user_id,
                         'by_name' => $edit->by_name, 'admin' => (bool) $edit->admin, 'changes' => $edit->what_changed === '' ? [] : explode("\n", $edit->what_changed)])->all();
                 DB::table('event_registrations')->where('id', $registration->id)->update([
                     'people' => $people ? json_encode($people, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : null,

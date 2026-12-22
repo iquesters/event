@@ -1,0 +1,66 @@
+<?php
+
+namespace Iquesters\Event\Tests\Feature;
+
+use Illuminate\Support\Facades\DB;
+use Iquesters\Event\Tests\TestCase;
+use Iquesters\Foundation\Testing\StopsMigrations;
+
+/** The data conversions of 22 Dec run again after they stopped halfway: nothing lost, nothing twice. */
+class StoppedMigrationsTest extends TestCase
+{
+    use StopsMigrations;
+
+    public function test_registrations(): void
+    {
+        $migration = $this->migration('2026_12_22_000002_registration_people_days_edits_tables');
+        $migration->down();
+        $event = $this->oldRow('events', []);
+        $day = $this->oldRow('event_days', ['event_id' => $event]);
+        $people = [
+            ['role' => 'registrant', 'name' => 'Asha', 'email' => 'asha@example.test', 'phone' => '+919800000001', 'meal' => 'veg', 'member_details' => ['summary' => 'Batch 1998']],
+            // Longer than its column, and a list where a text belongs.
+            ['role' => 'guest', 'name' => 'Ravi', 'phone' => str_repeat('9', 60), 'relation' => ['friend'], 'meal_price' => 150],
+        ];
+        $edits = [['at' => '2026-12-01T10:00:00+05:30', 'by' => 5, 'by_name' => 'Asha', 'admin' => false, 'changes' => ['Guest 1 meal: Veg']], ['at' => 'no date', 'changes' => ['Seat']]];
+        $id = $this->oldRow('event_registrations', ['event_id' => $event, 'people' => json_encode($people), 'days' => json_encode([$day]), 'edit_history' => json_encode($edits)]);
+
+        $this->stopAndRunAgain($migration, '/drop.*`people`/');
+        $rows = DB::table('event_registration_people')->where('registration_id', $id)->orderBy('position')->get();
+        $this->assertSame(['Asha', 'Ravi'], $rows->pluck('name')->all());
+        $this->assertSame([40, null], [strlen($rows[1]->phone), $rows[1]->relation]);
+        $this->assertSame(['member_details.summary' => 'Batch 1998'], DB::table('event_registration_person_metas')->where('ref_parent', $rows[0]->id)->pluck('meta_value', 'meta_key')->all());
+        $this->assertSame(0, DB::table('event_registration_person_metas')->whereNull('created_by')->count());
+        $this->assertSame(1, DB::table('event_registration_days')->where('registration_id', $id)->count());
+        $changes = DB::table('event_registration_edits')->where('registration_id', $id)->orderBy('id')->get();
+        $this->assertSame(['Guest 1 meal: Veg', 'Seat'], $changes->pluck('what_changed')->all());
+        $this->assertSame('2026-12-01 04:30:00', (string) $changes[0]->created_at);
+
+        $migration->down();
+        $back = json_decode(DB::table('event_registrations')->where('id', $id)->value('people'), true);
+        $this->assertSame(['Asha', 'Batch 1998', 'Ravi'], [$back[0]['name'], $back[0]['member_details']['summary'], $back[1]['name']]);
+        $migration->up();
+    }
+
+    public function test_event_settings_and_stages(): void
+    {
+        $settings = $this->migration('2026_12_22_000001_event_settings_to_columns');
+        $settings->down();
+        $event = $this->oldRow('events', ['paid_settings' => json_encode(['child_age' => 7, 'tickets' => [['product_id' => 3, 'name' => 'Entry', 'price' => 500]]]), 'screen' => json_encode(['slides' => [['title' => 'Welcome']]])]);
+        $this->stopAndRunAgain($settings, '/drop.*`paid_settings`/');
+        $this->assertSame(7, (int) DB::table('events')->where('id', $event)->value('child_age'));
+        $this->assertSame(['Entry'], DB::table('event_tickets')->where('event_id', $event)->pluck('name')->all());
+        $this->assertSame(['Welcome'], DB::table('event_screen_slides')->where('event_id', $event)->pluck('title')->all());
+
+        $stages = $this->migration('2026_12_22_000003_venue_stages_table');
+        $stages->down();
+        $venue = $this->oldRow('event_venues', ['plans' => json_encode(['Concert' => ['stage' => ['x' => 10, 'y' => 2]]])]);
+        $this->stopAndRunAgain($stages, '/drop.*`plans`/');
+        $this->assertSame(['Concert'], DB::table('event_venue_stages')->where('venue_id', $venue)->pluck('arrangement')->all());
+    }
+
+    private function migration(string $name): object
+    {
+        return require __DIR__."/../../database/migrations/{$name}.php";
+    }
+}
