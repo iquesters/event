@@ -71,8 +71,9 @@ EventRegistration::relationLabel('spouse');
 EventRegistration::genderOptions();      // for a form field: ['optionsFrom' => …]
 ```
 
-The apps' forms go through `EventForms::served()`, which fills the options in. Meals stay in the
-code: veg and non-veg are counted in columns of their own.
+The apps' forms go through `EventForms::served()`, which fills the options in. The kinds of
+meal are the list `meal` (`EventMeals::kinds()`, `EventRegistration::mealLabel()`); a registration's
+counts are rows of `event_registration_meals` (`$registration->meals()`, `saveMeals()`).
 
 ## Forms
 

@@ -209,7 +209,7 @@ class EventRegistrationEditor
         }
         $mode = $newModes[0];
         // Meals: required for those coming in person (checked per person below).
-        $meal = ['nullable', Rule::in([...array_keys(EventRegistration::MEALS), EventMeals::NONE])];
+        $meal = ['nullable', Rule::in([...array_map('strval', array_keys(EventMeals::kinds())), ...array_filter(array_column($people, 'meal')), EventMeals::NONE])];
         [$asksMeal, $paidMeal] = [EventMeals::asked($event), EventMeals::isPaid($event)];
         Validator::make($input, [
             'attend_mode' => ['nullable', Rule::in(array_keys(EventRegistration::ATTEND_MODES))],
@@ -264,12 +264,12 @@ class EventRegistrationEditor
             $new['gender'] = (string) $p['gender'];
             // Meals are for those coming in person.
             $inPerson = $newModes[$i] === EventRegistration::ATTEND_IN_PERSON;
-            $chosen = EventMeals::answer($event, $p['meal'] ?? null, $inPerson);
+            $chosen = EventMeals::answer($event, $p['meal'] ?? null, $inPerson, $old['meal'] ?? null);
             if ($asksMeal && ($paidMeal || ! empty($old['meal_price']))) {
-                // Paid for (or not taken): veg and non-veg may be switched, nothing added or dropped.
+                // Paid for (or not taken): the kind may be switched, nothing added or dropped.
                 if (! empty($old['meal']) && $chosen === null) {
                     $inPerson
-                        ? $errors[$at.'meal'] = 'This meal is part of the order, so it can\'t be removed here: choose veg or non-veg.'
+                        ? $errors[$at.'meal'] = 'This meal is part of the order, so it can\'t be removed here: choose a meal.'
                         : $errors[$at.'attend_mode'] = 'A paid meal goes with coming in person. Please contact the organisers to change this.';
                 } elseif (empty($old['meal']) && $chosen !== null) {
                     $errors[$at.'meal'] = 'A paid meal can\'t be added here. Please contact the organisers.';
@@ -337,10 +337,9 @@ class EventRegistrationEditor
                 'phone' => $you['phone'],
                 'gender' => $you['gender'],
                 'meal' => $you['meal'],
-                'veg' => count(array_filter($updated, fn ($p) => ($p['meal'] ?? null) === 'veg')),
-                'non_veg' => count(array_filter($updated, fn ($p) => ($p['meal'] ?? null) === 'non_veg')),
             ]);
             $registration->savePeople($updated);
+            $registration->saveMeals(EventMeals::countOf($updated));
             $registration->recordEdit($changes, $by ? (int) $by->getAuthIdentifier() : null, $by->name ?? null, $admin);
             // An order not paid yet: its lines follow (e.g. the membership is made from them when paid).
             $order = $registration->order;
@@ -355,14 +354,14 @@ class EventRegistrationEditor
                             $new = $updated[$i];
                             if (($meta['what'] ?? null) === EventMeals::LINE) {
                                 // A paid meal's own line: whose, and which.
-                                $line->forceFill(['meta' => ['person' => $new['name'], 'meal' => EventRegistration::MEALS[$new['meal']] ?? $meta['meal'] ?? null] + $meta])->save();
+                                $line->forceFill(['meta' => ['person' => $new['name'], 'meal' => EventRegistration::mealLabel($new['meal']) ?: ($meta['meal'] ?? null)] + $meta])->save();
                                 break;
                             }
                             $meta = array_filter([
                                 ...$meta,
                                 'person' => $new['name'],
                                 'gender' => EventRegistration::genderLabel($new['gender']) ?: null,
-                                'meal' => $new['meal'] ? (EventRegistration::MEALS[$new['meal']] ?? $new['meal']) : null,
+                                'meal' => EventRegistration::mealLabel($new['meal']) ?: null,
                                 'attend' => $event->isHybrid() ? EventRegistration::ATTEND_MODES[$newModes[$i]] : ($meta['attend'] ?? null),
                                 'relation' => EventRegistration::relationLabel($new['relation'] ?? null) ?: null,
                                 'phone' => $new['phone'],
@@ -449,7 +448,7 @@ class EventRegistrationEditor
         $show = fn (string $key, $value) => match ($key) {
             'relation' => EventRegistration::relationLabel($value),
             'gender' => EventRegistration::genderLabel($value),
-            'meal' => EventRegistration::MEALS[$value] ?? $value,
+            'meal' => EventRegistration::mealLabel($value),
             default => $value,
         };
         $out = [];

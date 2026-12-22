@@ -38,7 +38,7 @@
                                     <td>{{ $person['ticket'] ?? '' }}</td>
                                     <td>{{ \Iquesters\Event\Models\EventRegistration::genderLabel($person['gender'] ?? null) }}</td>
                                     <td>{{ ($person['age_group'] ?? 'adult') === 'child' ? 'Child' : 'Adult' }}</td>
-                                    <td>{{ \Iquesters\Event\Models\EventRegistration::MEALS[$person['meal'] ?? ''] ?? '' }}</td>
+                                    <td>{{ \Iquesters\Event\Models\EventRegistration::mealLabel($person['meal'] ?? null) }}</td>
                                     <td class="d-none d-md-table-cell">{{ $person['email'] ?? '' }}@if (! empty($person['phone'])) · {{ $person['phone'] }}@endif</td>
                                 </tr>
                             @endforeach

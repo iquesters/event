@@ -51,6 +51,9 @@ class EventRegistration extends Model
     /** The master data list of a guest's relation (MasterList); RELATIONS are its first choices. */
     public const RELATION_LIST = 'relation';
 
+    /** The master data list of the kinds of meal (a super admin adds, renames or hides one); MEALS are its first choices. */
+    public const MEAL_LIST = 'meal';
+
     public const MEALS = ['veg' => 'Veg', 'non_veg' => 'Non-veg'];
 
     /** How a registration attends an "In person and online" event. */
@@ -87,6 +90,12 @@ class EventRegistration extends Model
     public static function relations(): array
     {
         return MasterList::choices(self::RELATION_LIST);
+    }
+
+    /** The words of a saved kind of meal, also one hidden since; '' for none. */
+    public static function mealLabel(?string $key): string
+    {
+        return (string) MasterList::label(self::MEAL_LIST, $key);
     }
 
     /** A form field's options of these lists, filled in when the form is served. */
@@ -137,8 +146,6 @@ class EventRegistration extends Model
         'online_people',
         'adults',
         'children',
-        'veg',
-        'non_veg',
         'donation',
         'source',
         'terms_accepted_at',
@@ -149,8 +156,6 @@ class EventRegistration extends Model
         'guests' => 'integer',
         'adults' => 'integer',
         'children' => 'integer',
-        'veg' => 'integer',
-        'non_veg' => 'integer',
         'online_people' => 'integer',
         'donation' => 'decimal:2',
         'terms_accepted_at' => 'datetime',
@@ -188,6 +193,34 @@ class EventRegistration extends Model
     public function dayChoices(): HasMany
     {
         return $this->hasMany(EventRegistrationDay::class, 'registration_id');
+    }
+
+    /** How many of each kind of meal (none: no meals). */
+    public function mealCounts(): HasMany
+    {
+        return $this->hasMany(EventRegistrationMeal::class, 'registration_id')->orderBy('id');
+    }
+
+    /** @return array<string, int> kind of meal => how many */
+    public function meals(): array
+    {
+        return $this->mealCounts->pluck('quantity', 'meal')->map(fn ($n) => (int) $n)->all();
+    }
+
+    /**
+     * Keep these counts in place of the ones it had.
+     *
+     * @param  array<string, int>  $counts
+     */
+    public function saveMeals(array $counts): void
+    {
+        DB::transaction(function () use ($counts) {
+            EventRegistrationMeal::query()->where('registration_id', $this->id)->delete();
+            foreach (array_filter($counts, fn ($n) => $n > 0) as $meal => $quantity) {
+                EventRegistrationMeal::create(['registration_id' => $this->id, 'meal' => (string) $meal, 'quantity' => $quantity]);
+            }
+        });
+        $this->unsetRelation('mealCounts');
     }
 
     /** The changes made to it, oldest first. */

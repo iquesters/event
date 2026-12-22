@@ -19,6 +19,7 @@ use Iquesters\Event\Models\EventSessionReservation;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
 use Iquesters\Foundation\Rules\MobileNumber;
+use Iquesters\Foundation\Support\Deploying;
 use Iquesters\Foundation\Support\PersonGender;
 use Iquesters\Foundation\Support\Phone;
 use Iquesters\Foundation\Support\UserModel;
@@ -286,8 +287,6 @@ class EventPaidRegistrar
                     'guests' => count($people) - 1,
                     'adults' => count(array_filter($people, fn ($p) => $p['age_group'] === 'adult')),
                     'children' => count(array_filter($people, fn ($p) => $p['age_group'] === 'child')),
-                    'veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'veg')),
-                    'non_veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'non_veg')),
                     'donation' => self::donationAmount($event, $data),
                     'note' => isset($data['note']) ? mb_substr(trim((string) $data['note']), 0, 500) : null,
                     'source' => $admin ? 'admin' : 'self',
@@ -322,6 +321,7 @@ class EventPaidRegistrar
 
                 // Each person with their ticket's name (and seat).
                 $registration->savePeople(self::kept($people));
+                $registration->saveMeals(EventMeals::countOf($people));
                 $registration->update([
                     'order_id' => $order->id,
                     'status' => self::statusFor($order->status) ?? EventRegistration::STATUS_AWAITING_PAYMENT,
@@ -365,7 +365,7 @@ class EventPaidRegistrar
         // and while the time to book runs.
         return $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT
             && $order && EventBooking::open($order)
-            && ! ($registration->pay_by !== null && $registration->pay_by->lt(\Iquesters\Foundation\Support\Deploying::clock()))
+            && ! ($registration->pay_by !== null && $registration->pay_by->lt(Deploying::clock()))
             // Full is fine: they may remove people (adding someone checks the places).
             && $registration->event && ! $registration->event->registrationClosedReason(ignoreFull: true);
     }
@@ -376,7 +376,7 @@ class EventPaidRegistrar
         $order = $registration->order;
 
         return match (true) {
-            $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT && $registration->pay_by?->lt(\Iquesters\Foundation\Support\Deploying::clock()) => EventBooking::TIME_UP_NOTE,
+            $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT && $registration->pay_by?->lt(Deploying::clock()) => EventBooking::TIME_UP_NOTE,
             $order && ! $order->isPaid() && ! EventBooking::open($order) => EventBooking::closedReason('changed'),
             $order && $order->isPaid() => 'This registration is paid, so it can no longer be changed. Please contact the organisers.',
             default => 'This registration can no longer be changed.',
@@ -460,12 +460,11 @@ class EventPaidRegistrar
                     'guests' => count($people) - 1,
                     'adults' => count(array_filter($people, fn ($p) => $p['age_group'] === 'adult')),
                     'children' => count(array_filter($people, fn ($p) => $p['age_group'] === 'child')),
-                    'veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'veg')),
-                    'non_veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'non_veg')),
                     'donation' => self::donationAmount($event, $data),
                     'status' => self::statusFor($order->status) ?? EventRegistration::STATUS_AWAITING_PAYMENT,
                 ]);
                 $registration->savePeople(self::kept($people));
+                $registration->saveMeals(EventMeals::countOf($people));
                 $registration->saveDays($days);
                 $registration->recordEdit([
                     self::peopleChange($before, $people),
@@ -716,7 +715,7 @@ class EventPaidRegistrar
             }
             $answer = EventMeals::answer($event, $person['meal'], $person['mode'] === EventRegistration::ATTEND_IN_PERSON);
             if ($mealProduct && $answer) {
-                $lines["meal-{$index}"] = ['who' => $person['who'], 'ticket' => 'Meal ('.mb_strtolower(EventRegistration::MEALS[$answer]).')', 'price' => $mealProduct->priceNow(), 'discount' => 0.0];
+                $lines["meal-{$index}"] = ['who' => $person['who'], 'ticket' => 'Meal ('.EventRegistration::mealLabel($answer).')', 'price' => $mealProduct->priceNow(), 'discount' => 0.0];
                 $items[] = ['product' => $mealProduct, 'meta' => ['person' => "meal-{$index}"]];
             }
         }
@@ -968,7 +967,7 @@ class EventPaidRegistrar
             $items[] = ['product' => (int) $ticket['product']->id, 'meta' => array_filter([
                 'person' => $person['name'],
                 'gender' => EventRegistration::genderLabel($person['gender']) ?: null,
-                'meal' => $person['meal'] ? (EventRegistration::MEALS[$person['meal']] ?? $person['meal']) : null,
+                'meal' => EventRegistration::mealLabel($person['meal']) ?: null,
                 'attend' => $event->isHybrid() ? EventRegistration::ATTEND_MODES[$person['attend_mode'] ?? $mode] ?? null : null,
                 'relation' => EventRegistration::relationLabel($person['relation'] ?? null) ?: null,
                 'age_group' => $person['age_group'],
@@ -989,7 +988,7 @@ class EventPaidRegistrar
                 $items[] = ['product' => (int) $meal->id, 'meta' => array_filter([
                     'what' => EventMeals::LINE,
                     'person' => $person['name'],
-                    'meal' => EventRegistration::MEALS[$person['meal']],
+                    'meal' => EventRegistration::mealLabel($person['meal']),
                     'role' => $person['role'],
                     'user_id' => $index === 0 ? $userId : null,
                     'event' => $event->uid,

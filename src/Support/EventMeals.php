@@ -7,18 +7,21 @@ use Illuminate\Validation\ValidationException;
 use Iquesters\Commerce\Models\Product;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Models\EventRegistrationPerson;
+use Iquesters\Foundation\Support\MasterList;
 
 /**
  * Food at an event, chosen by the organiser on the event's edit page:
  *
  * - off: nobody is asked (a new event starts so);
- * - included: everyone coming in person says veg or non-veg, nothing to pay;
- * - paid: one price for a meal, veg or non-veg. Required (everyone coming takes one) or
+ * - included: everyone coming in person chooses their meal, nothing to pay;
+ * - paid: one price for a meal of any kind. Required (everyone coming takes one) or
  *   optional ("No meal"). It is its own line of the order, next to the person's ticket. A free
- *   event with a paid meal has a ticket at ₹0 to go with it. Once paid, veg and non-veg may be
+ *   event with a paid meal has a ticket at ₹0 to go with it. Once paid, the kind may be
  *   switched, a meal not added or removed (EventRegistrationEditor).
  *
- * A free event has no form for each guest: it asks how many veg and how many non-veg meals.
+ * The kinds of meal (veg, non-veg …) are the master data list "meal": a super admin adds, renames
+ * or hides one. A free event has no form for each guest: it asks how many of each kind.
  * Online people are never asked.
  *
  * The event's columns meal_mode, meal_price, meal_required, meal_product_id. An event from before
@@ -93,11 +96,11 @@ final class EventMeals
         $paid = ['field' => 'meal_mode', 'equals' => self::PAID];
 
         return [
-            ['id' => 'food', 'type' => 'section', 'label' => 'Food', 'description' => 'For people coming in person: each one chooses veg or non-veg.', 'step' => 'registration', 'showWhen' => $here],
+            ['id' => 'food', 'type' => 'section', 'label' => 'Food', 'description' => 'For people coming in person: each one chooses their meal.', 'step' => 'registration', 'showWhen' => $here],
             ['id' => 'meal_mode', 'showWhen' => $here, 'label' => 'Is there food?', 'type' => 'radio', 'default' => self::OFF,
                 'options' => array_map(fn ($v, $l) => ['value' => $v, 'label' => $l], array_keys(self::MODES), self::MODES)],
             ['id' => 'meal_price', 'showWhen' => $paid, 'label' => 'Price of a meal, ₹', 'type' => 'number', 'required' => true, 'min' => 1, 'step' => '0.01', 'placeholder' => 'e.g. 150',
-                'helperText' => 'One price for veg and non-veg. '.EventWords::t('In a free event people get a ticket at ₹0 and pay for the meal.')],
+                'helperText' => 'One price for every kind of meal. '.EventWords::t('In a free event people get a ticket at ₹0 and pay for the meal.')],
             ['id' => 'meal_required', 'showWhen' => $paid, 'label' => 'Everyone coming must take a meal', 'type' => 'checkbox', 'helperText' => 'Leave it unticked to let each person choose "No meal".'],
         ];
     }
@@ -158,7 +161,7 @@ final class EventMeals
             'type' => 'other',
             'visibility' => Product::VISIBILITY_PUBLIC,
             'status' => Product::STATUS_ACTIVE,
-            'description' => 'Veg or non-veg',
+            'description' => mb_substr(self::kindsInWords(), 0, 250),
             // On sale as long as the tickets are.
             'sale_until' => $event->registration_closes_at ?? $event->starts_at,
             'validity' => Product::VALIDITY_FIXED,
@@ -177,6 +180,21 @@ final class EventMeals
 
     // ---- The registration forms ----
 
+    /** The kinds of meal offered now, in the super admin's order; every one hidden: the first ones, so that a form always has an answer. @return array<string, string> */
+    public static function kinds(): array
+    {
+        return MasterList::choices(EventRegistration::MEAL_LIST, [self::NONE]) ?: EventRegistration::MEALS;
+    }
+
+    /** "Veg or Non-veg", "Veg, Non-veg or Jain". */
+    public static function kindsInWords(): string
+    {
+        $kinds = array_values(self::kinds());
+        $last = array_pop($kinds);
+
+        return $kinds === [] ? $last : implode(', ', $kinds).' or '.$last;
+    }
+
     /** Each person's question on the paid form; null when there is none. An admin may always say "No meal" to a paid one. */
     public static function field(Event $event, bool $admin = false): ?array
     {
@@ -184,7 +202,7 @@ final class EventMeals
         if ($meal['mode'] === self::OFF) {
             return null;
         }
-        $options = array_map(fn ($v, $l) => ['value' => $v, 'label' => $l], array_keys(EventRegistration::MEALS), EventRegistration::MEALS);
+        $options = array_map(fn ($v, $l) => ['value' => $v, 'label' => $l], array_map('strval', array_keys(self::kinds())), array_values(self::kinds()));
         $field = ['id' => 'meal', 'label' => 'Meal', 'type' => 'radio', 'required' => true, 'options' => $options];
         if ($meal['mode'] === self::PAID) {
             $field['label'] = 'Meal ('.self::money($meal['price']).')';
@@ -196,12 +214,19 @@ final class EventMeals
         return $field;
     }
 
-    /** Correcting a registration: veg or non-veg; a paid meal is neither added nor removed there. */
+    /** Correcting a registration: another kind, also one hidden since that someone here has; a paid meal is neither added nor removed there. */
     public static function editField(Event $event): ?array
     {
         $field = self::field($event, true);
-        if ($field && self::isPaid($event)) {
-            $field['helperText'] = 'Veg and non-veg can be switched. A paid meal can\'t be added or removed here.';
+        if (! $field) {
+            return null;
+        }
+        $had = EventRegistrationPerson::query()->whereIn('registration_id', $event->registrations()->select('id'))
+            ->whereNotNull('meal')->distinct()->pluck('meal')->diff(array_column($field['options'], 'value'))
+            ->map(fn ($kind) => ['value' => (string) $kind, 'label' => EventRegistration::mealLabel($kind)])->values()->all();
+        array_splice($field['options'], count(self::kinds()), 0, $had);
+        if (self::isPaid($event)) {
+            $field['helperText'] = 'The kind of meal can be changed. A paid meal can\'t be added or removed here.';
         }
 
         return $field;
@@ -213,10 +238,10 @@ final class EventMeals
         return array_column(self::field($event, $admin)['options'] ?? [], 'value');
     }
 
-    /** A person's answer as kept: "veg", "non_veg", or null (not asked, not coming in person, no meal). */
-    public static function answer(Event $event, mixed $meal, bool $inPerson): ?string
+    /** A person's answer as kept: the kind's key, or null (not asked, not coming in person, no meal). $had: the kind they have, kept also when hidden since. */
+    public static function answer(Event $event, mixed $meal, bool $inPerson, ?string $had = null): ?string
     {
-        return $inPerson && self::asked($event) && is_string($meal) && isset(EventRegistration::MEALS[$meal]) ? $meal : null;
+        return $inPerson && self::asked($event) && is_string($meal) && $meal !== '' && ($meal === $had || isset(self::kinds()[$meal])) ? $meal : null;
     }
 
     /** The paid meal's product, or null when meals aren't paid. */
@@ -241,44 +266,90 @@ final class EventMeals
             return [];
         }
 
-        return [
-            ['id' => 'veg', 'label' => 'How many veg meals?', 'type' => 'number', 'min' => 0, 'max' => EventRegistration::MAX_GUESTS + 1],
-            ['id' => 'non_veg', 'label' => 'How many non-veg meals?', 'type' => 'number', 'min' => 0, 'max' => EventRegistration::MAX_GUESTS + 1,
-                'helperText' => $event->isHybrid() ? 'One for each of you coming in person.' : 'One for each of you, with the veg ones.'],
-        ];
+        $fields = [];
+        foreach (self::kinds() as $kind => $label) {
+            $fields[] = ['id' => self::countId((string) $kind), 'label' => "How many meals: {$label}", 'type' => 'number', 'min' => 0, 'max' => EventRegistration::MAX_GUESTS + 1];
+        }
+        $fields[count($fields) - 1]['helperText'] = $event->isHybrid() ? 'One meal for each of you coming in person.' : 'One meal for each of you, all kinds together.';
+
+        return $fields;
+    }
+
+    /** The field asking how many of this kind (a key may hold spaces or dots, a field's name may not). */
+    public static function countId(string $kind): string
+    {
+        return 'meal_count_'.preg_replace('/[^A-Za-z0-9_]+/', '_', $kind);
     }
 
     public static function countRules(): array
     {
         $count = ['nullable', 'integer', 'min:0', 'max:'.(EventRegistration::MAX_GUESTS + 1)];
 
-        return ['veg' => $count, 'non_veg' => $count];
+        return array_fill_keys(array_map(fn ($kind) => self::countId((string) $kind), array_keys(self::kinds())), $count);
     }
 
     /**
      * A free registration's meals: one for each person ("In person and online": at most, as some join online).
      *
-     * @return array{veg: int, non_veg: int}
+     * @return array<string, int> kind => how many
      *
-     * @throws ValidationException under "veg"
+     * @throws ValidationException under the first kind's field
      */
     public static function counts(Event $event, array $input, int $people): array
     {
         if (! self::asked($event)) {
-            return ['veg' => 0, 'non_veg' => 0];
+            return [];
         }
-        $counts = ['veg' => max(0, (int) ($input['veg'] ?? 0)), 'non_veg' => max(0, (int) ($input['non_veg'] ?? 0))];
+        $counts = [];
+        foreach (array_keys(self::kinds()) as $kind) {
+            $counts[(string) $kind] = max(0, (int) ($input[self::countId((string) $kind)] ?? 0));
+        }
         $meals = array_sum($counts);
         if ($meals > $people || ($meals < $people && ! $event->isHybrid())) {
-            throw ValidationException::withMessages(['veg' => $people === 1
-                ? 'Choose one meal for you: 1 veg or 1 non-veg.'
-                : "You are {$people} people: the veg and non-veg meals together should be ".($event->isHybrid() ? "{$people} at most." : "{$people}.")]);
+            throw ValidationException::withMessages([self::countId((string) array_key_first($counts)) => $people === 1
+                ? 'Choose one meal for you.'
+                : "You are {$people} people: the meals together should be ".($event->isHybrid() ? "{$people} at most." : "{$people}.")]);
         }
 
         return $counts;
     }
 
+    /** How many of each kind these people take. @param array<int, array<string, mixed>> $people @return array<string, int> */
+    public static function countOf(array $people): array
+    {
+        return array_count_values(array_values(array_filter(array_column($people, 'meal'), fn ($meal) => is_string($meal) && $meal !== '')));
+    }
+
     // ---- What people see ----
+
+    /** "2 Veg · 1 Jain"; none: "No meals". @param array<string, int> $counts */
+    public static function countsInWords(array $counts): string
+    {
+        $words = [];
+        foreach (array_filter($counts) as $kind => $n) {
+            $words[] = $n.' '.EventRegistration::mealLabel((string) $kind);
+        }
+
+        return $words === [] ? 'No meals' : implode(' · ', $words);
+    }
+
+    /**
+     * Together, for the caterer: every kind offered now (also 0) and any other that was taken.
+     *
+     * @param  iterable<EventRegistration>  $registrations
+     * @return array<string, int>
+     */
+    public static function totals(iterable $registrations): array
+    {
+        $totals = array_fill_keys(array_keys(self::kinds()), 0);
+        foreach ($registrations as $registration) {
+            foreach ($registration->meals() as $kind => $n) {
+                $totals[$kind] = ($totals[$kind] ?? 0) + $n;
+            }
+        }
+
+        return $totals;
+    }
 
     /**
      * For the event page: a line next to the tickets; null when there is no food.
@@ -298,14 +369,14 @@ final class EventMeals
             'price' => $paid ? $meal['price'] : 0.0,
             'required' => $paid && $meal['required'],
             'label' => $paid ? 'Meal' : 'Food included',
-            'note' => 'Veg or non-veg'.($paid ? ($meal['required'] ? ', for everyone coming in person' : ', if you want one') : ''),
+            'note' => self::kindsInWords().($paid ? ($meal['required'] ? ', for everyone coming in person' : ', if you want one') : ''),
         ];
     }
 
     /** Were meals chosen in this registration, or are they asked? (the attendee list) */
     public static function shown(Event $event, ?EventRegistration $registration = null): bool
     {
-        return self::asked($event) || ($registration && ((int) $registration->veg + (int) $registration->non_veg) > 0);
+        return self::asked($event) || ($registration && $registration->meals() !== []);
     }
 
     public static function money(float $amount): string

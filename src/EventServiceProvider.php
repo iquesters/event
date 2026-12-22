@@ -2,15 +2,14 @@
 
 namespace Iquesters\Event;
 
-use Iquesters\Event\Models\EventPlace;
-use Illuminate\Support\Facades\DB;
-use Iquesters\Foundation\Support\Deploying;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event as Events;
 use Iquesters\Commerce\Events\OrderStatusChanged;
 use Iquesters\Event\Console\ExpireBookings;
 use Iquesters\Event\Console\TimesToUtc;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventPlace;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Reports\EventNumbers;
 use Iquesters\Event\Reports\RegistrationsReport;
@@ -23,6 +22,7 @@ use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventTables;
 use Iquesters\Foundation\Reporting\DashboardNumbers;
 use Iquesters\Foundation\Reporting\Report;
+use Iquesters\Foundation\Support\Deploying;
 use Iquesters\Foundation\Support\MasterList;
 use Iquesters\Foundation\Support\PublicSite;
 use Iquesters\Foundation\Support\Uid;
@@ -54,6 +54,7 @@ class EventServiceProvider extends BaseServiceProvider
 
         // A guest's relation: master data an admin edits (event:seed writes the first choices).
         MasterList::define(EventRegistration::RELATION_LIST, 'Relation', EventRegistration::RELATIONS);
+        MasterList::define(EventRegistration::MEAL_LIST, 'Meal', EventRegistration::MEALS);
 
         // The forms of one event (registration, change, add attendee, days, feedback): built when opened.
         EventForms::registerLive();

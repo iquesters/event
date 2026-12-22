@@ -5,6 +5,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed (22 Dec): the kinds of meal come from master data
+- **Veg and Non-veg are the first choices of the master data list "Meal"**: a super admin adds (Jain, Vegan …), renames or hides one, and every form, count and download follows. A hidden one stays on the registrations that have it.
+- A registration's meals are rows (`event_registration_meals`), one for each kind, in place of the columns `veg` and `non_veg`; the counts are copied by the migration. Run the module's seeder after the update.
+- A free event's form and API ask `meal_count_{kind}` instead of `veg` and `non_veg`.
+
 ### Added (22 Dec): a new version cuts nothing off
 - Seats held while someone registers keep their time.
 

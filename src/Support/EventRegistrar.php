@@ -24,7 +24,7 @@ class EventRegistrar
 
     /**
      * @param  mixed  $days  Schedule: the days they come (day uids), when the event asks
-     * @param  array{veg?: mixed, non_veg?: mixed}  $meals  how many of each, when the event has food
+     * @param  array<string, mixed>  $meals  how many of each kind (EventMeals::countFields), when the event has food
      *
      * @throws \DomainException with a message for the person
      * @throws ValidationException a day is full, or none chosen; the meals don't match the people
@@ -65,12 +65,13 @@ class EventRegistrar
             // Schedule: "Which days will you come?" (each day with room for them).
             $chosenDays = $this->schedule->chosenDays($event, $days, $event->isOnline() ? 0 : 1 + $guests, $existing);
 
-            $values += EventMeals::counts($event, $meals, 1 + $guests);
+            $mealCounts = EventMeals::counts($event, $meals, 1 + $guests);
 
             $registration = $existing
                 ? tap($existing)->update($values)
                 : EventRegistration::create($values + ['event_id' => $event->id, 'user_id' => $user->getAuthIdentifier()]);
             $registration->saveDays($chosenDays);
+            $registration->saveMeals($mealCounts);
             // Seating: the seats chosen (one for each person), else the best left, together
             // (no seats left: not registered).
             $this->seating->sync($registration->setRelation('event', $event), is_array($seats) ? $seats : null);

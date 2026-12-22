@@ -4,6 +4,7 @@ namespace Iquesters\Event\Database\Seeders;
 
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Support\EventForms;
+use Iquesters\Event\Support\EventTables;
 use Iquesters\Foundation\Database\Seeders\BaseSeeder;
 use Iquesters\Foundation\Models\Module;
 use Iquesters\Foundation\Support\MasterList;
@@ -92,6 +93,7 @@ class EventSeeder extends BaseSeeder
         'event_registrations' => ['table_name' => 'event_registrations', 'fields' => [], 'person' => 'user_id', 'personal' => ['name', 'email', 'phone', 'gender', 'note', 'cancel_reason'], 'parent' => ['events', 'event_id'], 'api_writes' => false],
         'event_registration_people' => ['table_name' => 'event_registration_people', 'fields' => [], 'personal' => ['name', 'email', 'phone', 'gender', 'age_group', 'relation'], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false],
         'event_registration_days' => ['table_name' => 'event_registration_days', 'fields' => [], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false],
+        'event_registration_meals' => ['table_name' => 'event_registration_meals', 'fields' => [], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false],
         // No "person": it belongs to the registration; user_id is who made the change, perhaps an organiser.
         'event_registration_edits' => ['table_name' => 'event_registration_edits', 'fields' => [], 'personal' => ['by_name', 'what_changed'], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false],
         'event_tickets' => ['table_name' => 'event_tickets', 'fields' => [], 'parent' => ['events', 'event_id'], 'api_writes' => false],
@@ -126,17 +128,17 @@ class EventSeeder extends BaseSeeder
         Module::where('name', $this->moduleName)->first()?->assignRoles($roles->pluck('id')->all());
 
         // Master data: a guest's relation (what an admin changed stays).
-        MasterList::seed(EventRegistration::RELATION_LIST);
+        MasterList::seed(EventRegistration::RELATION_LIST, EventRegistration::MEAL_LIST);
         // The module's form schemas (rebuilt on every seed).
         EventForms::syncAll();
         // The Attendees list (generic table).
-        \Iquesters\Event\Support\EventTables::ensureAttendees();
+        EventTables::ensureAttendees();
         // Venues, and the screen's feedback wall (generic tables).
-        \Iquesters\Event\Support\EventTables::ensureVenues();
-        \Iquesters\Event\Support\EventTables::ensureWall();
+        EventTables::ensureVenues();
+        EventTables::ensureWall();
         // Schedule: an event's days, rooms and sessions.
-        \Iquesters\Event\Support\EventTables::ensureDays();
-        \Iquesters\Event\Support\EventTables::ensureRooms();
-        \Iquesters\Event\Support\EventTables::ensureSessions();
+        EventTables::ensureDays();
+        EventTables::ensureRooms();
+        EventTables::ensureSessions();
     }
 }
