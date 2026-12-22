@@ -2,9 +2,9 @@
 
 namespace Iquesters\Event\Support;
 
+use Iquesters\Foundation\Support\Author;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Illuminate\Support\Str;
 use Iquesters\Commerce\Support\EarlyBird;
 use Iquesters\Event\Contracts\MembershipDetails;
 use Iquesters\Event\Enums\Module;
@@ -17,16 +17,19 @@ use Iquesters\Event\Services\EventCodes;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
 use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\Foundation\Support\PersonGender;
 use Iquesters\Foundation\Support\PersonName;
 use Iquesters\Foundation\Support\PersonPhone;
 use Iquesters\Foundation\Support\Phone;
 use Iquesters\Foundation\Support\Uid;
 use Iquesters\Organisation\Support\OrganisationPolicies;
+use Iquesters\UserInterface\Support\FormSchemaOptions;
+use Iquesters\UserInterface\Support\LiveForms;
 
 /**
  * The event module's form schemas (user-interface form engine). The module owns
- * them: event:seed rebuilds them; an event's feedback form is rebuilt whenever
- * its questions change.
+ * them: event:seed rebuilds the shared ones. The forms of one event (its prices, days,
+ * questions) are not saved: live() builds them each time they are opened.
  */
 class EventForms
 {
@@ -122,10 +125,50 @@ class EventForms
             'disableSnackbar' => true,
             'fields' => [],
         ]);
-        // Each paid event's own forms (their prices and links).
-        if (Schema::hasTable('events')) {
-            Event::query()->where('is_paid', true)->get()->each(fn (Event $event) => self::syncPaid($event));
+    }
+
+    /**
+     * The forms of one event: how each one's slug starts (its uid follows) => its name and how
+     * it is built; null when the event has no such form. Nothing is saved for them: they follow
+     * the event's prices, days and questions, and the lists of master data, at once.
+     *
+     * @return array<string, array{0: string, 1: \Closure(Event): ?array}>
+     */
+    public static function live(): array
+    {
+        $paid = fn (\Closure $form) => fn (Event $event) => $event->is_paid ? $form($event) : null;
+
+        return [
+            'event-paid-registration-' => ['Registration', $paid(fn (Event $event) => self::paidRegistration($event, false))],
+            'event-paid-change-' => ['Change registration', $paid(fn (Event $event) => self::paidChange($event))],
+            'event-add-attendee-' => ['Add attendee', $paid(fn (Event $event) => self::paidRegistration($event, true))],
+            // Also for an event that is free now: people who registered while it was paid correct theirs.
+            'event-registration-edit-' => ['Edit registration', fn (Event $event) => EventRegistrationEditor::form($event, false)],
+            'event-registration-admin-edit-' => ['Edit registration (admin)', fn (Event $event) => EventRegistrationEditor::form($event, true)],
+            self::REGISTRATION.'-' => ['Registration', fn (Event $event) => self::hasOwnRegistration($event) ? self::registration($event) : null],
+            ScheduleForms::MY_DAYS => ['My days', fn (Event $event) => ($days = app(EventSchedule::class)->daysField($event)) ? ScheduleForms::myDays($days) : null],
+            'event-feedback-' => ['Feedback', fn (Event $event) => self::feedback($event)],
+        ];
+    }
+
+    /** The service provider: tell user-interface how the forms of one event are built. */
+    public static function registerLive(): void
+    {
+        foreach (self::live() as $prefix => [, $build]) {
+            LiveForms::register($prefix, function (string $uid) use ($build): ?array {
+                $event = Event::query()->with('organisation')->where('uid', $uid)->first();
+
+                return $event ? self::liveSchema($event, $build) : null;
+            });
         }
+    }
+
+    /** One of live() for an event, with "ticket" in the app's own word (e.g. "Pass"). */
+    public static function liveSchema(Event $event, \Closure $build): ?array
+    {
+        $schema = $build($event);
+
+        return $schema ? EventWords::form($schema) : null;
     }
 
     public static function details(): array
@@ -189,6 +232,8 @@ class EventForms
                 ['id' => 'limit_places', 'label' => 'Limit the number of places', 'type' => 'checkbox'],
                 ['id' => 'capacity', 'showWhen' => ['field' => 'limit_places', 'equals' => true], 'label' => 'How many places', 'type' => 'number', 'min' => 1, 'helperText' => 'Everyone counts: the person registering and each guest. In person and online: only those coming in person.'],
                 ['id' => 'registration_closes_at', 'label' => 'Last day and time to register', 'type' => 'datetime-local', 'helperText' => 'After this, nobody can register. Leave it empty to keep registration open until the event starts.'],
+                // Food: none, included, or paid (EventMeals).
+                ...EventMeals::settingsFields(),
                 ['id' => 'paid', 'type' => 'section', 'label' => 'Tickets', 'description' => 'A free event needs nothing here. For a paid one, tick the box and add each ticket with its price.', 'step' => 'tickets'],
                 ['id' => 'is_paid', 'label' => 'People pay to register', 'type' => 'checkbox', 'helperText' => 'Tick it to add tickets with their prices. Leave it for a free event.'],
                 [
@@ -380,6 +425,7 @@ class EventForms
             'disableSnackbar' => true,
             'fields' => [
                 ['id' => 'guests', 'label' => 'Guests coming with you', 'type' => 'number', 'min' => 0, 'max' => 10],
+                ...($event ? EventMeals::countFields($event) : []),
                 ...($days ? [$days] : []),
                 ['id' => 'note', 'label' => 'Note', 'type' => 'text', 'maxLength' => 500, 'placeholder' => 'e.g. dietary needs'],
             ],
@@ -388,71 +434,58 @@ class EventForms
 
     /**
      * The free registration form of an event (its slug): the shared one, or the
-     * event's own (event-registration-{uid}) when it asks which days people come.
+     * event's own (event-registration-{uid}) when it asks which days people come, or their meals.
      */
     public static function registrationFormFor(Event $event): string
     {
-        if (! app(EventSchedule::class)->asksDays($event)) {
-            return self::REGISTRATION;
-        }
-        $slug = self::REGISTRATION.'-'.strtolower($event->uid);
-        self::upsert($slug, 'Registration: '.Str::limit($event->title, 80), self::registration($event));
+        return self::hasOwnRegistration($event) ? self::REGISTRATION.'-'.strtolower($event->uid) : self::REGISTRATION;
+    }
 
-        return $slug;
+    private static function hasOwnRegistration(Event $event): bool
+    {
+        return ! $event->is_paid && (app(EventSchedule::class)->asksDays($event) || EventMeals::asked($event));
     }
 
     /** Schedule: the registrant's "Change days" form of an event (its slug), or null when it doesn't ask. */
-    public static function syncMyDays(Event $event): ?string
+    public static function myDaysFormFor(Event $event): ?string
     {
-        $field = app(EventSchedule::class)->daysField($event);
-        if (! $field) {
-            return null;
-        }
-        $slug = ScheduleForms::myDaysSlug($event->uid);
-        self::upsert($slug, 'My days: '.Str::limit($event->title, 80), ScheduleForms::myDays($field));
-
-        return $slug;
+        return app(EventSchedule::class)->asksDays($event) ? ScheduleForms::myDaysSlug($event->uid) : null;
     }
 
     /**
      * The paid registration form filled in from their account (the website's form and the
      * apps): their name only when it's really theirs (not guessed from their email at
      * sign-up), their mobile only when it's theirs (verified, or saved by them) as code +
-     * number, their email, and their membership details when the membership module knows them.
+     * number, their email, the gender they saved in their profile, and their membership details when the membership module knows them.
      *
      * @return array<string, mixed>
      */
     public static function paidPrefill(Event $event, $user): array
     {
         return array_filter(['name' => PersonName::real($user)])
-            + array_combine(['phone_code', 'phone'], PersonPhone::real($user) ?? ['+91', ''])
+            + array_combine(['phone_code', 'phone'], PersonPhone::real($user) ?? [Phone::defaultCode(), ''])
             + ['email' => $user->email ?? '', 'guests' => []]
+            + PersonGender::values($user, array_keys(EventRegistration::genders()))
             + ($event->is_paid && app()->bound(MembershipDetails::class)
                 ? app(MembershipDetails::class)->prefill($event, $user)
                 : []);
     }
 
-    /** A paid event's registration and add-attendee forms (rebuilt when the event is saved). */
-    public static function syncPaid(Event $event): void
+    /**
+     * A form as the apps get it (the event API): in the app's word for a ticket, with the options
+     * of master data lists filled in (the website's forms get them from user-interface's form API).
+     */
+    public static function served(array $schema): array
     {
-        if (! $event->is_paid) {
-            return;
-        }
-        self::upsert(self::paidRegistrationSlug($event), 'Registration: '.Str::limit($event->title, 80), self::paidRegistration($event, false));
-        self::upsert(self::addAttendeeSlug($event), 'Add attendee: '.Str::limit($event->title, 80), self::paidRegistration($event, true));
-        // Before going on to pay: the same form, to change who comes.
-        self::upsert(self::paidChangeSlug($event), 'Change registration: '.Str::limit($event->title, 80), self::paidChange($event));
-        // Correcting a registration's details: the registrant's form and the admins'.
-        self::upsert(EventRegistrationEditor::slug($event), 'Edit registration: '.Str::limit($event->title, 80), EventRegistrationEditor::form($event, false));
-        self::upsert(EventRegistrationEditor::adminSlug($event), 'Edit registration (admin): '.Str::limit($event->title, 80), EventRegistrationEditor::form($event, true));
+        return FormSchemaOptions::expand(EventWords::form($schema));
     }
 
     public static function paidRegistration(Event $event, bool $admin): array
     {
         $organisation = $event->organisation?->name ?? 'the organisation';
         $pairs = fn (array $map) => array_map(fn ($v, $l) => ['value' => $v, 'label' => $l], array_keys($map), $map);
-        $genders = $pairs(EventRegistration::GENDERS);
-        $meals = $pairs(EventRegistration::MEALS);
+        // Master data (filled in when the form is served): an admin's change shows at once.
+        $genders = EventRegistration::genderOptions();
         // Every country's code (foundation's list, the usual ones first).
         $codes = Phone::options();
         $age = (int) $event->paid('child_age');
@@ -482,9 +515,10 @@ class EventForms
         foreach ($hybrid ? array_keys(EventRegistration::ATTEND_MODES) : [null] as $mode) {
             $choice = $choice || count(EventProducts::ticketsFor($event, 'adult', $admin, $mode)) > 1 || count(EventProducts::ticketsFor($event, 'child', $admin, $mode)) > 1;
         }
-        // Meals are for those coming in person: none online; "In person and online": only after In person.
+        // Meals are for those coming in person, where the event has food (EventMeals); "In person and online": only after In person.
         $inPerson = ['field' => 'attend_mode', 'equals' => EventRegistration::ATTEND_IN_PERSON];
-        $mealFor = fn (array $f) => $event->isOnline() ? [] : [$hybrid ? $f + ['showWhen' => $inPerson] : $f];
+        $meal = EventMeals::field($event, $admin);
+        $meals = $meal ? [$hybrid ? $meal + ['showWhen' => $inPerson] : $meal] : [];
         $mine = $admin ? null : EventProducts::registrantTicket($event);
         // Three lines, e.g.:
         //   Selected Pass: Alumnus Pass with Annual Membership — ₹600
@@ -516,10 +550,12 @@ class EventForms
             // Their own email and mobile: Verify, then a tick (user-interface "verify": "self"); the
             // organiser's Add attendee is someone else's: the country code in the box only.
             ['id' => 'email', 'label' => 'Email', 'type' => 'email', 'required' => ! $admin, 'maxLength' => 255] + ($admin ? [] : ['verify' => 'self']),
-            ['id' => 'phone_code', 'label' => 'Country code', 'type' => 'select', 'required' => true, 'default' => '+91', 'options' => $codes],
+            ['id' => 'phone_code', 'label' => 'Country code', 'type' => 'select', 'required' => true, 'default' => Phone::defaultCode(), 'options' => $codes],
             ['id' => 'phone', 'label' => EventWords::mobile(), 'type' => 'tel', 'required' => true, 'maxLength' => 20, 'placeholder' => 'e.g. 98000 00000', 'codeField' => 'phone_code'] + ($admin ? [] : ['verify' => 'self']),
-            ['id' => 'gender', 'label' => 'Gender', 'type' => 'select', 'required' => true, 'options' => $genders],
-            ...$mealFor(['id' => 'meal', 'label' => 'Meal', 'type' => 'radio', 'required' => true, 'options' => $meals]),
+            ['id' => 'gender', 'label' => 'Gender', 'type' => 'select', 'required' => true] + $genders,
+            // "Save my gender to my profile": their own only, while none is saved.
+            ...($admin ? [] : PersonGender::fields()),
+            ...$meals,
             ...($admin && $sellsMembership
                 // Admins add anyone (crew, guests): they say whether the person is a member.
                 ? [['id' => 'member', 'label' => 'Joining as a member', 'type' => 'checkbox'], ...$withMember($memberFields)]
@@ -536,21 +572,21 @@ class EventForms
                 'fields' => [
                     ...($sellsMembership ? [['id' => 'member', 'label' => 'Joining as a member?', 'type' => 'checkbox', 'showWhen' => ['field' => 'age_group', 'equals' => 'adult'], 'helperText' => self::guestMemberHelp($memberLabel, $organisation)]] : []),
                     ['id' => 'name', 'label' => 'Name', 'type' => 'text', 'required' => true, 'maxLength' => 255],
-                    ['id' => 'relation', 'label' => $admin ? 'Relation to the attendee' : 'Relation to you', 'type' => 'select', 'required' => true, 'options' => $pairs(EventRegistration::RELATIONS)],
+                    ['id' => 'relation', 'label' => $admin ? 'Relation to the attendee' : 'Relation to you', 'type' => 'select', 'required' => true] + EventRegistration::relationOptions(),
                     // In person and online: each guest chooses; their meal shows after "In person" (this card's own field).
                     ...($hybrid ? [['id' => 'attend_mode', 'label' => 'Attending', 'type' => 'radio', 'required' => true, 'default' => EventRegistration::ATTEND_IN_PERSON, 'options' => $pairs(EventRegistration::ATTEND_MODES)]] : []),
                     // A member is an adult: "Child" only while "Joining as a member?" is No.
                     ['id' => 'age_group', 'label' => 'Adult or child', 'type' => 'select', 'required' => true, 'default' => 'adult', 'options' => $sellsMembership
                         ? [$ages[0], $ages[1] + ['showWhen' => ['field' => 'member', 'equals' => false]]]
                         : $ages],
-                    ['id' => 'gender', 'label' => 'Gender', 'type' => 'select', 'required' => true, 'options' => $genders],
+                    ['id' => 'gender', 'label' => 'Gender', 'type' => 'select', 'required' => true] + $genders,
                     // In person and online: shown after "In person" (the form's field, outside the card).
-                    ...$mealFor(['id' => 'meal', 'label' => 'Meal', 'type' => 'radio', 'required' => true, 'options' => $meals]),
+                    ...$meals,
                     ...$withMember($memberFields),
                     // Optional; needed for a guest joining as a member (the membership is theirs).
                     ['id' => 'email', 'label' => 'Email', 'type' => 'email', 'maxLength' => 255] + ($sellsMembership ? ['requiredWhen' => $member] : []),
                     // An adult's mobile (a child's is yours): optional; needed for a member.
-                    ['id' => 'phone_code', 'label' => 'Country code', 'type' => 'select', 'default' => '+91', 'options' => $codes, 'showWhen' => ['field' => 'age_group', 'equals' => 'adult']],
+                    ['id' => 'phone_code', 'label' => 'Country code', 'type' => 'select', 'default' => Phone::defaultCode(), 'options' => $codes, 'showWhen' => ['field' => 'age_group', 'equals' => 'adult']],
                     ['id' => 'phone', 'label' => EventWords::mobile(), 'type' => 'tel', 'maxLength' => 20, 'placeholder' => 'e.g. 98000 00000', 'showWhen' => ['field' => 'age_group', 'equals' => 'adult']]
                     + ($sellsMembership && ! $admin ? ['requiredWhen' => $member] : []),
                     ...($choice ? [array_diff_key($ticket, ['helperText' => 1])] : []),
@@ -625,7 +661,7 @@ class EventForms
         $form = self::paidRegistration($event, false);
         $form['endpoint'] = '/events/{uid}/pay-register/change';
         $form['submitButtonLabel'] = 'Save changes';
-        $form['fields'] = array_values(array_filter($form['fields'], fn ($f) => ! in_array($f['id'] ?? null, ['agree', 'accept_terms'], true)));
+        $form['fields'] = array_values(array_filter($form['fields'], fn ($f) => ! in_array($f['id'] ?? null, ['agree', 'accept_terms', PersonGender::ASK, PersonGender::SAVE], true)));
 
         return $form;
     }
@@ -718,12 +754,6 @@ class EventForms
         ];
     }
 
-    /** The attendee feedback form of an event, from its questions (rebuilt when they change). */
-    public static function syncFeedback(Event $event): void
-    {
-        self::upsert(self::feedbackSlug($event), 'Feedback: '.Str::limit($event->title, 80), self::feedback($event));
-    }
-
     /** The feedback form (form schema) from the event's questions: q{question id} each, then "anonymous" if allowed. */
     public static function feedback(Event $event): array
     {
@@ -782,12 +812,13 @@ class EventForms
 
         $json = json_encode($schema, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $existing = DB::table('form_schemas')->where('slug', $slug)->first(['uid', 'created_at', 'schema', 'name']);
-        // Unchanged: nothing to write (forms are checked each time an event page is shown). Compared
+        // Unchanged: nothing to write. Compared
         // as data: MySQL keeps a JSON column in its own spacing and key order, never the same string.
         if ($existing && $existing->name === $name && self::sorted(json_decode((string) $existing->schema, true)) === self::sorted(json_decode($json, true))) {
             return;
         }
         DB::table('form_schemas')->updateOrInsert(['slug' => $slug], [
+            ...Author::system(),
             'uid' => $existing->uid ?? Uid::make(),
             'name' => $name,
             'description' => "Event module form ({$slug}); rebuilt by the module",

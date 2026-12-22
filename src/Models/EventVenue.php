@@ -18,10 +18,7 @@ class EventVenue extends Model
 
     protected $table = 'event_venues';
 
-    protected $fillable = ['uid', 'organisation_id', 'name', 'address', 'city', 'maps_url', 'plans', 'status', 'created_by', 'updated_by'];
-
-    /** Each arrangement's plan: arrangement name => ['stage' => [x, y, w, angle, shape, label]] (see stage()). */
-    protected $casts = ['plans' => 'array'];
+    protected $fillable = ['uid', 'organisation_id', 'name', 'address', 'city', 'maps_url', 'status', 'created_by', 'updated_by'];
 
     /** Stage shapes: at the front (an arc), a thrust stage into the seats, or in the middle (arena). */
     public const STAGE_SHAPES = ['front' => 'At the front', 'thrust' => 'Into the seats (thrust)', 'arena' => 'In the middle (arena)'];
@@ -48,6 +45,12 @@ class EventVenue extends Model
         return $this->hasMany(Event::class, 'venue_id');
     }
 
+    /** Where the stage is on each arrangement's plan (one row per arrangement placed). */
+    public function stages(): HasMany
+    {
+        return $this->hasMany(EventVenueStage::class, 'venue_id');
+    }
+
     /**
      * An arrangement's stage on its plan, when the organiser placed it: x, y (its middle, in
      * seat widths), w (its width), angle, shape (STAGE_SHAPES) and label; null: at the front.
@@ -56,13 +59,13 @@ class EventVenue extends Model
      */
     public function stage(string $arrangement): ?array
     {
-        $stage = $this->plans[$arrangement]['stage'] ?? null;
+        $stage = $this->stages->first(fn (EventVenueStage $s) => strcasecmp($s->arrangement, $arrangement) === 0);
 
-        return is_array($stage) && isset($stage['x'], $stage['y']) ? [
-            'x' => (float) $stage['x'], 'y' => (float) $stage['y'], 'w' => (float) ($stage['w'] ?? 20),
-            'angle' => (int) ($stage['angle'] ?? 0),
-            'shape' => array_key_exists($stage['shape'] ?? '', self::STAGE_SHAPES) ? $stage['shape'] : 'front',
-            'label' => trim((string) ($stage['label'] ?? '')) ?: 'Stage',
+        return $stage ? [
+            'x' => (float) $stage->x, 'y' => (float) $stage->y, 'w' => (float) $stage->w,
+            'angle' => (int) $stage->angle,
+            'shape' => array_key_exists($stage->shape, self::STAGE_SHAPES) ? $stage->shape : 'front',
+            'label' => trim((string) $stage->label) ?: 'Stage',
         ] : null;
     }
 

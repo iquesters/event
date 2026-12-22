@@ -2,6 +2,7 @@
 
 namespace Iquesters\Event\Models;
 
+use Iquesters\Foundation\Support\Deploying;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -29,7 +30,7 @@ class EventPlace extends Model
     /** Taken now: someone's, or still being kept. */
     public function scopeTaken(Builder $query): Builder
     {
-        return $query->where(fn ($q) => $q->whereNotNull('registration_id')->orWhere('held_until', '>', now()));
+        return $query->where(fn ($q) => $q->whereNotNull('registration_id')->orWhere('held_until', '>', Deploying::clock()));
     }
 
     public function seat(): Seat

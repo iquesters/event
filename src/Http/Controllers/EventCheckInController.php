@@ -15,8 +15,10 @@ use Iquesters\Event\Models\EventSession;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Support\EventAccess;
+use Iquesters\Foundation\Activity\ActivityLog;
 use Iquesters\Foundation\Support\LocalTime;
 use Iquesters\Foundation\Support\Uid;
+use Iquesters\Foundation\System\Traits\Loggable;
 
 /**
  * Check-in at the entrance, for the organisers (website only; the app is for attendees).
@@ -30,6 +32,8 @@ use Iquesters\Foundation\Support\Uid;
  */
 class EventCheckInController extends Controller
 {
+    use Loggable;
+
     public function show(Request $request, string $uid): View
     {
         $event = $this->find($request, $uid);
@@ -66,11 +70,17 @@ class EventCheckInController extends Controller
 
         if ($place instanceof EventSession) {
             $result = $schedule->checkInSession($registration, $place);
+            if ($result === 'checked_in') {
+                $this->recorded('checked_in', $request, $event, $registration, $place);
+            }
 
             return $this->answer($event, $result, $registration, $result === 'no_seat' ? 422 : 200, $place);
         }
         if ($place instanceof EventDay) {
             $result = $schedule->checkInDay($registration, $place, $request->user()?->id) ? 'checked_in' : 'already';
+            if ($result === 'checked_in') {
+                $this->recorded('checked_in', $request, $event, $registration, $place);
+            }
 
             return $this->answer($event, $result, $registration, 200, $place);
         }
@@ -79,6 +89,7 @@ class EventCheckInController extends Controller
             return $this->answer($event, 'already', $registration);
         }
         $registration->forceFill(['checked_in_at' => now()])->save();
+        $this->recorded('checked_in', $request, $event, $registration);
 
         return $this->answer($event, 'checked_in', $registration);
     }
@@ -95,13 +106,30 @@ class EventCheckInController extends Controller
             return $this->answer($event, $registration, null, 422, $place);
         }
         $schedule = app(EventSchedule::class);
-        match (true) {
+        // Whether there was a check-in to undo (else nothing happened: no entry).
+        $was = $registration->checked_in_at !== null;
+        $undone = match (true) {
             $place instanceof EventSession => $schedule->undoSession($registration, $place),
             $place instanceof EventDay => $schedule->undoDay($registration, $place),
-            default => $registration->forceFill(['checked_in_at' => null])->save(),
+            default => $registration->forceFill(['checked_in_at' => null])->save() && $was,
         };
+        if ($undone) {
+            $this->recorded('check_in_undone', $request, $event, $registration, $place);
+        }
 
         return $this->answer($event, 'undone', $registration, 200, $place);
+    }
+
+    /** One entry in the activity log and one line in the log, for each check-in or undo. */
+    private function recorded(string $what, Request $request, Event $event, EventRegistration $registration, EventDay|EventSession|null $place = null): void
+    {
+        $at = match (true) {
+            $place instanceof EventSession => ['session' => $place->uid],
+            $place instanceof EventDay => ['day' => $place->uid],
+            default => [],
+        };
+        ActivityLog::record("event.{$what}", $registration, ['event' => $event->uid, 'people' => 1 + (int) $registration->guests] + $at, (int) $event->organisation_id);
+        static::logInfo($what === 'checked_in' ? 'Checked in' : 'Check-in undone', ['event' => $event->uid, 'registration' => $registration->uid, 'by' => $request->user()?->id] + $at);
     }
 
     /**
@@ -178,7 +206,7 @@ class EventCheckInController extends Controller
                 'name' => $registration->displayName(),
                 'people' => 1 + (int) $registration->guests,
                 // Everyone on the pass (a paid registration lists them; a free one counts guests).
-                'names' => is_array($registration->people) ? array_values(array_filter(array_map(fn ($p) => $p['name'] ?? null, $registration->people))) : [],
+                'names' => array_values(array_filter(array_map(fn ($p) => $p['name'] ?? null, $registration->peopleList()))),
                 'status_label' => $registration->statusLabel(),
                 // Venue and seating: where they sit, and their entrance ("Stalls A12 (Gate 2)").
                 'seats' => app(EventSeating::class)->labels($registration),

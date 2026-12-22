@@ -12,8 +12,10 @@ use Iquesters\Event\Models\EventRoom;
 use Iquesters\Event\Models\EventSession;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Support\EventAccess;
+use Iquesters\Event\Support\EventActivity;
 use Iquesters\Event\Support\EventTables;
 use Iquesters\Event\Support\ScheduleForms;
+use Iquesters\Foundation\Activity\ActivityLog;
 use Iquesters\Foundation\System\Http\ApiResponse;
 use Iquesters\Foundation\System\Traits\Loggable;
 
@@ -51,7 +53,10 @@ class EventScheduleController extends Controller
     public function settings(Request $request, string $uid): JsonResponse
     {
         $event = $this->event($request, $uid);
+        $old = clone $event;
         $event->update(['ask_days' => $request->boolean('ask_days')]);
+        EventActivity::eventChanged($event, $old, array_keys($event->getChanges()), (int) $request->user()->id);
+        static::logInfo('Schedule setting saved', ['event' => $event->uid, 'by' => $request->user()->id]);
 
         return response()->json(['success' => true, 'message' => $event->ask_days ? 'People will be asked which days they come.' : 'Saved.']);
     }
@@ -127,6 +132,7 @@ class EventScheduleController extends Controller
         $room = EventRoom::query()->where('uid', $uid)->firstOrFail();
         $event = $this->managed($request, $room->event);
         $room->delete();
+        static::logInfo('Room deleted', ['event' => $event->uid, 'room' => $room->uid, 'by' => $request->user()->id]);
 
         return response()->json(['success' => true, 'message' => 'Room deleted. Its sessions have no room now.', 'redirect_url' => route('events.manage.schedule', $event->uid).'#rooms']);
     }
@@ -189,8 +195,10 @@ class EventScheduleController extends Controller
     {
         $session = EventSession::query()->where('uid', $uid)->firstOrFail();
         $event = $this->managed($request, $session->event);
-        static::logInfo('Session deleted', ['event' => $event->uid, 'session' => $session->uid, 'reserved' => $this->schedule->reservedSeats($session)]);
+        $reserved = $this->schedule->reservedSeats($session);
         $session->delete();
+        ActivityLog::record('event.session_deleted', $session, ['event' => $event->uid, 'reserved_seats' => $reserved], (int) $event->organisation_id);
+        static::logInfo('Session deleted', ['event' => $event->uid, 'session' => $session->uid, 'reserved' => $reserved, 'by' => $request->user()->id]);
 
         return response()->json(['success' => true, 'message' => 'Session deleted.', 'redirect_url' => route('events.manage.schedule', $event->uid).'#sessions']);
     }

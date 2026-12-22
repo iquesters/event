@@ -5,6 +5,65 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (22 Dec): updating the database
+- **The conversion of registrations can run again after it stopped halfway** (`php artisan migrate`): nothing is lost and nothing is there twice. A value longer than its column is cut, instead of stopping it.
+
+### Changed (22 Dec): the kinds of meal come from master data
+- **Veg and Non-veg are the first choices of the master data list "Meal"**: a super admin adds (Jain, Vegan …), renames or hides one, and every form, count and download follows. A hidden one stays on the registrations that have it.
+- A registration's meals are rows (`event_registration_meals`), one for each kind, in place of the columns `veg` and `non_veg`; the counts are copied by the migration. Run the module's seeder after the update.
+- A free event's form and API ask `meal_count_{kind}` instead of `veg` and `non_veg`.
+
+### Added (22 Dec): a new version cuts nothing off
+- Seats held while someone registers keep their time.
+
+### Added (22 Dec): a new version doesn't break a payment
+- **No booking is cancelled as "Not paid in time"** while a new version goes live; its time goes on afterwards.
+
+### Fixed (22 Dec): what a person downloads about themselves
+- **A change of a registration is with that registration**, no longer with whoever made it: an organiser's file had other people's changes. Run the module's seeder after the update.
+
+### Changed (22 Dec): an event's forms are built when they are opened
+- **No copy of a form is saved for each event any more**: registering and changing a registration, add attendee, correcting details (the person's and the admins'), change days, a free event's own form and feedback are built each time they are opened (`EventForms::live()`, user-interface `LiveForms`). A new price, day, question, code, or a choice changed in master data shows at once. Their names, addresses and fields are the same, so installed apps keep working.
+- Migration `2026_12_22_000010_remove_event_form_copies` removes the copies saved before; its `down()` builds and saves them again. The shared forms (event, registration, cancel, codes, venue…) are still saved by `event:seed`.
+- Gone, as nothing needs rebuilding: `EventForms::syncPaid()`, `syncFeedback()`, `syncMyDays()` (now `myDaysFormFor()`), and the rebuild after each product change.
+
+### Added (22 Dec): History tab
+- **Records open with a History tab** for super-admins and the organisation's admins. After the update, run the module's seeder once: it adds the tab to the tables.
+
+### Changed (22 Dec): 0 = the system (team rule)
+- **`created_by` / `updated_by` are a user's id, `0` for the system (a seeder, a job, a visitor not signed in), and empty only when our code forgot to say who**, so a mistake can be found (foundation `Support\Author`). Migration `2026_12_22_000009_event_authors_zero_is_system`: the columns are nullable with no default and no foreign key to users, and the rows that were empty, which meant the system, become 0.
+
+### Added (22 Dec): who registered, who was let in, who changed the event
+- **The module writes in the activity log** (foundation `ActivityLog`; the actions and their words: `EventActivity::ACTIONS`), always with the event's organisation: a registration made, changed and cancelled (by the person, an organiser, with its order, or by the system when it wasn't paid in time); check-in and its undo, at the entrance, for a day and for a session; an event created, changed (old and new values, ticket prices included), published, cancelled and deleted; days, rooms, sessions, venues, seating layouts, blocked seats, free passes and discount codes; the attendee list and the feedback downloaded (how many rows). Never a name, email, mobile, gender, note or answer: only uids, counts, statuses, amounts and the names of the fields. One line in the Laravel log for each too.
+- `EventSchedule::undoDay()` and `undoSession()` say whether there was a check-in to undo.
+- A session's `speakers` are marked personal in the entity definitions: run `php artisan event:seed`.
+
+### Fixed (22 Dec): errors nobody saw
+- An event shown without its prices, without how many tickets are left or without its map, a zone whose seats can't be read, and a seat that couldn't be given for another reason than being taken now leave a warning in the log (once for each page view, `PageWarnings`). What the pages show is as before.
+- The log lines of a free pass or discount code have its uid, no longer the code itself.
+
+### Added (22 Dec)
+- **Its tables are registered as entities** (EventSeeder): whose record it is, which fields are personal (masked in the activity log, in a person's export), what each belongs to. The generic entity API may only read them, and only platform admins; nothing changes for the module's own pages. Run `event:seed`.
+
+### Changed (22 Dec): no JSON in the event's tables (team rule)
+- **An event's settings are columns** (migration `2026_12_22_000001_event_settings_to_columns`): `paid_settings`, `features` and `screen` are gone. The child age, *ask for a donation*, *registering is joining*, the food (`meal_mode`, `meal_price`, `meal_required`, `meal_product_id`), the feature packs (`feature_schedule` … `feature_stay`) and the screen's settings (`screen_message` … `screen_theme`) are columns of `events`; the tickets are rows of the new `event_tickets` (models `EventTicket`, `EventProducts::ticketRows()`), the screen's slides rows of `event_screen_slides`. Every event is converted when migrating; `down()` puts the JSON back.
+- **A registration's people, days and changes are tables** (migration `…000002_registration_people_days_edits_tables`): `people` → `event_registration_people` (a column for each thing the module knows: name, email, mobile, gender, meal, ticket, seat…), with what a module adds (e.g. a member's school details) in `event_registration_person_metas`; `days` → `event_registration_days`; `edit_history` → `event_registration_edits` (one change a line, in `what_changed`). Code reads them with `peopleList()`, `savePeople()`, `dayIds()`, `saveDays()`, `recordEdit()`, `edits`.
+- **A venue's stage per arrangement is a table** (migration `…000003_venue_stages_table`): `event_venues.plans` → `event_venue_stages`.
+- *Already paid this membership?* reads commerce's line notes as columns and metas (commerce 2.4).
+- Each migration's `convert()` is public, so a tool bringing in another app's events (Shoz's `site:import-organisation`) converts them the same way.
+- Checked on a copy of a real database: forward and back again gives the same JSON, every kind of value included.
+
+### Changed (22 Dec): lists from master data
+- **A guest's relation and a person's gender are master data** (foundation `MasterList`): an admin renames, reorders or hides a choice and every registration form, the checks and the attendee list follow at once. Relation is the new list `relation` (its first choices are the old ones; `event:seed` writes the missing ones, never undoing an admin's change); gender is foundation's list `gender`, without *Prefer not to say*. A hidden choice saved before keeps its words. Meals stay in the code: veg and non-veg are counted in their own columns.
+- The apps' forms (event API) get the options filled in (`EventForms::served()`), as the website's get them from user-interface's form API. Needs **user-interface 2.12** (options inside a guest's card) and **foundation 2.7**. After updating, run `php artisan event:seed`.
+- `EventRegistration::GENDERS` is deprecated: use `genders()`, `genderLabel()`; `relations()`, `relationLabel()` for relations.
+
+### Added (22 Dec)
+- Tests for the food at an event (`EventMealsTest`): a paid meal's product and order line, switching it off, a required meal, online people, events from before the setting, a free event's veg and non-veg counts.
+
+### Added (21 Dec)
+- **Your own gender filled in when registering** for a paid event, once you have saved it in your profile; until then a tick box under *Gender*, *Save my gender to my profile and fill it in next time*, starts unticked (foundation `PersonGender`). Never for a guest, nor when an admin adds someone. After updating, run `php artisan event:seed`. Needs foundation 2.7.
+
 ### Fixed (review, 21 Dec)
 - **A payment sent just as the time to book runs out keeps the booking** (`EventBooking::expireDue()`): the job cancelled bookings as it had loaded them, so one whose payment details came in while it was still busy with the others was cancelled too. Each is looked at again, and its order once more when it is locked (commerce `OrderService::expire()`, needs commerce 2.3).
 - **Switching from online to in person checks the days' limits** (*Change my details*, `EventRegistrationEditor`): only the event's places were checked, so a full day could take more people. The days they come need room for them too (*Day 1 is full.*), with the event locked while it is saved; an organiser may still switch anyone.

@@ -29,11 +29,18 @@ class EventUidMigrationTest extends TestCase
             'meta' => ['event' => Uid::fromLegacy($oldEvent), 'registration' => Uid::fromLegacy($oldRegistration), 'note' => 'kept'],
         ]);
 
-        (require __DIR__.'/../../database/migrations/2026_12_09_000002_event_uids_to_uuid7.php')->down();
+        // Rolling back goes newest first: commerce 2.4's notes table is back in order_lines.meta by then.
+        $commerce = require dirname((new \ReflectionClass(Order::class))->getFileName(), 3).'/database/migrations/2026_12_22_000002_order_line_meta_to_tables.php';
+        $commerce->down();
+        try {
+            (require __DIR__.'/../../database/migrations/2026_12_09_000002_event_uids_to_uuid7.php')->down();
 
-        $this->assertSame($oldEvent, DB::table('events')->where('id', $event->id)->value('uid'));
-        $this->assertSame($oldRegistration, DB::table('event_registrations')->where('id', $registration->id)->value('uid'));
-        $meta = json_decode(DB::table('order_lines')->where('id', $line->id)->value('meta'), true);
-        $this->assertSame(['event' => $oldEvent, 'registration' => $oldRegistration, 'note' => 'kept'], $meta);
+            $this->assertSame($oldEvent, DB::table('events')->where('id', $event->id)->value('uid'));
+            $this->assertSame($oldRegistration, DB::table('event_registrations')->where('id', $registration->id)->value('uid'));
+            $meta = json_decode(DB::table('order_lines')->where('id', $line->id)->value('meta'), true);
+            $this->assertSame(['event' => $oldEvent, 'registration' => $oldRegistration, 'note' => 'kept'], $meta);
+        } finally {
+            $commerce->up();
+        }
     }
 }

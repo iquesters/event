@@ -19,6 +19,8 @@ use Iquesters\Event\Models\EventSessionReservation;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
 use Iquesters\Foundation\Rules\MobileNumber;
+use Iquesters\Foundation\Support\Deploying;
+use Iquesters\Foundation\Support\PersonGender;
 use Iquesters\Foundation\Support\Phone;
 use Iquesters\Foundation\Support\UserModel;
 use Iquesters\Foundation\System\Traits\Loggable;
@@ -48,8 +50,8 @@ class EventPaidRegistrar
     /** Validation rules of the registration form (registrant, guests, donation, terms). */
     public static function rules(Event $event, bool $admin = false): array
     {
-        $genders = array_keys(EventRegistration::GENDERS);
-        $meals = array_keys(EventRegistration::MEALS);
+        $genders = array_keys(EventRegistration::genders());
+        $meals = EventMeals::values($event, $admin);
         $codes = Phone::codes();
         // A ticket is chosen only when there is a choice; empty: picked by age and membership.
         $tickets = array_map(fn ($t) => (string) $t['product']->id, EventProducts::tickets($event, $admin));
@@ -66,8 +68,10 @@ class EventPaidRegistrar
             $detailRules['guests.*.'.$id] = ['nullable'];
         }
 
-        // Meals are for people coming in person: an online-only event asks none; "In person and online": only In person.
+        // Meals are for people coming in person, where the event has food (EventMeals); "In person and online": only In person.
         $meal = match (true) {
+            // Not asked: whatever is sent is left out (people()).
+            $meals === [] => ['nullable'],
             $event->isHybrid() => ['nullable', 'required_if:attend_mode,'.EventRegistration::ATTEND_IN_PERSON, Rule::in($meals)],
             $event->isOnline() => ['nullable', Rule::in($meals)],
             default => ['required', Rule::in($meals)],
@@ -80,13 +84,15 @@ class EventPaidRegistrar
             'phone_code' => ['nullable', Rule::in($codes)],
             'phone' => ['required', ...$phone],
             'gender' => ['required', Rule::in($genders)],
+            // Their own, into their profile (foundation PersonGender).
+            PersonGender::SAVE => ['nullable', 'boolean'],
             'meal' => $meal,
             'member' => ['nullable', 'boolean'],
             'ticket' => ['nullable', Rule::in($tickets)],
             'guests' => ['nullable', 'array', 'max:'.(self::MAX_PEOPLE - 1)],
             'guests.*.member' => ['nullable', 'boolean'],
             'guests.*.name' => ['required', 'string', 'max:255'],
-            'guests.*.relation' => ['required', Rule::in(array_keys(EventRegistration::RELATIONS))],
+            'guests.*.relation' => ['required', Rule::in(array_keys(EventRegistration::relations()))],
             'guests.*.gender' => ['required', Rule::in($genders)],
             'guests.*.age_group' => ['required', Rule::in(['adult', 'child'])],
             // In person and online: each guest says how they attend; their meal only when in person.
@@ -262,6 +268,8 @@ class EventPaidRegistrar
                 }
                 // The time to book (places limited): from their first seat, else from now. An admin's: none.
                 $payBy = $admin ? null : app(EventBooking::class)->deadline($event, $userId, ! empty($data['seats']));
+                // Schedule: the days they come (each with room for them); null: every day.
+                $days = $this->schedule->chosenDays($event, $data['days'] ?? null, $event->isOnline() ? 0 : $coming, $existing, $admin);
 
                 $values = [
                     'status' => EventRegistration::STATUS_AWAITING_PAYMENT,
@@ -279,12 +287,7 @@ class EventPaidRegistrar
                     'guests' => count($people) - 1,
                     'adults' => count(array_filter($people, fn ($p) => $p['age_group'] === 'adult')),
                     'children' => count(array_filter($people, fn ($p) => $p['age_group'] === 'child')),
-                    'veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'veg')),
-                    'non_veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'non_veg')),
                     'donation' => self::donationAmount($event, $data),
-                    'people' => $people,
-                    // Schedule: the days they come (each with room for them); null: every day.
-                    'days' => $this->schedule->chosenDays($event, $data['days'] ?? null, $event->isOnline() ? 0 : $coming, $existing, $admin),
                     'note' => isset($data['note']) ? mb_substr(trim((string) $data['note']), 0, 500) : null,
                     'source' => $admin ? 'admin' : 'self',
                     'terms_accepted_at' => $admin ? null : now(),
@@ -295,6 +298,7 @@ class EventPaidRegistrar
                 $registration = $existing
                     ? tap($existing)->update($values)
                     : EventRegistration::create($values + ['event_id' => $event->id, 'user_id' => $userId]);
+                $registration->saveDays($days);
 
                 $items = $this->items($event, $registration, $people, $admin, $userId, self::donationAmount($event, $data), $mode);
                 // Seating: the seats chosen (else the best left, in each one's ticket's zone).
@@ -315,9 +319,10 @@ class EventPaidRegistrar
                     'code' => $data['code'] ?? null,
                 ]);
 
+                // Each person with their ticket's name (and seat).
+                $registration->savePeople(self::kept($people));
+                $registration->saveMeals(EventMeals::countOf($people));
                 $registration->update([
-                    // Each person with their ticket's name (and seat).
-                    'people' => self::kept($people),
                     'order_id' => $order->id,
                     'status' => self::statusFor($order->status) ?? EventRegistration::STATUS_AWAITING_PAYMENT,
                     // Nothing to pay (a free pass): no time to pay either.
@@ -338,6 +343,12 @@ class EventPaidRegistrar
             throw $e;
         }
 
+        if (! $admin) {
+            PersonGender::saveFrom($user, $data);
+        }
+        // What they have to pay (its order was made in the transaction above).
+        $total = $registration->order()->value('total');
+        EventActivity::registered($registration, $event, $by, $total === null ? null : (float) $total, $admin);
         static::logInfo('Paid registration', ['event' => $event->uid, 'registration' => $registration->uid, 'people' => count($people), 'admin' => $admin]);
         // The email: payment due, or confirmed when there's nothing to pay (notifications module, if installed).
         EventNotifications::registered($registration->fresh(['order', 'event.organisation', 'user']));
@@ -354,7 +365,7 @@ class EventPaidRegistrar
         // and while the time to book runs.
         return $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT
             && $order && EventBooking::open($order)
-            && ! ($registration->pay_by !== null && $registration->pay_by->isPast())
+            && ! ($registration->pay_by !== null && $registration->pay_by->lt(Deploying::clock()))
             // Full is fine: they may remove people (adding someone checks the places).
             && $registration->event && ! $registration->event->registrationClosedReason(ignoreFull: true);
     }
@@ -365,7 +376,7 @@ class EventPaidRegistrar
         $order = $registration->order;
 
         return match (true) {
-            $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT && $registration->pay_by?->isPast() => EventBooking::TIME_UP_NOTE,
+            $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT && $registration->pay_by?->lt(Deploying::clock()) => EventBooking::TIME_UP_NOTE,
             $order && ! $order->isPaid() && ! EventBooking::open($order) => EventBooking::closedReason('changed'),
             $order && $order->isPaid() => 'This registration is paid, so it can no longer be changed. Please contact the organisers.',
             default => 'This registration can no longer be changed.',
@@ -396,7 +407,8 @@ class EventPaidRegistrar
         $this->refuseWhileWaiting($event, $user, $data['code'] ?? null);
         $mode = $event->attendModeFor($data['attend_mode'] ?? null);
         $people = $this->people($event, $data, false, $mode);
-        $before = array_values((array) $registration->people);
+        $before = $registration->peopleList();
+        $daysBefore = $registration->dayIds();
         $previousTotal = (float) $registration->order?->total;
 
         try {
@@ -415,11 +427,11 @@ class EventPaidRegistrar
 
                 // Schedule: the days they come, as chosen now (not on the form: as before).
                 // Not sent: the days as before (none: every day), still checked for those coming now.
-                $days = $registration->days;
+                $days = $registration->dayIds();
                 if (array_key_exists('days', $data)) {
                     $days = $this->schedule->chosenDays($event, $data['days'], $event->isOnline() ? 0 : $coming, $registration);
                 } elseif ($this->schedule->asksDays($event)) {
-                    $kept = $event->days()->when($registration->days, fn ($q) => $q->whereIn('id', (array) $registration->days))->pluck('uid')->all();
+                    $kept = $event->days()->when($days, fn ($q) => $q->whereIn('id', $days))->pluck('uid')->all();
                     $this->schedule->chosenDays($event, $kept, $event->isOnline() ? 0 : $coming, $registration);
                 }
 
@@ -448,23 +460,16 @@ class EventPaidRegistrar
                     'guests' => count($people) - 1,
                     'adults' => count(array_filter($people, fn ($p) => $p['age_group'] === 'adult')),
                     'children' => count(array_filter($people, fn ($p) => $p['age_group'] === 'child')),
-                    'veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'veg')),
-                    'non_veg' => count(array_filter($people, fn ($p) => $p['meal'] === 'non_veg')),
                     'donation' => self::donationAmount($event, $data),
-                    'people' => self::kept($people),
-                    'days' => $days,
                     'status' => self::statusFor($order->status) ?? EventRegistration::STATUS_AWAITING_PAYMENT,
-                    'edit_history' => [...(array) $registration->edit_history, [
-                        'at' => now()->toIso8601String(),
-                        'by' => $userId,
-                        'by_name' => $registration->user?->name,
-                        'admin' => false,
-                        'changes' => array_values(array_filter([
-                            self::peopleChange($before, $people),
-                            'Total: ₹'.number_format((float) $registration->order->total, 2).' → ₹'.number_format((float) $order->total, 2),
-                        ])),
-                    ]],
                 ]);
+                $registration->savePeople(self::kept($people));
+                $registration->saveMeals(EventMeals::countOf($people));
+                $registration->saveDays($days);
+                $registration->recordEdit([
+                    self::peopleChange($before, $people),
+                    'Total: ₹'.number_format((float) $registration->order->total, 2).' → ₹'.number_format((float) $order->total, 2),
+                ], $userId, $registration->user?->name, false);
             });
         } catch (OrderException $e) {
             self::codeRefused($event, $user, $data['code'] ?? null, $e);
@@ -479,6 +484,11 @@ class EventPaidRegistrar
 
         // The new total by email (the first email's amount is out of date); confirmed when nothing is left to pay.
         $fresh = $registration->fresh(['order', 'event.organisation', 'user']);
+        EventActivity::registrationChanged($registration, $event, array_filter([
+            'people' => [count($before), count($people)],
+            'total' => [$previousTotal, (float) $fresh?->order?->total],
+            'days' => [$daysBefore ?? 'Every day', $registration->dayIds() ?? 'Every day'],
+        ], fn (array $change) => $change[0] !== $change[1]), EventActivity::personFields($before, $people), $userId);
         $changes = self::peopleChange($before, $people);
         EventNotifications::updated($fresh, $changes === 'Changed the registration' ? 'details of the people in it' : $changes, $previousTotal);
 
@@ -522,31 +532,45 @@ class EventPaidRegistrar
         if (! $admin && $order && ! $order->isPaid() && ! EventBooking::open($order)) {
             throw new \DomainException(EventBooking::closedReason('cancelled'));
         }
-        $cancelled = DB::transaction(function () use ($registration, $order, $by, $reason) {
-            // A free order stays paid (nothing to give back); an unpaid one is cancelled.
-            if ($order && ! $order->isPaid() && $order->status !== Order::STATUS_CANCELLED) {
-                if ($reason !== EventBooking::NOT_PAID_IN_TIME) {
-                    $this->orders->cancel($order, $reason ?? 'Registration cancelled', $by);
-                } elseif (! $this->orders->expire($order, $reason, $by)) {
-                    return false;
+        $wasActive = $registration->isActive();
+        // Its order's change comes back to syncFromOrder(): not a second entry.
+        self::$cancelling = (int) $registration->id;
+        try {
+            $cancelled = DB::transaction(function () use ($registration, $order, $by, $reason) {
+                // A free order stays paid (nothing to give back); an unpaid one is cancelled.
+                if ($order && ! $order->isPaid() && $order->status !== Order::STATUS_CANCELLED) {
+                    if ($reason !== EventBooking::NOT_PAID_IN_TIME) {
+                        $this->orders->cancel($order, $reason ?? 'Registration cancelled', $by);
+                    } elseif (! $this->orders->expire($order, $reason, $by)) {
+                        return false;
+                    }
+                } elseif ($order?->isComplimentary()) {
+                    // A free pass goes back, for someone else.
+                    $this->codes->release($order);
                 }
-            } elseif ($order?->isComplimentary()) {
-                // A free pass goes back, for someone else.
-                $this->codes->release($order);
-            }
-            $registration->update([
-                'status' => EventRegistration::STATUS_CANCELLED,
-                'cancel_reason' => $reason !== null ? mb_substr($reason, 0, 120) : null,
-                'pay_by' => null,
-            ]);
+                $registration->update([
+                    'status' => EventRegistration::STATUS_CANCELLED,
+                    'cancel_reason' => $reason !== null ? mb_substr($reason, 0, 120) : null,
+                    'pay_by' => null,
+                ]);
 
-            return true;
-        });
+                return true;
+            });
+        } finally {
+            self::$cancelling = null;
+        }
         if (! $cancelled) {
             return false;
         }
+        $late = $reason === EventBooking::NOT_PAID_IN_TIME;
+        if ($wasActive) {
+            EventActivity::cancelled($registration, $registration->event, $late ? EventActivity::BY_TIME : ($admin ? EventActivity::BY_ORGANISER : EventActivity::BY_PERSON), $by);
+            if (! $late) { // EventBooking writes that line
+                static::logInfo('Registration cancelled', ['event' => $registration->event?->uid, 'registration' => $registration->uid, 'by' => $by]);
+            }
+        }
         // Their email: time's up (not paid in time), or cancelled as they asked (not when an admin did).
-        if ($reason === EventBooking::NOT_PAID_IN_TIME) {
+        if ($late) {
             EventNotifications::timeUp($registration);
         } elseif (! $admin) {
             EventNotifications::cancelled($registration);
@@ -554,6 +578,9 @@ class EventPaidRegistrar
 
         return true;
     }
+
+    /** The registration being cancelled now, by cancel(). */
+    private static ?int $cancelling = null;
 
     /** The order's status changed (commerce OrderStatusChanged): the registration follows it. */
     public static function syncFromOrder(Order $order): void
@@ -564,6 +591,7 @@ class EventPaidRegistrar
         $status = self::statusFor($order->status);
         $registration = EventRegistration::query()->whereKey($order->ref_id)->first();
         if ($status && $registration && $registration->status !== $status) {
+            $before = $registration->status;
             $values = ['status' => $status];
             // The organisers turned the payment down: a new time to pay (where there's a clock).
             if ($status === EventRegistration::STATUS_AWAITING_PAYMENT && $registration->status === EventRegistration::STATUS_UNDER_REVIEW) {
@@ -573,6 +601,12 @@ class EventPaidRegistrar
                 $values['pay_by'] = null;
             }
             $registration->update($values);
+            if (self::$cancelling !== (int) $registration->id) {
+                if ($status === EventRegistration::STATUS_CANCELLED) {
+                    EventActivity::cancelled($registration, $registration->event, EventActivity::BY_ORDER);
+                }
+                static::logInfo('Registration follows its order', ['registration' => $registration->uid, 'order' => $order->uid, 'from' => $before, 'to' => $status, 'by' => auth()->id()]);
+            }
             // Paid and joining online: their link by email.
             if ($status === EventRegistration::STATUS_REGISTERED) {
                 EventNotifications::joinOnline($registration);
@@ -642,7 +676,7 @@ class EventPaidRegistrar
     {
         $userId = $user ? (int) $user->getAuthIdentifier() : null;
         $sellsMembership = EventProducts::sellsMembership($event);
-        $people = [['who' => trim((string) ($data['name'] ?? '')) ?: 'You', 'age_group' => 'adult', 'member' => $sellsMembership, 'email' => $data['email'] ?? null]];
+        $people = [['who' => trim((string) ($data['name'] ?? '')) ?: 'You', 'age_group' => 'adult', 'member' => $sellsMembership, 'email' => $data['email'] ?? null, 'meal' => $data['meal'] ?? null]];
         foreach (array_values(array_filter((array) ($data['guests'] ?? []), 'is_array')) as $i => $guest) {
             $age = ($guest['age_group'] ?? 'adult') === 'child' ? 'child' : 'adult';
             $people[] = [
@@ -651,6 +685,7 @@ class EventPaidRegistrar
                 'member' => $sellsMembership && $age === 'adult' && filter_var($guest['member'] ?? false, FILTER_VALIDATE_BOOLEAN),
                 'email' => $guest['email'] ?? null,
                 'mode' => $event->attendModeFor($guest['attend_mode'] ?? null),
+                'meal' => $guest['meal'] ?? null,
             ];
         }
         // How the registrant attends (each guest says their own).
@@ -663,15 +698,25 @@ class EventPaidRegistrar
         } catch (\DomainException) {
             $seats = [];
         }
+        try {
+            $mealProduct = EventMeals::product($event);
+        } catch (\DomainException) {
+            $mealProduct = null; // said when they register
+        }
         foreach ($people as $index => $person) {
             $email = ($e = mb_strtolower(trim((string) $person['email']))) !== '' ? $e : null;
             try {
                 $ticket = EventProducts::choose($event, $person['age_group'], $person['member'], null, false,
                     fn (int $membershipId) => $this->hasMembership($membershipId, $index === 0 ? $userId : null, $email), $person['who'], $person['mode'], $seats[$index] ?? null);
-                $lines[] = ['who' => $person['who'], 'ticket' => $ticket['name'], 'price' => $ticket['product']->priceNow(), 'discount' => 0.0];
+                $lines[$index] = ['who' => $person['who'], 'ticket' => $ticket['name'], 'price' => $ticket['product']->priceNow(), 'discount' => 0.0];
                 $items[] = ['product' => $ticket['product'], 'meta' => ['person' => $index]];
             } catch (\DomainException) {
-                $lines[] = ['who' => $person['who'], 'ticket' => null, 'price' => null, 'discount' => 0.0];
+                $lines[$index] = ['who' => $person['who'], 'ticket' => null, 'price' => null, 'discount' => 0.0];
+            }
+            $answer = EventMeals::answer($event, $person['meal'], $person['mode'] === EventRegistration::ATTEND_IN_PERSON);
+            if ($mealProduct && $answer) {
+                $lines["meal-{$index}"] = ['who' => $person['who'], 'ticket' => 'Meal ('.EventRegistration::mealLabel($answer).')', 'price' => $mealProduct->priceNow(), 'discount' => 0.0];
+                $items[] = ['product' => $mealProduct, 'meta' => ['person' => "meal-{$index}"]];
             }
         }
         // As the order will price it: early bird while it lasts, and a code (or why it can't be used).
@@ -684,6 +729,8 @@ class EventPaidRegistrar
         }
         $discount = round(array_sum(array_column($lines, 'discount')), 2);
         $donation = EventProducts::donationOffered($event) ? self::donationAmount($event, $data) : 0.0;
+
+        $lines = array_values($lines);
 
         return [
             'lines' => $lines,
@@ -839,13 +886,13 @@ class EventPaidRegistrar
                 'email' => ($e = trim((string) ($p['email'] ?? ''))) !== '' ? mb_strtolower($e) : null,
                 // With its country code: "+91 98000 00001".
                 // With its country code, tidied: "+91 98000 00001".
-                'phone' => $phone !== '' ? (Phone::format($p['phone_code'] ?? '+91', $phone) ?? trim(($p['phone_code'] ?? '+91').' '.$phone)) : null,
+                'phone' => $phone !== '' ? (Phone::format($p['phone_code'] ?? Phone::defaultCode(), $phone) ?? trim(($p['phone_code'] ?? Phone::defaultCode()).' '.$phone)) : null,
                 'gender' => (string) $p['gender'],
-                'meal' => $inPerson ? (string) ($p['meal'] ?? '') : null,
+                'meal' => EventMeals::answer($event, $p['meal'] ?? null, $inPerson),
                 'attend_mode' => $way,
                 'age_group' => ($p['age_group'] ?? 'adult') === 'child' ? 'child' : 'adult',
                 // A guest's relation to the person registering.
-                'relation' => $role === 'guest' && isset(EventRegistration::RELATIONS[$p['relation'] ?? '']) ? (string) $p['relation'] : null,
+                'relation' => $role === 'guest' && isset(EventRegistration::relations()[$p['relation'] ?? '']) ? (string) $p['relation'] : null,
                 'member' => $member,
                 'member_details' => $kept,
                 // What they entered (e.g. school_level, school_year), to show again when the details are corrected.
@@ -883,6 +930,8 @@ class EventPaidRegistrar
     {
         $items = [];
         $seen = [];
+        // A paid meal: a line of its own next to the person's ticket.
+        $meal = EventMeals::product($event);
         foreach ($people as $index => &$person) {
             // By age, and with membership for a member (unless they already have it); or the one they chose.
             $ticket = EventProducts::choose(
@@ -917,10 +966,10 @@ class EventPaidRegistrar
             }
             $items[] = ['product' => (int) $ticket['product']->id, 'meta' => array_filter([
                 'person' => $person['name'],
-                'gender' => EventRegistration::GENDERS[$person['gender']] ?? $person['gender'],
-                'meal' => $person['meal'] ? (EventRegistration::MEALS[$person['meal']] ?? $person['meal']) : null,
+                'gender' => EventRegistration::genderLabel($person['gender']) ?: null,
+                'meal' => EventRegistration::mealLabel($person['meal']) ?: null,
                 'attend' => $event->isHybrid() ? EventRegistration::ATTEND_MODES[$person['attend_mode'] ?? $mode] ?? null : null,
-                'relation' => EventRegistration::RELATIONS[$person['relation'] ?? ''] ?? null,
+                'relation' => EventRegistration::relationLabel($person['relation'] ?? null) ?: null,
                 'age_group' => $person['age_group'],
                 'ticket' => $ticket['name'],
                 'role' => $person['role'],
@@ -932,6 +981,20 @@ class EventPaidRegistrar
                 // For the membership module (e.g. the school they completed).
                 'member_details' => $membershipId && $person['member_details'] !== [] ? $person['member_details'] : null,
             ], fn ($v) => $v !== null && $v !== '')];
+            unset($person['meal_price']);
+            if ($meal && $person['meal']) {
+                // What they pay for it, kept with them: it can't be dropped or added once paid.
+                $person['meal_price'] = (float) $meal->priceNow();
+                $items[] = ['product' => (int) $meal->id, 'meta' => array_filter([
+                    'what' => EventMeals::LINE,
+                    'person' => $person['name'],
+                    'meal' => EventRegistration::mealLabel($person['meal']),
+                    'role' => $person['role'],
+                    'user_id' => $index === 0 ? $userId : null,
+                    'event' => $event->uid,
+                    'registration' => $registration->uid,
+                ], fn ($v) => $v !== null && $v !== '')];
+            }
         }
         unset($person);
 
@@ -957,7 +1020,7 @@ class EventPaidRegistrar
             ->where('product_id', $membershipProductId)
             ->whereHas('order', fn ($q) => $q->whereIn('status', [Order::STATUS_PAID, Order::STATUS_UNDER_REVIEW]))
             ->with('order:id,user_id,status')
-            ->get(['id', 'order_id', 'meta'])
+            ->get(['id', 'order_id'])
             ->contains(function (OrderLine $line) use ($userId, $email) {
                 $meta = (array) $line->meta;
 

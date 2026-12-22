@@ -341,4 +341,50 @@ class EventBookingTimeTest extends TestCase
         $this->assertStringContainsString('gone on to pay', (string) $refused->json('message'));
         $this->assertSame(EventRegistration::STATUS_AWAITING_PAYMENT, $registration->fresh()->status);
     }
+
+    public function test_the_clock_stands_still_while_a_new_version_goes_live(): void
+    {
+        $this->freezeSecond();
+        $this->minutes(20);
+        $event = $this->plainEvent(['capacity' => 5]);
+        $this->register($this->makeUser(), $event, $this->people(0));
+        $registration = \Iquesters\Event\Models\EventRegistration::query()->sole();
+
+        try {
+            \Iquesters\Foundation\Support\Deploying::pause();
+            $this->travel(30)->minutes();
+            $this->artisan('event:expire-bookings')->assertSuccessful();
+            $this->assertSame('awaiting_payment', $registration->fresh()->status);
+
+            \Iquesters\Foundation\Support\Deploying::resume();
+            $this->assertSame(20, (int) round(now()->diffInMinutes($registration->fresh()->pay_by)));
+            $this->assertTrue($registration->fresh()->pay_by->eq($registration->fresh()->order->pay_by));
+
+            $this->travel(21)->minutes();
+            $this->artisan('event:expire-bookings')->assertSuccessful();
+            $this->assertSame('cancelled', $registration->fresh()->status);
+        } finally {
+            @unlink(storage_path('app/deploying'));
+        }
+    }
+
+    public function test_seats_held_while_registering_keep_their_time_when_a_new_version_goes_live(): void
+    {
+        $this->freezeSecond();
+        $this->minutes(20);
+        [$event, $zone] = $this->seatedEvent();
+        $buyer = $this->makeUser();
+        $this->hold($buyer, $event, ["{$zone}/A/1"]);
+        $this->travel(5)->minutes();
+
+        try {
+            \Iquesters\Foundation\Support\Deploying::pause();
+            $this->travel(60)->minutes();
+            $this->assertSame(1, \Iquesters\Event\Models\EventPlace::query()->taken()->count());
+            \Iquesters\Foundation\Support\Deploying::resume();
+            $this->assertSame(15, (int) round(now()->diffInMinutes(\Iquesters\Event\Models\EventPlace::query()->sole()->held_until)));
+        } finally {
+            @unlink(storage_path('app/deploying'));
+        }
+    }
 }

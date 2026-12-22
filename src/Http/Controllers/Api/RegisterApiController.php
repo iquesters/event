@@ -14,9 +14,9 @@ use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Support\EventAccess;
 use Iquesters\Event\Support\EventBooking;
 use Iquesters\Event\Support\EventForms;
+use Iquesters\Event\Support\EventMeals;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventRegistrar;
-use Iquesters\Event\Support\EventWords;
 use Iquesters\Event\Support\PassesLeft;
 use Iquesters\Foundation\System\Http\ApiResponse;
 
@@ -48,7 +48,7 @@ class RegisterApiController extends Controller
 
         $registration = $this->registrar->registrationOf($user, $event);
         // In the app's own word for a ticket (setting ticket_word, e.g. "Pass"), as the website's forms.
-        $form = EventWords::form($event->is_paid ? EventForms::paidRegistration($event, false) : EventForms::registration($event));
+        $form = EventForms::served($event->is_paid ? EventForms::paidRegistration($event, false) : EventForms::registration($event));
         $passes = PassesLeft::of($event, (int) $user->getAuthIdentifier());
         $closed = $passes['sold_out'] ? 'Sold out.' : $event->registrationClosedReason();
 
@@ -114,6 +114,8 @@ class RegisterApiController extends Controller
                     // Schedule: the days they come (when the event asks).
                     'days' => ['nullable', 'array'],
                     'days.*' => ['nullable', 'string', 'max:40'],
+                    // Food: how many of each (when the event has it).
+                    ...EventMeals::countRules(),
                     // Seating: the seats chosen (one for each person), else the best left.
                     'seats' => ['nullable', 'array', 'max:'.(EventRegistration::MAX_GUESTS + 1)],
                     'seats.*' => ['nullable', 'string', 'max:80'],
@@ -121,7 +123,7 @@ class RegisterApiController extends Controller
                 if ($validator->fails()) {
                     return ApiResponse::validationError($validator->errors()->toArray(), $validator->errors()->first());
                 }
-                $registration = $this->registrar->register($user, $event, (int) ($request->input('guests') ?? 0), $request->input('note'), $request->input('days'), $request->input('seats'));
+                $registration = $this->registrar->register($user, $event, (int) ($request->input('guests') ?? 0), $request->input('note'), $request->input('days'), $request->input('seats'), $validator->validated());
                 $message = "You're registered.";
             }
         } catch (OrderException $e) {

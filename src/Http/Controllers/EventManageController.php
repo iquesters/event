@@ -11,7 +11,11 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use Iquesters\Commerce\Models\Order;
+use Iquesters\Commerce\Models\Product;
+use Iquesters\Commerce\Services\OrderService;
 use Iquesters\Commerce\Support\EarlyBird;
 use Iquesters\Commerce\Support\OrderException;
 use Iquesters\Commerce\Support\PricePhase;
@@ -24,17 +28,20 @@ use Iquesters\Event\Models\EventVenueZone;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventVenues;
 use Iquesters\Event\Support\EventAccess;
+use Iquesters\Event\Support\EventActivity;
 use Iquesters\Event\Support\EventFeatures;
 use Iquesters\Event\Support\EventForms;
-use Iquesters\Event\Support\EventTables;
-use Iquesters\Event\Support\EventRegistrationEditor;
+use Iquesters\Event\Support\EventMeals;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventProducts;
-use Iquesters\Commerce\Models\Product;
-use Illuminate\Validation\ValidationException;
-use Iquesters\Event\Support\FeedbackPresets;
+use Iquesters\Event\Support\EventRegistrationEditor;
+use Iquesters\Event\Support\EventTables;
 use Iquesters\Event\Support\EventWords;
+use Iquesters\Event\Support\FeedbackPresets;
+use Iquesters\Foundation\Activity\ActivityLog;
 use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\Foundation\Support\LocalTime;
+use Iquesters\Foundation\Support\UserModel;
 use Iquesters\Foundation\System\Http\ApiResponse;
 use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\Organisation\Models\Organisation;
@@ -134,9 +141,10 @@ class EventManageController extends Controller
         [$data, $paid] = $this->splitPaid($validated, null);
         $data['features'] = EventFeatures::fromInput($request->input('features', []));
         [$data['venue_id'], $data['venue_arrangement'], $validated['tickets']] = $this->seating($data, $validated['tickets'] ?? [], null);
-        $event = Event::create($data + ['paid_settings' => $paid, 'created_by' => $request->user()->id, 'updated_by' => $request->user()->id]);
+        $event = Event::create($this->columns($data) + $paid + ['created_by' => $request->user()->id, 'updated_by' => $request->user()->id]);
         $this->saveCover($event, $request);
         $this->afterSave($event, (int) $request->user()->id, $validated['tickets'] ?? []);
+        EventActivity::eventCreated($event, (int) $request->user()->id);
         static::logInfo('Event created', ['event' => $event->uid, 'user_id' => $request->user()->id]);
 
         return response()->json(['success' => true, 'message' => $event->status === Event::STATUS_PUBLISHED ? 'Event published.' : 'Event saved.', 'data' => $this->row($event)], 201);
@@ -149,9 +157,18 @@ class EventManageController extends Controller
         [$data, $paid] = $this->splitPaid($validated, $event);
         $data['features'] = EventFeatures::fromInput($request->input('features', []), $event);
         [$data['venue_id'], $data['venue_arrangement'], $validated['tickets']] = $this->seating($data, $validated['tickets'] ?? [], $event);
-        $event->update($data + ['paid_settings' => $paid, 'updated_by' => $request->user()->id]);
+        // As it was, for the activity log (its tickets read now, before they are saved).
+        $old = clone $event;
+        EventProducts::ticketRows($old);
+        $event->update($this->columns($data) + $paid + ['updated_by' => $request->user()->id]);
+        $changed = array_keys($event->getChanges());
         $this->saveCover($event, $request);
         $this->afterSave($event, (int) $request->user()->id, $validated['tickets'] ?? []);
+        if ($event->cover_image !== $old->cover_image) {
+            $changed[] = 'cover_image';
+        }
+        EventActivity::eventChanged($event, $old, $changed, (int) $request->user()->id);
+        static::logInfo('Event changed', ['event' => $event->uid, 'fields' => $changed, 'by' => $request->user()->id]);
 
         return response()->json(['success' => true, 'message' => 'Event saved.', 'data' => $this->row($event->fresh('organisation'))]);
     }
@@ -178,22 +195,19 @@ class EventManageController extends Controller
     public function attendees(Request $request, string $uid): View
     {
         $event = $this->find($request, $uid);
-        // The add-attendee form follows what's on sale now.
-        if ($event->is_paid) {
-            EventForms::syncPaid($event->loadMissing('organisation'));
-        }
-        $registrations = $event->registrations()->with(['user:id,name,email', 'order:id,uid,reference,total,discount_total,discount_code,currency,status,payment_started_at'])->orderBy('created_at')->get();
+        $registrations = $event->registrations()->with(['mealCounts', 'user:id,name,email', 'order:id,uid,reference,total,discount_total,discount_code,currency,status,payment_started_at'])->orderBy('created_at')->get();
         $active = $registrations->filter->isActive();
         $confirmed = $registrations->where('status', EventRegistration::STATUS_REGISTERED);
         $count = fn ($rows, string $field) => $event->is_paid ? (int) $rows->sum($field) : null;
+        $meals = EventMeals::shown($event) || $confirmed->contains(fn ($r) => EventMeals::shown($event, $r));
         $totals = [
             'registrations' => $active->count(),
             'people' => $active->count() + (int) $active->sum('guests'),
             'confirmed_people' => $confirmed->count() + (int) $confirmed->sum('guests'),
             'adults' => $count($confirmed, 'adults'),
             'children' => $count($confirmed, 'children'),
-            'veg' => $count($confirmed, 'veg'),
-            'non_veg' => $count($confirmed, 'non_veg'),
+            // How many of each kind of meal: [key => count].
+            'meals' => $meals ? EventMeals::totals($confirmed) : null,
             'paid' => $event->is_paid ? (float) $confirmed->sum(fn ($r) => (float) $r->order?->total) : null,
             // In person and online: how many of the confirmed people come each way.
             'online_people' => $event->isHybrid() ? (int) $confirmed->sum(fn ($r) => $r->setRelation('event', $event)->onlineCount()) : null,
@@ -255,8 +269,8 @@ class EventManageController extends Controller
         $total = (clone $query)->count();
 
         // A column header sorts by what the column shows (the real value, not its label).
-        $users = (new (\Iquesters\Foundation\Support\UserModel::name()))->getTable();
-        $order = fn (string $column) => \Iquesters\Commerce\Models\Order::query()->select($column)->whereColumn('orders.id', 'event_registrations.order_id');
+        $users = (new (UserModel::name()))->getTable();
+        $order = fn (string $column) => Order::query()->select($column)->whereColumn('orders.id', 'event_registrations.order_id');
         $sorts = [
             'name' => DB::raw("coalesce(nullif(event_registrations.name, ''), (select {$users}.name from {$users} where {$users}.id = event_registrations.user_id))"),
             'reference' => $order('reference'),
@@ -278,7 +292,7 @@ class EventManageController extends Controller
             // Active first (waiting for payment, being checked, confirmed), then cancelled; newest first.
             $query->orderByRaw('case when event_registrations.status = ? then 1 else 0 end', [EventRegistration::STATUS_CANCELLED])->latest('event_registrations.id');
         }
-        $rows = $query->skip($offset)->take($length)->get()->map(fn (EventRegistration $r) => $this->attendeeRow($event, $r))->all();
+        $rows = $query->with(['dayChoices', 'mealCounts'])->skip($offset)->take($length)->get()->map(fn (EventRegistration $r) => $this->attendeeRow($event, $r))->all();
 
         return ApiResponse::success($rows, 'OK', 200, ['pagination' => ['total' => $total, 'offset' => $offset, 'length' => $length]]);
     }
@@ -326,12 +340,12 @@ class EventManageController extends Controller
             'reference' => $order?->reference,
             'people' => $people,
             'people_label' => $people.' '.($people === 1 ? 'person' : 'people').($r->children ? ' ('.$r->children.' '.($r->children === 1 ? 'child' : 'children').')' : ''),
-            // Meals only when someone comes in person.
-            'meals' => $event->is_paid && $r->setRelation('event', $event)->onlineCount() < $people ? $r->veg.' veg · '.$r->non_veg.' non-veg' : null,
+            // Meals only when someone comes in person, and the event has food.
+            'meals' => EventMeals::shown($event, $r) && $r->setRelation('event', $event)->onlineCount() < $people ? EventMeals::countsInWords($r->meals()) : null,
             // In person and online: "In person", "Online" or "2 in person · 1 online".
             'attend_label' => $r->attendLabel(),
             // The days they chose, when the event asks ("Day 1, Day 3"); none: every day.
-            'days_label' => is_array($r->days) ? (implode(', ', app(EventSchedule::class)->chosenLabels($r)) ?: null) : null,
+            'days_label' => $r->dayIds() !== null ? (implode(', ', app(EventSchedule::class)->chosenLabels($r)) ?: null) : null,
             'total_label' => $order ? $money($order->total) : null,
             'donation_label' => (float) $r->donation > 0 ? 'Donation '.$money($r->donation) : null,
             // A free pass, or money off.
@@ -340,10 +354,10 @@ class EventManageController extends Controller
             'status_label' => $r->statusLabel(),
             'status_tone' => self::STATUS_TONES[$r->status] ?? 'secondary',
             'added_by_admin' => $r->source === 'admin' ? 'Added by admin' : null,
-            'registered_at' => (\Iquesters\Foundation\Support\LocalTime::show($r->created_at, 'shorttime') ?: null),
+            'registered_at' => (LocalTime::show($r->created_at, 'shorttime') ?: null),
             'can_cancel' => $r->isActive() && ! ($order?->isPaid() && (float) $order->total > 0) ? '1' : '0',
             // Gone on to pay but no payment details sent: an admin may unlock it for changes.
-            'can_unlock' => $r->isActive() && $order && $order->status === \Iquesters\Commerce\Models\Order::STATUS_AWAITING_PAYMENT && $order->paymentStarted() ? '1' : '0',
+            'can_unlock' => $r->isActive() && $order && $order->status === Order::STATUS_AWAITING_PAYMENT && $order->paymentStarted() ? '1' : '0',
         ];
     }
 
@@ -356,11 +370,11 @@ class EventManageController extends Controller
             'event' => $event,
             'registration' => $registration,
             'editFormId' => EventRegistrationEditor::mayEdit($request->user(), $registration, true) ? EventRegistrationEditor::adminSlug($event) : null,
-            'editFormData' => is_array($registration->people) ? EventRegistrationEditor::formData($registration) : null,
+            'editFormData' => $registration->hasPeople() ? EventRegistrationEditor::formData($registration) : null,
             'canCancel' => $registration->isActive() && ! ($registration->order?->isPaid() && (float) $registration->order->total > 0),
             // Gone on to pay, no payment details sent: an admin can let them change it again.
             'unlockFormId' => $registration->isActive() && $registration->order && ! $registration->order->isChangeable()
-                && $registration->order->status === \Iquesters\Commerce\Models\Order::STATUS_AWAITING_PAYMENT ? EventForms::UNLOCK_REGISTRATION : null,
+                && $registration->order->status === Order::STATUS_AWAITING_PAYMENT ? EventForms::UNLOCK_REGISTRATION : null,
             'payUrl' => $registration->order && ! $registration->order->isPaid() && Route::has('payment.pay')
                 ? route('payment.pay', $registration->order->uid) : null,
         ]);
@@ -391,14 +405,13 @@ class EventManageController extends Controller
             return response()->json(['success' => false, 'message' => 'This registration has no order to unlock.'], 422);
         }
         try {
-            app(\Iquesters\Commerce\Services\OrderService::class)->unlockPayment($registration->order, (int) $request->user()->id);
-        } catch (\Iquesters\Commerce\Support\OrderException $e) {
+            app(OrderService::class)->unlockPayment($registration->order, (int) $request->user()->id);
+        } catch (OrderException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
-        $registration->update(['edit_history' => [...(array) $registration->edit_history, [
-            'at' => now()->toIso8601String(), 'by' => $request->user()->id, 'by_name' => $request->user()->name, 'admin' => true,
-            'changes' => ['Unlocked: the registrant can change who comes again before paying.'],
-        ]]]);
+        $registration->recordEdit(['Unlocked: the registrant can change who comes again before paying.'], (int) $request->user()->id, $request->user()->name, true);
+        ActivityLog::record('event.registration_unlocked', $registration, ['event' => $registration->event->uid], (int) $registration->event->organisation_id);
+        static::logInfo('Registration unlocked', ['event' => $registration->event->uid, 'registration' => $registration->uid, 'by' => $request->user()->id]);
         $message = 'Unlocked: '.$registration->displayName().' can change the registration again before paying.';
         session()->flash('success', $message);
         // Back where the admin was: the Attendees list (side panel) or the registration's page.
@@ -413,9 +426,16 @@ class EventManageController extends Controller
         $event = $this->find($request, $registration->event->uid);
 
         try {
-            $event->is_paid && $registration->order_id
-                ? $this->paid->cancel($registration, (int) $request->user()->id, 'Cancelled by an admin', true)
-                : $registration->update(['status' => EventRegistration::STATUS_CANCELLED]);
+            if ($event->is_paid && $registration->order_id) {
+                $this->paid->cancel($registration, (int) $request->user()->id, 'Cancelled by an admin', true);
+            } else {
+                $registration->update(['status' => EventRegistration::STATUS_CANCELLED]);
+                // Cancelled already: nothing happened.
+                if ($registration->wasChanged('status')) {
+                    EventActivity::cancelled($registration, $event, EventActivity::BY_ORGANISER, (int) $request->user()->id);
+                    static::logInfo('Registration cancelled', ['event' => $event->uid, 'registration' => $registration->uid, 'by' => $request->user()->id]);
+                }
+            }
         } catch (\DomainException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
@@ -429,19 +449,26 @@ class EventManageController extends Controller
     public function export(Request $request, string $uid): StreamedResponse
     {
         $event = $this->find($request, $uid);
-        $registrations = $event->registrations()->with(['user:id,name,email', 'order:id,reference,total,discount_code,status'])
+        $registrations = $event->registrations()->with(['user:id,name,email', 'order:id,reference,total,discount_code,status', 'persons.metas', 'dayChoices', 'mealCounts'])
             ->whereIn('status', EventRegistration::ACTIVE_STATUSES)->orderBy('created_at')->get();
 
         // Days and sessions: which days each one comes (when the event asks).
         $schedule = app(EventSchedule::class);
         $withDays = $schedule->asksDays($event);
-        $days = fn (EventRegistration $r) => is_array($r->days) ? implode(', ', $schedule->chosenLabels($r)) : 'Every day';
+        $days = fn (EventRegistration $r) => $r->dayIds() !== null ? implode(', ', $schedule->chosenLabels($r)) : 'Every day';
+
+        // Paid: one row per person; free: one per registration.
+        $rows = $event->is_paid ? (int) $registrations->sum(fn (EventRegistration $r) => $r->persons->count()) : $registrations->count();
+        ActivityLog::record('event.list_downloaded', $event, ['list' => 'Attendees', 'rows' => $rows, 'registrations' => $registrations->count()]);
+        static::logInfo('Attendee list downloaded', ['event' => $event->uid, 'rows' => $rows, 'by' => $request->user()->id]);
 
         return response()->streamDownload(function () use ($event, $registrations, $withDays, $days) {
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF"); // Excel opens it as UTF-8
             if (! $event->is_paid) {
-                fputcsv($out, array_merge(['Name', 'Email', 'Guests', 'Note', 'Status', 'Registered at'], $withDays ? ['Days'] : []), ',', '"', '');
+                $withMeals = $registrations->contains(fn ($r) => EventMeals::shown($event, $r));
+                $kinds = $withMeals ? array_map('strval', array_keys(EventMeals::totals($registrations))) : [];
+                fputcsv($out, array_merge(['Name', 'Email', 'Guests', 'Note', 'Status', 'Registered at'], array_map(fn ($kind) => 'Meals: '.EventRegistration::mealLabel($kind), $kinds), $withDays ? ['Days'] : []), ',', '"', '');
                 foreach ($registrations as $registration) {
                     fputcsv($out, array_merge([
                         $registration->displayName(),
@@ -449,8 +476,8 @@ class EventManageController extends Controller
                         $registration->guests,
                         $registration->note,
                         $registration->statusLabel(),
-                        \Iquesters\Foundation\Support\LocalTime::format($registration->created_at, 'Y-m-d H:i'),
-                    ], $withDays ? [$days($registration)] : []), ',', '"', '');
+                        LocalTime::format($registration->created_at, 'Y-m-d H:i'),
+                    ], array_map(fn ($kind) => $registration->meals()[$kind] ?? 0, $kinds), $withDays ? [$days($registration)] : []), ',', '"', '');
                 }
                 fclose($out);
 
@@ -460,25 +487,25 @@ class EventManageController extends Controller
             // Paid: one row per person (the caterer's and the desk's list).
             fputcsv($out, array_merge(['Reference', 'Status', 'Person', 'Registrant / guest', 'Relation', 'Attending', 'Gender', 'Age', EventWords::t('Ticket'), 'Meal', 'With membership', 'Email', 'Mobile', 'Registered by', 'Order total', 'Registered at', 'Code'], $withDays ? ['Days'] : []), ',', '"', '');
             foreach ($registrations as $registration) {
-                foreach ((array) $registration->people as $person) {
+                foreach ($registration->peopleList() as $person) {
                     fputcsv($out, array_merge([
                         $registration->order?->reference,
                         $registration->statusLabel(),
                         $person['name'] ?? '',
                         ($person['role'] ?? '') === 'registrant' ? 'Registrant' : 'Guest',
-                        EventRegistration::RELATIONS[$person['relation'] ?? ''] ?? '',
+                        EventRegistration::relationLabel($person['relation'] ?? null),
                         // Each person's own way.
                         $event->isHybrid() ? EventRegistration::ATTEND_MODES[$registration->setRelation('event', $event)->attendModeOf((array) $person)] : '',
-                        EventRegistration::GENDERS[$person['gender'] ?? ''] ?? '',
+                        EventRegistration::genderLabel($person['gender'] ?? null),
                         ($person['age_group'] ?? 'adult') === 'child' ? 'Child' : 'Adult',
                         $person['ticket'] ?? '',
-                        EventRegistration::MEALS[$person['meal'] ?? ''] ?? '',
+                        EventRegistration::mealLabel($person['meal'] ?? null),
                         ! empty($person['with_membership']) ? 'Yes' : '',
                         $person['email'] ?? '',
                         $person['phone'] ?? '',
                         $registration->displayName(),
                         $registration->order?->total,
-                        \Iquesters\Foundation\Support\LocalTime::format($registration->created_at, 'Y-m-d H:i'),
+                        LocalTime::format($registration->created_at, 'Y-m-d H:i'),
                         $registration->order?->discount_code,
                     ], $withDays ? [$days($registration)] : []), ',', '"', '');
                 }
@@ -503,25 +530,23 @@ class EventManageController extends Controller
 
     private function afterSave(Event $event, ?int $by = null, array $tickets = []): void
     {
-        // Schedule: its days follow its dates (before the forms, which ask which days people come).
+        // Schedule: its days follow its dates.
         app(EventSchedule::class)->syncDays($event);
-        // Paid: its tickets as commerce products, and its registration forms. Free: off sale.
+        // Paid: its tickets as commerce products. Free: off sale.
         if ($event->is_paid) {
-            $settings = (array) $event->paid_settings;
-            $settings['tickets'] = EventProducts::sync($event->fresh(), $tickets, $by);
-            $event->forceFill(['paid_settings' => $settings])->saveQuietly();
+            EventProducts::sync($event, $tickets, $by);
+            EventMeals::sync($event, $by);
             // Asks for a donation: the organisation needs a donation product (made once, then reused).
-            if (! empty($settings['ask_donation'])) {
+            if ($event->paid('ask_donation')) {
                 EventProducts::ensureDonation($event, $by);
             }
-            EventForms::syncPaid($event->fresh('organisation'));
-        } elseif (! empty(((array) $event->paid_settings)['tickets'])) {
+        } elseif ($event->tickets()->exists()) {
             EventProducts::stopSelling($event);
+            EventMeals::sync($event, $by);
         }
 
         if ($event->feedback_enabled) {
             FeedbackPresets::apply($event); // only when it has no questions yet
-            EventForms::syncFeedback($event);
         }
     }
 
@@ -537,7 +562,7 @@ class EventManageController extends Controller
             // Stored in UTC; the form shows them in the organiser's own time zone.
             'starts_at' => $event->inputTime('starts_at'),
             'ends_at' => $event->inputTime('ends_at'),
-            'when' => $event->starts_at ? $event->localStart()->format(\Iquesters\Foundation\Support\LocalTime::style('datetime')) : null,
+            'when' => $event->starts_at ? $event->localStart()->format(LocalTime::style('datetime')) : null,
             'location_type' => $event->location_type ?: Event::LOCATION_IN_PERSON,
             'theme' => $event->color(),
             'maps_url' => $event->maps_url,
@@ -566,7 +591,8 @@ class EventManageController extends Controller
             'child_age' => $event->paid('child_age'),
             'ask_donation' => (bool) $event->paid('ask_donation', false),
             'with_membership' => (bool) $event->paid('with_membership', false),
-            'tickets' => collect((array) $event->paid('tickets', []))->map(fn ($t) => [
+            ...EventMeals::settingsRow($event),
+            'tickets' => collect(EventProducts::ticketRows($event))->map(fn ($t) => [
                 'product_id' => $t['product_id'] ?? null,
                 'name' => $t['name'] ?? '',
                 'price' => $t['price'] ?? 0,
@@ -627,6 +653,7 @@ class EventManageController extends Controller
             'child_age' => ['nullable', 'integer', 'min:0', 'max:17'],
             'ask_donation' => ['nullable', 'boolean'],
             'with_membership' => ['nullable', 'boolean'],
+            ...EventMeals::settingsRules(),
             'tickets.*.admin_only' => ['nullable', 'boolean'],
             ...EarlyBird::rules('tickets.*.'),
             // Venue and seating: the saved venue, and the zone each ticket is for.
@@ -642,6 +669,8 @@ class EventManageController extends Controller
             'tickets.*.name.distinct' => EventWords::t('Two tickets have the same name.'),
             'tickets.*.price.required' => 'Enter the price (0 for free).',
             'capacity.required_if_accepted' => 'How many places?',
+            'meal_price.required_if' => 'Enter the price of a meal.',
+            'meal_price.min' => 'A meal costs ₹1 or more. If people pay nothing for it, choose "Food is included".',
             'venue.required_unless' => 'Where is it? Enter the venue (or choose Online).',
             'theme.regex' => 'Choose a colour.',
             'maps_url.url' => 'Paste the link from Google Maps (it starts with https://).',
@@ -678,10 +707,16 @@ class EventManageController extends Controller
         }
         // In person and online: the venue and the link both stay.
 
+        // Food people pay for needs an order: a free event gets a ticket at ₹0 to go with it.
+        if (($data['meal_mode'] ?? null) === EventMeals::PAID && $data['location_type'] !== Event::LOCATION_ONLINE && ! $data['is_paid']) {
+            $data['is_paid'] = true;
+            $data['tickets'] = [['name' => EventWords::t('Ticket'), 'price' => 0, 'for' => 'everyone']];
+        }
+
         // Times are typed in the organiser's own time zone and stored in UTC.
         foreach (['starts_at', 'ends_at', 'registration_closes_at'] as $field) {
             if (array_key_exists($field, $data)) {
-                $data[$field] = \Iquesters\Foundation\Support\LocalTime::fromInput($data[$field]);
+                $data[$field] = LocalTime::fromInput($data[$field]);
             }
         }
         $data['times_utc'] = true;
@@ -690,13 +725,14 @@ class EventManageController extends Controller
     }
 
     /**
-     * The event's own columns, and its paid settings (kept with the product ids made earlier).
+     * The event's own columns, and its paid settings' columns (child_age, ask_donation,
+     * with_membership, meal_*): only those sent; the tickets are saved by afterSave().
      *
      * @return array{0: array, 1: array}
      */
     private function splitPaid(array $data, ?Event $event): array
     {
-        $settings = (array) ($event?->paid_settings ?? []);
+        $settings = [];
         if (array_key_exists('child_age', $data)) {
             $settings['child_age'] = $data['child_age'] === null ? Event::PAID_DEFAULTS['child_age'] : (int) $data['child_age'];
         }
@@ -706,9 +742,22 @@ class EventManageController extends Controller
         if (array_key_exists('with_membership', $data)) {
             $settings['with_membership'] = filter_var($data['with_membership'], FILTER_VALIDATE_BOOLEAN);
         }
-        unset($data['tickets'], $data['child_age'], $data['ask_donation'], $data['with_membership'], $data['features']);
+        // Not sent: as it is (a new event: EventMeals::of).
+        if (! empty($data['meal_mode'])) {
+            $settings += EventMeals::fromInput($data);
+        }
+        unset($data['tickets'], $data['child_age'], $data['ask_donation'], $data['with_membership'], $data['meal_mode'], $data['meal_price'], $data['meal_required']);
 
         return [$data, $settings];
+    }
+
+    /** The event's columns from the form's values: the packs chosen as their feature_* columns. */
+    private function columns(array $data): array
+    {
+        $features = (array) ($data['features'] ?? []);
+        unset($data['features']);
+
+        return $data + EventFeatures::columns($features);
     }
 
     /**

@@ -13,8 +13,10 @@ use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Support\EventBooking;
+use Iquesters\Event\Support\EventMeals;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventWords;
+use Iquesters\Event\Support\PageWarnings;
 use Iquesters\Event\Support\PassesLeft;
 use Iquesters\Event\Support\PublicEvents;
 use Iquesters\Foundation\Support\PublicSite;
@@ -126,6 +128,8 @@ class PublicEventApiController extends Controller
                 'availability' => $passes['tickets'][$t['product_id']]['availability'] ?? PassesLeft::AVAILABLE,
                 'availability_label' => $passes['tickets'][$t['product_id']]['label'] ?? null,
             ], $this->prices($event))) : [],
+            // Food: {mode, price, required, label, note}; null: none.
+            'meal' => EventMeals::describe($event),
             // The event as a whole; sold_out: nobody can register because of it (the button is off).
             'passes' => array_diff_key($passes, ['tickets' => true]),
             // Approved ("going"), and paid but the payment still being checked ("interested"), guests included.
@@ -172,7 +176,9 @@ class PublicEventApiController extends Controller
     {
         try {
             return PassesLeft::of($event, $viewer ? (int) $viewer->getAuthIdentifier() : null);
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            PageWarnings::once('passes', 'An event is shown without how many tickets are left', $e, ['event' => $event->uid]);
+
             return PassesLeft::unknown();
         }
     }
@@ -182,7 +188,9 @@ class PublicEventApiController extends Controller
     {
         try {
             return EventPaidRegistrar::prices($event);
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            PageWarnings::once('prices', 'An event is shown without its prices', $e, ['event' => $event->uid]);
+
             return [];
         }
     }

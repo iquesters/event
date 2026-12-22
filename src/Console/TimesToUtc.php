@@ -54,7 +54,7 @@ class TimesToUtc extends Command
             DB::transaction(function () use ($event, $old, $new) {
                 // Its tickets' "on sale until" was copied from its closing (or start) time.
                 $copied = $old['registration_closes_at'] ?? $old['starts_at'];
-                $productIds = collect((array) (((array) $event->paid_settings)['tickets'] ?? []))->pluck('product_id')->filter()->all();
+                $productIds = collect(\Iquesters\Event\Support\EventProducts::ticketRows($event))->pluck('product_id')->filter()->all();
                 if ($productIds && $copied && class_exists(\Iquesters\Commerce\Models\Product::class)) {
                     DB::table((new \Iquesters\Commerce\Models\Product)->getTable())
                         ->whereIn('id', $productIds)->where('sale_until', $copied)

@@ -103,7 +103,7 @@ class EarlyBirdTicketTest extends TestCase
         $this->assertNull(Product::query()->sole()->price_phases);
 
         // Added later, then taken off.
-        $id = $event->paid_settings['tickets'][0]['product_id'];
+        $id = \Iquesters\Event\Support\EventProducts::ticketRows($event, true)[0]['product_id'];
         $this->save(['product_id' => $id, 'early_bird' => true, 'early_price' => 450, 'early_first' => 10], $event)->assertOk();
         $this->assertSame(450.0, Product::query()->sole()->priceNow());
         $this->assertStringContainsString('₹450 (early bird)', json_encode(EventForms::paidRegistration($event->fresh(), false), JSON_UNESCAPED_UNICODE));

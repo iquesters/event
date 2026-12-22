@@ -69,7 +69,8 @@ class EventSetupStepsTest extends TestCase
         ])->assertCreated();
 
         $event = Event::query()->latest('id')->firstOrFail();
-        $this->assertSame([], $event->features);
+        $this->assertSame([], EventFeatures::of($event));
+        $this->assertFalse($event->feature_sponsors);
         $this->assertTrue(EventFeatures::on($event, EventFeatures::CORE));
         $this->assertFalse(EventFeatures::on($event, EventFeatures::SPONSORS));
         $this->getJson('/events/manage/data/'.$event->uid)->assertOk()->assertJsonPath('response_schema.data.features', []);
@@ -82,12 +83,11 @@ class EventSetupStepsTest extends TestCase
 
         // Made before packs: no list at all.
         $old = $this->makeEvent($organisation);
-        $this->assertNull($old->features);
         $this->assertSame([], EventFeatures::of($old));
         $this->assertTrue(EventFeatures::on($old, EventFeatures::CORE));
 
         // A pack saved earlier stays when the event is saved without it (it isn't offered yet).
-        $old->forceFill(['features' => [EventFeatures::SPONSORS]])->save();
+        $old->forceFill(EventFeatures::columns([EventFeatures::SPONSORS]))->save();
         $this->putJson('/events/manage/'.$old->uid, [
             'organisation_id' => $organisation->id,
             'title' => $old->title,
@@ -96,7 +96,7 @@ class EventSetupStepsTest extends TestCase
             'visibility' => 'members',
             'status' => 'draft',
         ])->assertOk();
-        $this->assertSame([EventFeatures::SPONSORS], $old->fresh()->features);
+        $this->assertSame([EventFeatures::SPONSORS], EventFeatures::of($old->fresh()));
         // …but it does nothing until the pack is built.
         $this->assertFalse(EventFeatures::on($old->fresh(), EventFeatures::SPONSORS));
     }

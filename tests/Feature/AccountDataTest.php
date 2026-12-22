@@ -17,7 +17,7 @@ class AccountDataTest extends TestCase
 {
     private function registration(Event $event, int $userId, array $attributes = []): EventRegistration
     {
-        return EventRegistration::create($attributes + [
+        $values = $attributes + [
             'event_id' => $event->id,
             'user_id' => $userId,
             'name' => 'Asha Roy',
@@ -29,7 +29,11 @@ class AccountDataTest extends TestCase
                 ['name' => 'Asha Roy', 'email' => 'asha@example.test', 'phone' => '+919800000001', 'role' => 'registrant', 'meal' => 'veg', 'member_details' => ['batch' => '2004']],
                 ['name' => 'Ravi Roy', 'email' => null, 'phone' => null, 'role' => 'guest', 'meal' => 'non_veg', 'relation' => 'spouse'],
             ],
-        ]);
+        ];
+        $registration = EventRegistration::create(array_diff_key($values, ['people' => 1]));
+        $registration->savePeople($values['people']);
+
+        return $registration;
     }
 
     private function order(Event $event, int $userId, string $status, float $total): Order
@@ -89,9 +93,9 @@ class AccountDataTest extends TestCase
         $this->assertNull($past->email);
         $this->assertNull($past->phone);
         $this->assertNull($past->note);
-        $this->assertSame(['Deleted user', 'Guest'], array_column($past->people, 'name'));
-        $this->assertSame([[], []], array_column($past->people, 'member_details'));
-        $this->assertSame(['veg', 'non_veg'], array_column($past->people, 'meal'), 'counts stay');
+        $this->assertSame(['Deleted user', 'Guest'], array_column($past->peopleList(), 'name'));
+        $this->assertSame([[], []], array_column($past->peopleList(), 'member_details'));
+        $this->assertSame(['veg', 'non_veg'], array_column($past->peopleList(), 'meal'), 'counts stay');
         $this->assertTrue(EventFeedbackResponse::query()->where('user_id', $user->id)->value('anonymous'));
         $this->assertSame('Mira Sen', $other->fresh()->name);
     }
@@ -166,5 +170,15 @@ class AccountDataTest extends TestCase
         $this->assertStringContainsString($cancelled->uid, $live->fresh()->note);
         $this->assertStringContainsString($live->uid, $cancelled->fresh()->note);
         $this->assertSame([], $notes);
+    }
+
+    public function test_what_someone_did_for_another_person_is_not_their_own_data(): void
+    {
+        // Download my data (foundation PersonalData) lists by "person": here the row belongs to its parent.
+        $entities = (new \ReflectionClass(\Iquesters\Event\Database\Seeders\EventSeeder::class))->getDefaultProperties()['entities'];
+
+        $this->assertArrayNotHasKey('person', $entities['event_registration_edits']);
+        $this->assertSame('event_registrations', $entities['event_registration_edits']['parent'][0]);
+        $this->assertSame('user_id', $entities['event_registrations']['person'] ?? 'user_id');
     }
 }

@@ -17,6 +17,7 @@ use Iquesters\Event\Support\EventAccess;
 use Iquesters\Event\Support\EventBooking;
 use Iquesters\Event\Support\EventFeedback;
 use Iquesters\Event\Support\EventForms;
+use Iquesters\Event\Support\EventMeals;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventRegistrar;
 use Iquesters\Event\Support\EventRegistrationEditor;
@@ -85,11 +86,6 @@ class EventController extends Controller
         $mayChange = $registration && $event->is_paid && EventPaidRegistrar::mayChange($registration->setRelation('event', $event));
         // Correcting their details (names, mobiles, meals…), until registration closes.
         $mayEdit = $registration && EventRegistrationEditor::mayEdit($user, $registration->setRelation('event', $event));
-        // The registration (and change) form follows what's on sale now (e.g. a bundle whose sale starts today),
-        // and the forms the page shows always exist (e.g. after the move to UUIDs gave the event a new uid).
-        if ($event->is_paid && (! $registration || $mayChange || $mayEdit)) {
-            EventForms::syncPaid($event);
-        }
 
         $schedule = app(EventSchedule::class);
         $active = $registration?->setRelation('event', $event);
@@ -102,12 +98,13 @@ class EventController extends Controller
             // Schedule: the days and sessions, the seats they reserved, and changing their days.
             'schedule' => $schedule->payload($event, $active),
             'mySchedule' => $active ? $schedule->mySchedule($active) : [],
-            'myDaysFormId' => $active && ! $event->isPast() ? EventForms::syncMyDays($event) : null,
-            'myDaysFormData' => $active ? ['days' => $event->days()->whereIn('id', (array) ($registration->days ?? $event->days()->pluck('id')->all()))->pluck('uid')->all()] : null,
+            'myDaysFormId' => $active && ! $event->isPast() ? EventForms::myDaysFormFor($event) : null,
+            'myDaysFormData' => $active ? ['days' => $event->days()->whereIn('id', $registration->dayIds() ?? $event->days()->pluck('id')->all())->pluck('uid')->all()] : null,
             'paidFormId' => $event->is_paid ? EventForms::paidRegistrationSlug($event) : null,
             // Venue and seating: where each of them sits ("Stalls A12 (Gate 2)").
             'seats' => $registration ? app(EventSeating::class)->labels($registration) : [],
             'prices' => $event->is_paid ? EventPaidRegistrar::prices($event) : [],
+            'meal' => EventMeals::describe($event),
             'passes' => \Iquesters\Event\Support\PassesLeft::of($event, $user ? (int) $user->getAuthIdentifier() : null),
             'payUrl' => $registration?->order && ! $registration->order->isPaid() && Route::has('payment.pay')
                 ? route('payment.pay', ['uid' => $registration->order->uid, 'return' => '/events/'.$event->uid])
@@ -122,10 +119,10 @@ class EventController extends Controller
             'closedReason' => $event->registrationClosedReason(),
             // Correcting their details (names, mobiles, meals…), until registration closes.
             'editFormId' => $mayEdit ? EventRegistrationEditor::slug($event) : null,
-            'editFormData' => $registration && is_array($registration->people) ? EventRegistrationEditor::formData($registration) : null,
+            'editFormData' => $registration && $registration->hasPeople() ? EventRegistrationEditor::formData($registration) : null,
             // Change who comes (the same order, at today's prices), until the payment details are sent.
             'changeFormId' => $mayChange ? EventForms::paidChangeSlug($event) : null,
-            'changeFormData' => $mayChange && is_array($registration->people) ? EventRegistrationEditor::changeFormData($registration) : null,
+            'changeFormData' => $mayChange && $registration->hasPeople() ? EventRegistrationEditor::changeFormData($registration) : null,
             // Payment details sent: they can't cancel here (the organisers check them first).
             'mayCancel' => ! ($registration?->order && ! $registration->order->isPaid() && ! EventBooking::open($registration->order)),
             // The time to book: when it runs out, payment details not sent (null: no time).
@@ -150,10 +147,11 @@ class EventController extends Controller
             // Schedule: the days they come (when the event asks).
             'days' => ['nullable', 'array'],
             'days.*' => ['nullable', 'string', 'max:40'],
+            ...EventMeals::countRules(),
         ]);
 
         try {
-            $this->registrar->register($request->user(), $event, (int) ($validated['guests'] ?? 0), $validated['note'] ?? null, $validated['days'] ?? null);
+            $this->registrar->register($request->user(), $event, (int) ($validated['guests'] ?? 0), $validated['note'] ?? null, $validated['days'] ?? null, meals: $validated);
         } catch (\DomainException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }

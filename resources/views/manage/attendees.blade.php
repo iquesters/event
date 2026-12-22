@@ -27,12 +27,15 @@
     </div>
 
     {{-- Head counts (paid: confirmed only, for the caterer). --}}
+    @php($mealTotals = collect($totals['meals'] ?? [])->map(fn ($n, $kind) => $n.' '.\Iquesters\Event\Models\EventRegistration::mealLabel((string) $kind))->implode(' · '))
     <div class="row g-2 small">
         <div class="col-6 col-md-3"><div class="card border-0 shadow-sm"><div class="card-body py-2"><div class="text-muted">Registrations</div><div class="fs-5 fw-semibold">{{ $totals['registrations'] }}</div></div></div></div>
         <div class="col-6 col-md-3"><div class="card border-0 shadow-sm"><div class="card-body py-2"><div class="text-muted">People @if ($event->is_paid)(confirmed)@endif</div><div class="fs-5 fw-semibold">{{ $event->is_paid ? $totals['confirmed_people'].' / '.$totals['people'] : $totals['people'] }}</div>@if ($event->capacity)<div class="text-muted">{{ $event->capacity }} places</div>@endif</div></div></div>
         @if ($event->is_paid)
-            <div class="col-6 col-md-3"><div class="card border-0 shadow-sm"><div class="card-body py-2"><div class="text-muted">Meals (confirmed)</div><div class="fw-semibold">{{ $totals['veg'] }} veg · {{ $totals['non_veg'] }} non-veg</div><div class="text-muted">{{ $totals['adults'] }} adults · {{ $totals['children'] }} children</div>@if (isset($totals['in_person_people']))<div class="text-muted">{{ $totals['in_person_people'] }} in person · {{ $totals['online_people'] }} online</div>@endif</div></div></div>
+            <div class="col-6 col-md-3"><div class="card border-0 shadow-sm"><div class="card-body py-2">@if ($totals['meals'] !== null)<div class="text-muted">Meals (confirmed)</div><div class="fw-semibold">{{ $mealTotals }}</div>@else<div class="text-muted">Who comes (confirmed)</div>@endif<div class="text-muted">{{ $totals['adults'] }} adults · {{ $totals['children'] }} children</div>@if (isset($totals['in_person_people']))<div class="text-muted">{{ $totals['in_person_people'] }} in person · {{ $totals['online_people'] }} online</div>@endif</div></div></div>
             <div class="col-6 col-md-3"><div class="card border-0 shadow-sm"><div class="card-body py-2"><div class="text-muted">Paid</div><div class="fs-5 fw-semibold">{{ $money($totals['paid']) }}</div></div></div></div>
+        @elseif ($totals['meals'] !== null)
+            <div class="col-6 col-md-3"><div class="card border-0 shadow-sm"><div class="card-body py-2"><div class="text-muted">Meals</div><div class="fw-semibold">{{ $mealTotals }}</div></div></div></div>
         @endif
     </div>
 

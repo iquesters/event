@@ -2,6 +2,7 @@
 
 namespace Iquesters\Event\Support;
 
+use Iquesters\Foundation\Support\Author;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Iquesters\Foundation\Support\Uid;
@@ -37,6 +38,7 @@ class EventTables
     {
         return [
             'entity' => 'event_registrations',
+            'history' => true,
             // Replaced per event by the attendees page.
             'data_url' => '/events/manage/attendees/data',
             // Each row as a card: name, a coloured status badge, the order, people and meals.
@@ -67,6 +69,7 @@ class EventTables
     {
         return [
             'entity' => 'product_discounts',
+            'history' => true,
             // Replaced per event by the codes page.
             'data_url' => '/events/manage/codes/data',
             'dt-options' => [
@@ -89,6 +92,7 @@ class EventTables
     {
         return [
             'entity' => 'event_venues',
+            'history' => true,
             'data_url' => '/events/manage/venues/data',
             // The venue, then its seat plan: the zones, rows and seat numbers as people will see them.
             'record' => [['form' => EventForms::VENUE, 'mode' => 'view'], ['html' => '/events/manage/venues/{uid}/plan', 'title' => 'Seat plan']],
@@ -153,6 +157,7 @@ class EventTables
     {
         return [
             'entity' => 'event_rooms',
+            'history' => true,
             'data_url' => '/events/manage/schedule/rooms',
             'dt-options' => [
                 'columns' => [
@@ -171,6 +176,7 @@ class EventTables
     {
         return [
             'entity' => 'event_sessions',
+            'history' => true,
             'data_url' => '/events/manage/schedule/sessions',
             'dt-options' => [
                 'columns' => [
@@ -235,6 +241,7 @@ class EventTables
         $row = DB::table('table_schemas')->where('slug', $slug)->first();
         if (! $row) {
             DB::table('table_schemas')->insert([
+                ...Author::system(),
                 'uid' => Uid::make(),
                 'slug' => $slug,
                 'name' => $name,

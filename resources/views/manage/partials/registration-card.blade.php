@@ -24,20 +24,21 @@
                 </div>
             </div>
 
-            @if ($registration->people)
+            @php($people = $registration->peopleList())
+            @if ($people)
                 <div class="table-responsive">
                     <table class="table table-sm mb-2">
                         <thead><tr class="text-muted"><th>Person</th><th>{{ \Iquesters\Event\Support\EventWords::t('Ticket') }}</th><th>Gender</th><th>Age</th><th>Meal</th><th class="d-none d-md-table-cell">Contact</th></tr></thead>
                         <tbody>
-                            @foreach ($registration->people as $person)
+                            @foreach ($people as $person)
                                 <tr>
-                                    <td>{{ $person['name'] ?? '' }} @if (($person['role'] ?? '') === 'registrant')<span class="badge text-bg-light">registrant</span>@elseif (! empty($person['relation']))<span class="text-muted small">({{ \Iquesters\Event\Models\EventRegistration::RELATIONS[$person['relation']] ?? $person['relation'] }})</span>@endif @if ($event->isHybrid()) <span class="badge text-bg-light border">{{ \Iquesters\Event\Models\EventRegistration::ATTEND_MODES[$registration->attendModeOf((array) $person)] }}</span>@endif
+                                    <td>{{ $person['name'] ?? '' }} @if (($person['role'] ?? '') === 'registrant')<span class="badge text-bg-light">registrant</span>@elseif (! empty($person['relation']))<span class="text-muted small">({{ \Iquesters\Event\Models\EventRegistration::relationLabel($person['relation']) }})</span>@endif @if ($event->isHybrid()) <span class="badge text-bg-light border">{{ \Iquesters\Event\Models\EventRegistration::ATTEND_MODES[$registration->attendModeOf((array) $person)] }}</span>@endif
                                         {{-- Joining as a member: what they gave (e.g. their batch, "ISC 2005"). --}}
                                         @if (! empty($person['member_details']['summary']))<div class="text-muted">{{ $person['member_details']['summary'] }}</div>@endif</td>
                                     <td>{{ $person['ticket'] ?? '' }}</td>
-                                    <td>{{ \Iquesters\Event\Models\EventRegistration::GENDERS[$person['gender'] ?? ''] ?? '' }}</td>
+                                    <td>{{ \Iquesters\Event\Models\EventRegistration::genderLabel($person['gender'] ?? null) }}</td>
                                     <td>{{ ($person['age_group'] ?? 'adult') === 'child' ? 'Child' : 'Adult' }}</td>
-                                    <td>{{ \Iquesters\Event\Models\EventRegistration::MEALS[$person['meal'] ?? ''] ?? '' }}</td>
+                                    <td>{{ \Iquesters\Event\Models\EventRegistration::mealLabel($person['meal'] ?? null) }}</td>
                                     <td class="d-none d-md-table-cell">{{ $person['email'] ?? '' }}@if (! empty($person['phone'])) · {{ $person['phone'] }}@endif</td>
                                 </tr>
                             @endforeach
@@ -49,14 +50,15 @@
             @endif
             @if ((float) $registration->donation > 0)<p class="mb-2">Donation: {{ $money($registration->donation) }}</p>@endif
             {{-- Corrections: who changed what, when. --}}
-            @if (! empty($registration->edit_history))
+            @php($edits = $registration->edits)
+            @if ($edits->isNotEmpty())
                 <div class="mb-2">
                     <div class="text-muted mb-1">Changes</div>
                     <ul class="list-unstyled mb-0">
-                        @foreach (array_reverse($registration->edit_history) as $edit)
+                        @foreach ($edits->reverse() as $edit)
                             <li class="mb-1">
-                                <span class="text-muted">{{ \Iquesters\Foundation\Support\LocalTime::show($edit['at'], 'shorttime') }} · {{ $edit['by_name'] ?? 'Someone' }}{{ ! empty($edit['admin']) ? ' (admin)' : '' }}:</span>
-                                {{ implode('; ', (array) ($edit['changes'] ?? [])) }}
+                                <span class="text-muted">{{ \Iquesters\Foundation\Support\LocalTime::show($edit->created_at, 'shorttime') }} · {{ $edit->by_name ?? 'Someone' }}{{ $edit->admin ? ' (admin)' : '' }}:</span>
+                                {{ implode('; ', $edit->lines()) }}
                             </li>
                         @endforeach
                     </ul>

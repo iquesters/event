@@ -10,9 +10,13 @@ use InvalidArgumentException;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventPlace;
 use Iquesters\Event\Models\EventVenue;
+use Iquesters\Event\Models\EventVenueStage;
 use Iquesters\Event\Models\EventVenueZone;
+use Iquesters\Event\Support\EventActivity;
+use Iquesters\Event\Support\PageWarnings;
 use Iquesters\Event\Support\Seat;
 use Iquesters\Event\Support\SeatLayout;
+use Iquesters\Foundation\Activity\ActivityLog;
 use Iquesters\Foundation\System\Traits\Loggable;
 
 /**
@@ -110,7 +114,9 @@ class EventVenues
         }
 
         $removed = $existing->filter(fn (EventVenueZone $zone) => ! in_array($zone->uid, $kept, true));
-        $venue = DB::transaction(function () use ($venue, $data, $rows, $existing, $removed, $by) {
+        $old = $venue ? clone $venue : null;
+        $zonesChanged = 0;
+        $venue = DB::transaction(function () use ($venue, $data, $rows, $existing, $removed, $by, &$zonesChanged) {
             $values = array_intersect_key($data, array_flip(['organisation_id', 'name', 'address', 'city', 'maps_url'])) + ['status' => $data['status'] ?? EventVenue::STATUS_ACTIVE, 'updated_by' => $by];
             $venue ? $venue->update($values) : $venue = EventVenue::create($values + ['created_by' => $by]);
             $removed->each->delete();
@@ -118,13 +124,36 @@ class EventVenues
                 $zoneValues = $this->zoneValues($row) + ['sort' => $sort];
                 $zone = $existing->get($row['uid'] ?? '');
                 $zone ? $zone->update($zoneValues) : $venue->zones()->create($zoneValues);
+                $zonesChanged += $zone && ! $zone->wasChanged() ? 0 : 1;
             }
 
             return $venue;
         });
+        $this->recordSaved($venue, $old, [$existing->count(), count($rows)], $zonesChanged + $removed->count(), $by);
         static::logInfo('Venue saved', ['venue' => $venue->uid, 'zones' => count($rows), 'by' => $by]);
 
         return $venue->fresh('zones');
+    }
+
+    /** @param  array{0: int, 1: int}  $zones  how many it had, and has */
+    private function recordSaved(EventVenue $venue, ?EventVenue $old, array $zones, int $zonesChanged, int $by): void
+    {
+        $organisationId = (int) $venue->organisation_id;
+        if (! $old) {
+            ActivityLog::record('event.venue_created', $venue, ['name' => $venue->name, 'city' => $venue->city, 'zones' => $zones[1]], $organisationId, $by);
+
+            return;
+        }
+        $shown = ['name', 'city', 'status', 'organisation_id'];
+        $changed = array_diff(array_keys($venue->getChanges()), ['updated_at', 'updated_by']);
+        $changes = $zones[0] !== $zones[1] ? ['zones' => $zones] : [];
+        foreach (array_intersect($shown, $changed) as $field) {
+            $changes[$field] = [$old->getAttribute($field), $venue->getAttribute($field)];
+        }
+        EventActivity::changed('event.venue_changed', $venue, $changes, [
+            'zones_changed' => $zonesChanged ?: null,
+            'also_changed' => array_values(array_diff($changed, $shown)) ?: null,
+        ], $organisationId, $by, $zonesChanged > 0);
     }
 
     /**
@@ -246,6 +275,7 @@ class EventVenues
 
             return ['blocked' => $block, 'label' => $seat->label(), 'text' => $text, 'capacity' => $zone->capacity()];
         });
+        ActivityLog::record($result['blocked'] ? 'event.seat_blocked' : 'event.seat_freed', $venue, ['zone' => $zoneUid, 'seat' => $row.$number], (int) $venue->organisation_id, $by);
         static::logInfo($result['blocked'] ? 'Seat blocked' : 'Seat freed', ['venue' => $venue->uid, 'zone' => $zoneUid, 'seat' => $row.$number, 'by' => $by]);
 
         return $result;
@@ -273,7 +303,7 @@ class EventVenues
         $events = Event::query()->where('venue_id', $venue->id)->where('status', '!=', Event::STATUS_CANCELLED)->get()
             ->reject(fn (Event $event) => $event->isPast());
         foreach ($events as $event) {
-            foreach ((array) ($event->paid_settings['tickets'] ?? []) as $ticket) {
+            foreach (\Iquesters\Event\Support\EventProducts::ticketRows($event) as $ticket) {
                 $for = (string) ($ticket['zone'] ?? '');
                 $ticketName = (string) ($ticket['name'] ?? 'A ticket');
                 if (str_starts_with($for, 'cat:')) {
@@ -394,19 +424,20 @@ class EventVenues
                     'angle' => is_numeric($row['angle'] ?? null) && (int) $row['angle'] !== 0 ? (int) $row['angle'] : null,
                 ]);
             }
-            $plans = (array) ($venue->plans ?? []);
             $key = $zones->first()->arrangementName();
             if (! empty($data['stage'])) {
                 $stage = $data['stage'];
-                $plans[$key]['stage'] = [
+                EventVenueStage::query()->updateOrCreate(['venue_id' => $venue->id, 'arrangement' => $key], [
                     'x' => round((float) $stage['x'], 1), 'y' => round((float) $stage['y'], 1), 'w' => round((float) ($stage['w'] ?? 20), 1),
-                    'angle' => (int) ($stage['angle'] ?? 0), 'shape' => $stage['shape'] ?? 'front', 'label' => trim((string) ($stage['label'] ?? '')) ?: 'Stage',
-                ];
+                    'angle' => (int) ($stage['angle'] ?? 0), 'shape' => $stage['shape'] ?? 'front', 'label' => mb_substr(trim((string) ($stage['label'] ?? '')) ?: 'Stage', 0, 60),
+                ]);
             } else {
-                unset($plans[$key]['stage']);
+                EventVenueStage::query()->where('venue_id', $venue->id)->where('arrangement', $key)->delete();
             }
-            $venue->update(['plans' => array_filter($plans) ?: null, 'updated_by' => $by]);
+            $venue->update(['updated_by' => $by]);
+            $venue->unsetRelation('stages');
         });
+        ActivityLog::record('event.layout_changed', $venue, ['arrangement' => $arrangement, 'blocks' => count($data['zones'])], (int) $venue->organisation_id, $by);
         static::logInfo('Venue layout saved', ['venue' => $venue->uid, 'arrangement' => $arrangement, 'by' => $by]);
 
         return $venue->fresh('zones');
@@ -422,10 +453,12 @@ class EventVenues
     public function row(EventVenue $venue): array
     {
         $zones = $venue->zones;
-        $size = function (EventVenueZone $zone) {
+        $size = function (EventVenueZone $zone) use ($venue) {
             try {
                 return $zone->capacity();
-            } catch (InvalidArgumentException) {
+            } catch (InvalidArgumentException $e) {
+                PageWarnings::once('zone-size', 'The seats of a venue\'s zone can\'t be read: shown as 0', $e, ['venue' => $venue->uid, 'zone' => $zone->uid]);
+
                 return 0;
             }
         };

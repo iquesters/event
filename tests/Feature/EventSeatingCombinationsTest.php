@@ -143,7 +143,7 @@ class EventSeatingCombinationsTest extends TestCase
         $this->postJson($this->api($event->uid, 'register'), $body)->assertOk();
         $registration = EventRegistration::query()->where('user_id', $rahul->id)->sole();
         $this->assertSame(['Stalls A3'], $this->seatsOf($registration));
-        $people = array_values($registration->people);
+        $people = array_values($registration->peopleList());
         $this->assertSame(['Stalls A3', null], [$people[0]['seat_label'] ?? null, $people[1]['seat_label'] ?? null]);
         $this->assertSame(['Stalls', 'Online'], array_column($people, 'ticket'));
 
@@ -200,14 +200,14 @@ class EventSeatingCombinationsTest extends TestCase
         $this->actingAs($rahul, 'sanctum')->postJson($this->api($event->uid, 'register'), $this->people([$child('Mitu')], ['seats' => ["{$tables->uid}/1/1", "{$tables->uid}/1/2"]]))->assertOk();
         $registration = EventRegistration::query()->where('user_id', $rahul->id)->sole();
         $this->assertSame(['Tables Table 1, seat 1', 'Tables Table 1, seat 2'], $this->seatsOf($registration));
-        $this->assertSame(['VIP table', 'VIP table'], array_column(array_values($registration->people), 'ticket'));
+        $this->assertSame(['VIP table', 'VIP table'], array_column(array_values($registration->peopleList()), 'ticket'));
 
         // Priya and her child in row 1: no pass is kept for the rows, so General and Child.
         $priya = $this->makeUser();
         $body = $this->people([$child('Tuli')], ['name' => 'Priya Das', 'email' => 'priya@example.test', 'seats' => ["{$rows->uid}/1/1", "{$rows->uid}/1/2"]]);
         $this->assertSame(800 + 400, (int) $this->data($this->actingAs($priya, 'sanctum')->postJson($this->api($event->uid, 'quote'), $body))['total']);
         $this->postJson($this->api($event->uid, 'register'), $body)->assertOk();
-        $this->assertSame(['General', 'Child'], array_column(array_values(EventRegistration::query()->where('user_id', $priya->id)->sole()->people), 'ticket'));
+        $this->assertSame(['General', 'Child'], array_column(array_values(EventRegistration::query()->where('user_id', $priya->id)->sole()->peopleList()), 'ticket'));
         $this->assertSame(['Rows 1-1', 'Rows 1-2'], $this->seatsOf(EventRegistration::query()->where('user_id', $priya->id)->sole()));
 
         // A seat kept back can't be chosen.
@@ -215,7 +215,7 @@ class EventSeatingCombinationsTest extends TestCase
         $this->actingAs($dev, 'sanctum')->postJson($this->api($event->uid, 'register'), $this->people([], ['name' => 'Dev Roy', 'email' => 'dev@example.test', 'seats' => ["{$rows->uid}/3/6"]]))->assertStatus(422);
 
         // Dev's General pass and no seat chosen: the best row seat left, never a VIP table or standing.
-        $general = collect($event->fresh()->paid_settings['tickets'])->firstWhere('name', 'General');
+        $general = collect(\Iquesters\Event\Support\EventProducts::ticketRows($event->fresh()))->firstWhere('name', 'General');
         $this->postJson($this->api($event->uid, 'register'), $this->people([$adult('Ria')], ['name' => 'Dev Roy', 'email' => 'dev@example.test', 'ticket' => $general['product_id'], 'guests' => [$adult('Ria') + ['ticket' => $general['product_id']]]]))->assertOk();
         $devs = EventPlace::query()->with('zone')->where('registration_id', EventRegistration::query()->where('user_id', $dev->id)->sole()->id)->get();
         $this->assertSame(['Rows'], $devs->map(fn ($p) => $p->zone->name)->unique()->values()->all());
@@ -223,7 +223,7 @@ class EventSeatingCombinationsTest extends TestCase
         // Standing: the place decides the pass.
         $mina = $this->makeUser();
         $this->actingAs($mina, 'sanctum')->postJson($this->api($event->uid, 'register'), $this->people([], ['name' => 'Mina Paul', 'email' => 'mina@example.test', 'seats' => [$standing->uid]]))->assertOk();
-        $this->assertSame(['Standing'], array_column(array_values(EventRegistration::query()->where('user_id', $mina->id)->sole()->people), 'ticket'));
+        $this->assertSame(['Standing'], array_column(array_values(EventRegistration::query()->where('user_id', $mina->id)->sole()->peopleList()), 'ticket'));
         $this->assertSame(['Standing'], $this->seatsOf(EventRegistration::query()->where('user_id', $mina->id)->sole()));
     }
 
@@ -249,7 +249,7 @@ class EventSeatingCombinationsTest extends TestCase
         // Rahul and his guest: day 1, seats A2 and A3.
         $this->postJson($this->api($event->uid, 'register'), ['guests' => 1, 'days' => [$one->uid], 'seats' => ["{$stalls}/A/2", "{$stalls}/A/3"]])->assertOk();
         $registration = EventRegistration::query()->where('user_id', $rahul->id)->sole();
-        $this->assertSame([(int) $one->id], array_map('intval', $registration->days));
+        $this->assertSame([(int) $one->id], array_map('intval', $registration->dayIds()));
         $this->assertSame(['Stalls A2', 'Stalls A3'], $this->seatsOf($registration));
 
         // No day chosen: refused, and no seat is taken.
@@ -288,12 +288,12 @@ class EventSeatingCombinationsTest extends TestCase
         $this->assertSame(800 + 300, (int) $this->data($this->actingAs($rahul, 'sanctum')->postJson($this->api($event->uid, 'quote'), $body))['total']);
         $this->postJson($this->api($event->uid, 'register'), $body)->assertOk();
         $registration = EventRegistration::query()->where('user_id', $rahul->id)->sole();
-        $this->assertSame([(int) $two->id], array_map('intval', $registration->days));
-        $this->assertSame(['Stalls', 'Lawn'], array_column(array_values($registration->people), 'ticket'));
+        $this->assertSame([(int) $two->id], array_map('intval', $registration->dayIds()));
+        $this->assertSame(['Stalls', 'Lawn'], array_column(array_values($registration->peopleList()), 'ticket'));
         $this->assertSame(['Stalls A2', 'Lawn'], $this->seatsOf($registration));
 
         // Priya's Lawn pass and no seat chosen: a place on the lawn, never a Stalls seat.
-        $lawnPass = collect($event->fresh()->paid_settings['tickets'])->firstWhere('name', 'Lawn');
+        $lawnPass = collect(\Iquesters\Event\Support\EventProducts::ticketRows($event->fresh()))->firstWhere('name', 'Lawn');
         $priya = $this->makeUser();
         $this->actingAs($priya, 'sanctum')->postJson($this->api($event->uid, 'register'), $this->people([], ['name' => 'Priya Das', 'email' => 'priya@example.test', 'days' => [$two->uid], 'ticket' => $lawnPass['product_id']]))->assertOk();
         $this->assertSame(['Lawn'], $this->seatsOf(EventRegistration::query()->where('user_id', $priya->id)->sole()));

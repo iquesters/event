@@ -2,14 +2,16 @@
 
 namespace Iquesters\Event\Support;
 
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventFeedbackResponse;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Models\EventRegistrationEdit;
 use Iquesters\Event\Models\EventSessionReservation;
+use Iquesters\Foundation\Activity\ActivityLog;
 use Iquesters\Foundation\Support\AccountLifecycle;
 use Iquesters\Foundation\Support\LocalTime;
+use Iquesters\Foundation\System\Traits\Loggable;
 
 /**
  * This module's part when someone deletes their account or merges two (foundation
@@ -25,6 +27,8 @@ use Iquesters\Foundation\Support\LocalTime;
  */
 final class AccountData
 {
+    use Loggable;
+
     public const DELETED_NAME = 'Deleted user';
 
     public static function register(): void
@@ -65,7 +69,8 @@ final class AccountData
     {
         // Still to come: cancelled (the person is gone), so the organiser's numbers are right.
         $upcoming = self::upcoming($userId)->where('status', '!=', EventRegistration::STATUS_CANCELLED);
-        $ids = (clone $upcoming)->pluck('id')->all();
+        $going = (clone $upcoming)->with('event:id,organisation_id')->get(['id', 'event_id']);
+        $ids = $going->pluck('id')->all();
         // As a registration cancelled one by one: its seats and its places at sessions are free again
         // (the update below is one query, so the model's own cancel hook doesn't run).
         \Iquesters\Event\Services\EventSeating::releaseAll($ids);
@@ -73,12 +78,16 @@ final class AccountData
             EventSessionReservation::query()->whereIn('registration_id', $ids)->delete();
         }
         $upcoming->update(['status' => EventRegistration::STATUS_CANCELLED]);
+        // One entry for each organisation, with how many.
+        foreach ($going->groupBy(fn (EventRegistration $r) => (int) $r->event->organisation_id) as $organisationId => $registrations) {
+            ActivityLog::record('event.registration_cancelled', null, ['registrations' => $registrations->count(), 'cancelled_by' => EventActivity::BY_DELETION], (int) $organisationId);
+        }
+        if ($ids !== []) {
+            static::logInfo('Registrations of a deleted account cancelled', ['user_id' => $userId, 'registrations' => count($ids)]);
+        }
 
         foreach (EventRegistration::query()->where('user_id', $userId)->get() as $registration) {
-            $people = array_map(function ($person) {
-                if (! is_array($person)) {
-                    return $person;
-                }
+            $people = array_map(function (array $person) {
                 $registrant = ($person['role'] ?? null) === 'registrant';
 
                 return array_merge($person, [
@@ -88,16 +97,19 @@ final class AccountData
                     'member_details' => [],
                     'member_input' => [],
                 ]);
-            }, (array) ($registration->people ?? []));
+            }, $registration->peopleList());
 
             $registration->forceFill([
                 'name' => self::DELETED_NAME,
                 'email' => null,
                 'phone' => null,
                 'note' => null,
-                'edit_history' => null,
-                'people' => $people ?: null,
             ])->saveQuietly();
+            // Its people without what identifies them, and no history of changes (it names people).
+            if ($people !== []) {
+                $registration->savePeople($people);
+            }
+            $registration->edits()->delete();
         }
 
         EventFeedbackResponse::query()->where('user_id', $userId)->update(['anonymous' => true]);
@@ -124,7 +136,7 @@ final class AccountData
                 $registration->forceFill(['user_id' => null])->saveQuietly();
                 $kept->forceFill(['user_id' => $from, 'note' => self::withNote($kept->note, "Cancelled; same person as registration {$registration->uid} (accounts merged {$when}).")])->saveQuietly();
                 $registration->forceFill(['user_id' => $to, 'note' => self::withNote($registration->note, "Same person as cancelled registration {$kept->uid} (accounts merged {$when}).")])->saveQuietly();
-                Log::info('Merged accounts: the live registration moved, the cancelled one stays behind', ['event_id' => $registration->event_id, 'moved' => $registration->id, 'cancelled' => $kept->id]);
+                static::logInfo('Merged accounts: the live registration moved, the cancelled one stays behind', ['event_id' => $registration->event_id, 'moved' => $registration->id, 'cancelled' => $kept->id]);
 
                 continue;
             }
@@ -133,9 +145,10 @@ final class AccountData
             $kept->forceFill(['note' => self::withNote($kept->note, "Same person as registration {$registration->uid} (accounts merged {$when}).")])->saveQuietly();
             $title = $registration->event?->title ?? 'an event';
             $notes[] = "Both accounts were registered for \"{$title}\": both registrations are kept, and the organiser can see they are the same person.";
-            Log::info('Merged accounts were both registered for an event', ['event_id' => $registration->event_id, 'kept' => $kept->id, 'other' => $registration->id]);
+            static::logInfo('Merged accounts were both registered for an event', ['event_id' => $registration->event_id, 'kept' => $kept->id, 'other' => $registration->id]);
         }
         EventRegistration::query()->where('added_by', $from)->update(['added_by' => $to]);
+        EventRegistrationEdit::query()->where('user_id', $from)->update(['user_id' => $to]);
 
         $keptFeedback = EventFeedbackResponse::query()->where('user_id', $to)->pluck('event_id')->all();
         EventFeedbackResponse::query()->where('user_id', $from)->whereNotIn('event_id', $keptFeedback)->update(['user_id' => $to]);

@@ -15,6 +15,7 @@ use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
 use Iquesters\Foundation\Rules\MobileNumber;
 use Iquesters\Foundation\Support\Phone;
+use Iquesters\Foundation\System\Traits\Loggable;
 
 /**
  * Correcting a paid registration's details: names, mobiles, gender, meals and
@@ -26,6 +27,8 @@ use Iquesters\Foundation\Support\Phone;
  */
 class EventRegistrationEditor
 {
+    use Loggable;
+
     /** The form people use on the event page ({uid} = the event): event-registration-edit-{uid}. */
     public static function slug(Event $event): string
     {
@@ -41,7 +44,7 @@ class EventRegistrationEditor
     /** May this person correct the registration? Admins: while it isn't cancelled. The registrant: their own, until registration closes. */
     public static function mayEdit(?Authenticatable $user, EventRegistration $registration, bool $admin = false): bool
     {
-        if (! $registration->isActive() || ! is_array($registration->people) || $registration->people === []) {
+        if (! $registration->isActive() || ! $registration->hasPeople()) {
             return false;
         }
         if ($admin) {
@@ -62,9 +65,10 @@ class EventRegistrationEditor
         $pairs = fn (array $map) => array_map(fn ($v, $l) => ['value' => $v, 'label' => $l], array_keys($map), $map);
         $codes = Phone::options();
         $age = (int) $event->paid('child_age');
-        // Meals are for those coming in person: none online; "In person and online": only while In person.
+        // Meals are for those coming in person, where the event has food (EventMeals); "In person and online": only while In person.
         $hybrid = $event->isHybrid();
-        $mealFor = fn (array $f) => $event->isOnline() ? [] : [$hybrid ? $f + ['showWhen' => ['field' => 'attend_mode', 'equals' => EventRegistration::ATTEND_IN_PERSON]] : $f];
+        $meal = EventMeals::editField($event);
+        $meals = $meal ? [$hybrid ? $meal + ['showWhen' => ['field' => 'attend_mode', 'equals' => EventRegistration::ATTEND_IN_PERSON]] : $meal] : [];
 
         $fields = [
             // In person and online: switch how everyone attends (when their tickets allow it).
@@ -75,11 +79,11 @@ class EventRegistrationEditor
             ['id' => 'you', 'type' => 'section', 'label' => $admin ? 'The person registering' : 'Your details', 'description' => 'Correct names, mobile numbers, meals and details. Tickets, adult or child, membership and the number of guests stay as they are.'],
             ['id' => 'name', 'label' => 'Name', 'type' => 'text', 'required' => true, 'maxLength' => 255],
             ['id' => 'email', 'label' => 'Email', 'type' => 'email', 'readonly' => true, 'helperText' => 'The email of the account (a membership is theirs).'] + ($admin ? [] : ['verify' => 'self']),
-            ['id' => 'phone_code', 'label' => 'Country code', 'type' => 'select', 'required' => true, 'default' => '+91', 'options' => $codes],
+            ['id' => 'phone_code', 'label' => 'Country code', 'type' => 'select', 'required' => true, 'default' => Phone::defaultCode(), 'options' => $codes],
             // Their own mobile: Verify, then a tick; an organiser correcting it: the country code in the box only.
             ['id' => 'phone', 'label' => EventWords::mobile(), 'type' => 'tel', 'required' => true, 'maxLength' => 20, 'placeholder' => 'e.g. 98000 00000', 'codeField' => 'phone_code'] + ($admin ? [] : ['verify' => 'self']),
-            ['id' => 'gender', 'label' => 'Gender', 'type' => 'select', 'required' => true, 'options' => $pairs(EventRegistration::GENDERS)],
-            ...$mealFor(['id' => 'meal', 'label' => 'Meal', 'type' => 'radio', 'required' => true, 'options' => $pairs(EventRegistration::MEALS)]),
+            ['id' => 'gender', 'label' => 'Gender', 'type' => 'select', 'required' => true] + EventRegistration::genderOptions(),
+            ...$meals,
             // A member's details (e.g. what they completed at the school), when they are one.
             ...array_map(fn ($f) => $f + ['showWhen' => $member], $memberFields),
             ['id' => 'people', 'type' => 'section', 'label' => 'Guests', 'description' => 'To add or remove a guest, or change who is an adult, a child or a member, '.($admin ? 'cancel and add the registration again (if not paid), or use Add attendee.' : 'please contact the organisers.')],
@@ -93,16 +97,16 @@ class EventRegistrationEditor
                     ['id' => 'age_group', 'label' => 'Adult or child', 'type' => 'select', 'readonly' => true, 'options' => [['value' => 'adult', 'label' => 'Adult (over '.$age.')'], ['value' => 'child', 'label' => 'Child ('.$age.' or under)']]],
                     ['id' => 'member', 'label' => 'Joining as a member?', 'type' => 'checkbox', 'readonly' => true],
                     ['id' => 'name', 'label' => 'Name', 'type' => 'text', 'required' => true, 'maxLength' => 255],
-                    ['id' => 'relation', 'label' => $admin ? 'Relation to the registrant' : 'Relation to you', 'type' => 'select', 'required' => true, 'options' => $pairs(EventRegistration::RELATIONS)],
+                    ['id' => 'relation', 'label' => $admin ? 'Relation to the registrant' : 'Relation to you', 'type' => 'select', 'required' => true] + EventRegistration::relationOptions(),
                     // In person and online: each guest chooses; their meal shows after "In person" (this card's own field).
                     ...($hybrid ? [['id' => 'attend_mode', 'label' => 'Attending', 'type' => 'radio', 'required' => true, 'default' => EventRegistration::ATTEND_IN_PERSON, 'options' => $pairs(EventRegistration::ATTEND_MODES)]] : []),
-                    ['id' => 'gender', 'label' => 'Gender', 'type' => 'select', 'required' => true, 'options' => $pairs(EventRegistration::GENDERS)],
-                    ...$mealFor(['id' => 'meal', 'label' => 'Meal', 'type' => 'radio', 'required' => true, 'options' => $pairs(EventRegistration::MEALS)]),
+                    ['id' => 'gender', 'label' => 'Gender', 'type' => 'select', 'required' => true] + EventRegistration::genderOptions(),
+                    ...$meals,
                     ...array_map(fn ($f) => $f + ['showWhen' => $guestMember], $memberFields),
                     // A member's email can't change (the membership is theirs); others' can.
                     ['id' => 'member_email', 'label' => 'Email', 'type' => 'email', 'readonly' => true, 'showWhen' => $guestMember],
                     ['id' => 'email', 'label' => 'Email', 'type' => 'email', 'maxLength' => 255, 'showWhen' => ['field' => 'member', 'equals' => false]],
-                    ['id' => 'phone_code', 'label' => 'Country code', 'type' => 'select', 'default' => '+91', 'options' => $codes, 'showWhen' => ['field' => 'age_group', 'equals' => 'adult']],
+                    ['id' => 'phone_code', 'label' => 'Country code', 'type' => 'select', 'default' => Phone::defaultCode(), 'options' => $codes, 'showWhen' => ['field' => 'age_group', 'equals' => 'adult']],
                     // Optional; a member's is needed.
                     ['id' => 'phone', 'label' => EventWords::mobile(), 'type' => 'tel', 'maxLength' => 20, 'placeholder' => 'e.g. 98000 00000', 'showWhen' => ['field' => 'age_group', 'equals' => 'adult']]
                     + ($admin ? [] : ['requiredWhen' => $guestMember]),
@@ -125,8 +129,10 @@ class EventRegistrationEditor
     /** The registration's values for the form. */
     public static function formData(EventRegistration $registration): array
     {
-        $people = array_values((array) $registration->people);
-        $values = fn (array $p) => ['name' => $p['name'] ?? '', 'gender' => $p['gender'] ?? '', 'meal' => $p['meal'] ?? '']
+        $people = $registration->peopleList();
+        // A paid meal not taken: "No meal".
+        $noMeal = $registration->event && EventMeals::isPaid($registration->event) ? EventMeals::NONE : '';
+        $values = fn (array $p) => ['name' => $p['name'] ?? '', 'gender' => $p['gender'] ?? '', 'meal' => ($p['meal'] ?? '') ?: $noMeal]
             + self::splitPhone($p['phone'] ?? null)
             + (array) ($p['member_input'] ?? []);
         $you = $people[0] ?? [];
@@ -155,7 +161,7 @@ class EventRegistrationEditor
     public static function changeFormData(EventRegistration $registration): array
     {
         $data = self::formData($registration);
-        $people = array_values((array) $registration->people);
+        $people = $registration->peopleList();
         $data['ticket'] = isset($people[0]['ticket_id']) ? (string) $people[0]['ticket_id'] : '';
         foreach ($data['guests'] as $i => $guest) {
             $data['guests'][$i]['ticket'] = isset($people[$i + 1]['ticket_id']) ? (string) $people[$i + 1]['ticket_id'] : '';
@@ -167,7 +173,8 @@ class EventRegistrationEditor
         // Days and sessions: the days they chose (none chosen: every day, all ticked).
         if (app(EventSchedule::class)->asksDays($registration->event)) {
             $days = $registration->event->days()->get(['id', 'uid']);
-            $data['days'] = $days->filter(fn ($day) => ! is_array($registration->days) || in_array((int) $day->id, array_map('intval', $registration->days), true))
+            $chosen = $registration->dayIds();
+            $data['days'] = $days->filter(fn ($day) => $chosen === null || in_array((int) $day->id, $chosen, true))
                 ->pluck('uid')->values()->all();
         }
 
@@ -183,7 +190,7 @@ class EventRegistrationEditor
     public function update(EventRegistration $registration, array $input, ?Authenticatable $by, bool $admin): EventRegistration
     {
         $event = $registration->event;
-        $people = array_values((array) $registration->people);
+        $people = $registration->peopleList();
         $guests = array_values(array_filter((array) ($input['guests'] ?? []), 'is_array'));
         if (count($guests) !== count($people) - 1) {
             throw ValidationException::withMessages(['guests' => 'The guests can\'t be added or removed here.']);
@@ -202,18 +209,19 @@ class EventRegistrationEditor
         }
         $mode = $newModes[0];
         // Meals: required for those coming in person (checked per person below).
-        $meal = ['nullable', Rule::in(array_keys(EventRegistration::MEALS))];
+        $meal = ['nullable', Rule::in([...array_map('strval', array_keys(EventMeals::kinds())), ...array_filter(array_column($people, 'meal')), EventMeals::NONE])];
+        [$asksMeal, $paidMeal] = [EventMeals::asked($event), EventMeals::isPaid($event)];
         Validator::make($input, [
             'attend_mode' => ['nullable', Rule::in(array_keys(EventRegistration::ATTEND_MODES))],
             'guests.*.attend_mode' => ['nullable', Rule::in(array_keys(EventRegistration::ATTEND_MODES))],
             'name' => ['required', 'string', 'max:255'],
             'phone_code' => ['nullable', Rule::in($codes)],
             'phone' => ['required', ...$phone],
-            'gender' => ['required', Rule::in(array_keys(EventRegistration::GENDERS))],
+            'gender' => ['required', Rule::in(array_keys(EventRegistration::genders()))],
             'meal' => $meal,
             'guests.*.name' => ['required', 'string', 'max:255'],
-            'guests.*.relation' => ['required', Rule::in(array_keys(EventRegistration::RELATIONS))],
-            'guests.*.gender' => ['required', Rule::in(array_keys(EventRegistration::GENDERS))],
+            'guests.*.relation' => ['required', Rule::in(array_keys(EventRegistration::relations()))],
+            'guests.*.gender' => ['required', Rule::in(array_keys(EventRegistration::genders()))],
             'guests.*.meal' => $meal,
             'guests.*.email' => ['nullable', 'email', 'max:255'],
             'guests.*.phone_code' => ['nullable', Rule::in($codes)],
@@ -256,10 +264,21 @@ class EventRegistrationEditor
             $new['gender'] = (string) $p['gender'];
             // Meals are for those coming in person.
             $inPerson = $newModes[$i] === EventRegistration::ATTEND_IN_PERSON;
-            if ($inPerson && trim((string) ($p['meal'] ?? '')) === '') {
+            $chosen = EventMeals::answer($event, $p['meal'] ?? null, $inPerson, $old['meal'] ?? null);
+            if ($asksMeal && ($paidMeal || ! empty($old['meal_price']))) {
+                // Paid for (or not taken): the kind may be switched, nothing added or dropped.
+                if (! empty($old['meal']) && $chosen === null) {
+                    $inPerson
+                        ? $errors[$at.'meal'] = 'This meal is part of the order, so it can\'t be removed here: choose a meal.'
+                        : $errors[$at.'attend_mode'] = 'A paid meal goes with coming in person. Please contact the organisers to change this.';
+                } elseif (empty($old['meal']) && $chosen !== null) {
+                    $errors[$at.'meal'] = 'A paid meal can\'t be added here. Please contact the organisers.';
+                }
+            } elseif ($asksMeal && $inPerson && $chosen === null) {
                 $errors[$at.'meal'] = 'Choose the meal.';
             }
-            $new['meal'] = $inPerson ? (string) ($p['meal'] ?? '') : null;
+            // Food switched off since: what they chose stays.
+            $new['meal'] = $asksMeal ? $chosen : ($inPerson ? ($old['meal'] ?? null) : null);
             if ($event->isHybrid()) {
                 $new['attend_mode'] = $newModes[$i];
             }
@@ -271,7 +290,7 @@ class EventRegistrationEditor
             if ($adult && $i > 0 && $number === '' && ! $admin && ! empty($old['member'])) {
                 $errors[$at.'phone'] = 'A member needs their mobile number.';
             }
-            $new['phone'] = $number !== '' ? (Phone::format($p['phone_code'] ?? '+91', $number) ?? trim(($p['phone_code'] ?? '+91').' '.$number)) : ($adult ? ($old['phone'] ?? null) : null);
+            $new['phone'] = $number !== '' ? (Phone::format($p['phone_code'] ?? Phone::defaultCode(), $number) ?? trim(($p['phone_code'] ?? Phone::defaultCode()).' '.$number)) : ($adult ? ($old['phone'] ?? null) : null);
             // A member's email stays (the membership is theirs); the registrant's is their account's.
             if ($i > 0 && empty($old['member'])) {
                 $email = trim((string) ($p['email'] ?? ''));
@@ -318,17 +337,10 @@ class EventRegistrationEditor
                 'phone' => $you['phone'],
                 'gender' => $you['gender'],
                 'meal' => $you['meal'],
-                'people' => $updated,
-                'veg' => count(array_filter($updated, fn ($p) => ($p['meal'] ?? null) === 'veg')),
-                'non_veg' => count(array_filter($updated, fn ($p) => ($p['meal'] ?? null) === 'non_veg')),
-                'edit_history' => [...(array) $registration->edit_history, [
-                    'at' => now()->toIso8601String(),
-                    'by' => $by?->getAuthIdentifier(),
-                    'by_name' => $by->name ?? null,
-                    'admin' => $admin,
-                    'changes' => $changes,
-                ]],
             ]);
+            $registration->savePeople($updated);
+            $registration->saveMeals(EventMeals::countOf($updated));
+            $registration->recordEdit($changes, $by ? (int) $by->getAuthIdentifier() : null, $by->name ?? null, $admin);
             // An order not paid yet: its lines follow (e.g. the membership is made from them when paid).
             $order = $registration->order;
             if ($order && ! $order->isPaid()) {
@@ -340,13 +352,18 @@ class EventRegistrationEditor
                     foreach ($people as $i => $old) {
                         if (($meta['person'] ?? null) === ($old['name'] ?? null) && ($meta['role'] ?? null) === ($old['role'] ?? null)) {
                             $new = $updated[$i];
+                            if (($meta['what'] ?? null) === EventMeals::LINE) {
+                                // A paid meal's own line: whose, and which.
+                                $line->forceFill(['meta' => ['person' => $new['name'], 'meal' => EventRegistration::mealLabel($new['meal']) ?: ($meta['meal'] ?? null)] + $meta])->save();
+                                break;
+                            }
                             $meta = array_filter([
                                 ...$meta,
                                 'person' => $new['name'],
-                                'gender' => EventRegistration::GENDERS[$new['gender']] ?? $new['gender'],
-                                'meal' => $new['meal'] ? (EventRegistration::MEALS[$new['meal']] ?? $new['meal']) : null,
+                                'gender' => EventRegistration::genderLabel($new['gender']) ?: null,
+                                'meal' => EventRegistration::mealLabel($new['meal']) ?: null,
                                 'attend' => $event->isHybrid() ? EventRegistration::ATTEND_MODES[$newModes[$i]] : ($meta['attend'] ?? null),
-                                'relation' => EventRegistration::RELATIONS[$new['relation'] ?? ''] ?? null,
+                                'relation' => EventRegistration::relationLabel($new['relation'] ?? null) ?: null,
                                 'phone' => $new['phone'],
                                 'email' => $new['email'] ?? null,
                                 'member_details' => isset($meta['member_details']) && ! empty($new['member_details']) ? $new['member_details'] : ($meta['member_details'] ?? null),
@@ -364,6 +381,11 @@ class EventRegistrationEditor
                 throw ValidationException::withMessages(['attend_mode' => $e->getMessage()]);
             }
         });
+
+        $byId = $by ? (int) $by->getAuthIdentifier() : null;
+        $fields = EventActivity::personFields($people, $updated);
+        EventActivity::registrationChanged($registration, $event, [], $fields, $byId, $admin);
+        static::logInfo('Registration details corrected', ['event' => $event->uid, 'registration' => $registration->uid, 'fields' => $fields, 'admin' => $admin, 'by' => $byId]);
 
         $fresh = $registration->fresh();
         // More of them joining online while confirmed: the link by email.
@@ -395,7 +417,8 @@ class EventRegistrationEditor
             return;
         }
         // The days as they are (none chosen: every day).
-        $days = $event->days()->when($registration->days, fn ($q) => $q->whereIn('id', (array) $registration->days))->pluck('uid')->all();
+        $chosen = $registration->dayIds();
+        $days = $event->days()->when($chosen, fn ($q) => $q->whereIn('id', $chosen))->pluck('uid')->all();
         try {
             $schedule->chosenDays($event, $days, $coming, $registration);
         } catch (ValidationException $e) {
@@ -415,7 +438,7 @@ class EventRegistrationEditor
             }
         }
 
-        return ['phone_code' => '+91', 'phone' => $phone];
+        return ['phone_code' => Phone::defaultCode(), 'phone' => $phone];
     }
 
     /** What changed, in words: "Guest 1 meal: Veg → Non-veg". */
@@ -423,9 +446,9 @@ class EventRegistrationEditor
     {
         $labels = ['name' => 'name', 'relation' => 'relation', 'phone' => 'mobile', 'gender' => 'gender', 'meal' => 'meal', 'email' => 'email'];
         $show = fn (string $key, $value) => match ($key) {
-            'relation' => EventRegistration::RELATIONS[$value] ?? $value,
-            'gender' => EventRegistration::GENDERS[$value] ?? $value,
-            'meal' => EventRegistration::MEALS[$value] ?? $value,
+            'relation' => EventRegistration::relationLabel($value),
+            'gender' => EventRegistration::genderLabel($value),
+            'meal' => EventRegistration::mealLabel($value),
             default => $value,
         };
         $out = [];

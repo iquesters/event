@@ -2,7 +2,9 @@
 
 namespace Iquesters\Event\Services;
 
+use Iquesters\Foundation\Support\Deploying;
 use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -25,7 +27,7 @@ use Iquesters\Foundation\System\Traits\Loggable;
  * - the seat map people choose from (map), seats kept for a few minutes while
  *   they register (hold), and their places once registered (take);
  * - a seat decides the ticket: a ticket may be for one zone or one price
- *   category (paid_settings tickets[].zone: the zone's uid, or "cat:Gold"), so
+ *   category (event_tickets.zone: the zone's uid, or "cat:Gold"), so
  *   choosing a Gold seat is choosing the Gold ticket;
  * - a venue may be set up in more than one way (its arrangements: Theatre,
  *   Round tables); an event uses one (events.venue_arrangement, none: the first),
@@ -276,7 +278,7 @@ class EventSeating
             Event::query()->whereKey($event->id)->lockForUpdate()->value('id');
             $this->dropStaleHolds($event);
             $mine = EventPlace::query()->where('event_id', $event->id)->whereNull('registration_id')->where('held_by', $userId);
-            $kept = (clone $mine)->where('held_until', '>', now())->min('held_until');
+            $kept = (clone $mine)->where('held_until', '>', Deploying::clock())->min('held_until');
             $until = $kept ? Carbon::parse($kept) : now()->addMinutes(EventBooking::holdMinutes());
             $mine->delete();
 
@@ -442,8 +444,9 @@ class EventSeating
         }
         DB::transaction(function () use ($event, $registration, $seatKeys) {
             Event::query()->whereKey($event->id)->lockForUpdate()->value('id');
-            $people = is_array($registration->people) && $registration->people !== []
-                ? array_values($registration->people)
+            $kept = $registration->peopleList();
+            $people = $kept !== []
+                ? $kept
                 : array_fill(0, 1 + (int) $registration->guests, ['attend_mode' => EventRegistration::ATTEND_IN_PERSON]);
             foreach ($people as &$person) {
                 $person['attend_mode'] = $registration->attendModeOf((array) $person);
@@ -454,8 +457,8 @@ class EventSeating
                 $people[$index]['seat_key'] = $seat['key'];
             }
             $this->take($event, $registration, $people, $registration->user_id ? (int) $registration->user_id : null);
-            if (is_array($registration->people) && $registration->people !== []) {
-                $registration->forceFill(['people' => array_map(fn ($p) => array_diff_key($p, ['ticket_zone' => 1]), $people)])->saveQuietly();
+            if ($kept !== []) {
+                $registration->savePeople(array_map(fn ($p) => array_diff_key($p, ['ticket_zone' => 1]), $people));
             }
         });
     }
@@ -654,8 +657,13 @@ class EventSeating
         try {
             $values = ['registration_id' => $registration->id, 'person' => $person, 'held_by' => null, 'held_until' => null];
             $hold ? $hold->update($values) : EventPlace::create($this->placeOf($event, $seat) + $values);
-        } catch (QueryException) {
-            return false; // taken at the same moment (unique seat)
+        } catch (QueryException $e) {
+            // Taken at the same moment (unique seat) is expected; anything else isn't.
+            if (! $e instanceof UniqueConstraintViolationException) {
+                static::logWarning('A seat could not be given', ['event' => $event->uid, 'registration' => $registration->uid, 'error' => $e->getMessage()]);
+            }
+
+            return false;
         }
 
         return true;
@@ -668,7 +676,7 @@ class EventSeating
             return $taken->count() < $seat->zone->capacity();
         }
         // A kept seat whose time is up is free: its row goes.
-        EventPlace::query()->where($this->placeOf($event, $seat))->whereNull('registration_id')->where('held_until', '<=', now())->delete();
+        EventPlace::query()->where($this->placeOf($event, $seat))->whereNull('registration_id')->where('held_until', '<=', Deploying::clock())->delete();
 
         return ! $taken->where('seat_row', $seat->row)->where('seat_number', $seat->number)->exists();
     }
@@ -676,13 +684,13 @@ class EventSeating
     /** Seats kept for people who didn't register in time. */
     private function dropStaleHolds(Event $event): void
     {
-        EventPlace::query()->where('event_id', $event->id)->whereNull('registration_id')->where('held_until', '<=', now())->delete();
+        EventPlace::query()->where('event_id', $event->id)->whereNull('registration_id')->where('held_until', '<=', Deploying::clock())->delete();
     }
 
     /** @return Collection<int, EventPlace> */
     private function takenPlaces(Event $event): Collection
     {
-        return EventPlace::query()->taken()->with('registration:id,user_id,name,people')->where('event_id', $event->id)->get();
+        return EventPlace::query()->taken()->with(['registration:id,user_id,name', 'registration.persons.metas'])->where('event_id', $event->id)->get();
     }
 
     private function placeOf(Event $event, Seat $seat): array
@@ -702,7 +710,7 @@ class EventSeating
         if (! $place->registration) {
             return 'Kept for someone registering';
         }
-        $people = array_values((array) $place->registration->people);
+        $people = $place->registration->peopleList();
 
         return (string) ($people[(int) $place->person]['name'] ?? $place->registration->name ?? EventWords::t('Ticket holder'));
     }

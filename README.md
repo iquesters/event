@@ -25,4 +25,5 @@ Requires `iquesters/foundation`, `iquesters/user-interface` and `iquesters/organ
 
 - [Events](docs/user/events.md) (admins and members)
 - [Settings](docs/developer/configuration.md)
+- [Where an event's data is kept](docs/developer/data.md) (tables, no JSON columns, master data lists)
 - [CHANGELOG](CHANGELOG.md)

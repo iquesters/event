@@ -41,7 +41,7 @@ class PassesLeftTest extends TestCase
     /** So many of a ticket sold (or kept for an unpaid order). */
     private function sold(Event $event, string $ticket, int $sold): void
     {
-        $id = collect($event->paid_settings['tickets'])->firstWhere('name', $ticket)['product_id'];
+        $id = collect(\Iquesters\Event\Support\EventProducts::ticketRows($event, true))->firstWhere('name', $ticket)['product_id'];
         Product::query()->whereKey($id)->update(['stock_reserved' => $sold]);
     }
 
@@ -127,7 +127,8 @@ class PassesLeftTest extends TestCase
             ['name' => 'Online', 'price' => 200, 'for' => 'everyone', 'attend' => 'online', 'limit' => 10],
         ], ['location_type' => 'hybrid', 'online_url' => 'https://meet.example.test/concert']);
         $event->forceFill(['capacity' => 1])->save();
-        $event->registrations()->create(['user_id' => $this->makeUser()->id, 'name' => 'Asha', 'email' => 'asha@example.test', 'status' => 'registered', 'guests' => 0, 'attend_mode' => 'in_person', 'people' => [['name' => 'Asha', 'attend_mode' => 'in_person']]]);
+        $event->registrations()->create(['user_id' => $this->makeUser()->id, 'name' => 'Asha', 'email' => 'asha@example.test', 'status' => 'registered', 'guests' => 0, 'attend_mode' => 'in_person'])
+            ->savePeople([['name' => 'Asha', 'attend_mode' => 'in_person']]);
 
         $page = $this->page($event);
         $this->assertSame(0, $page['seats_left']);

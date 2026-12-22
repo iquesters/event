@@ -18,7 +18,6 @@ use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventRegistrar;
 use Iquesters\Event\Support\EventRegistrationEditor;
-use Iquesters\Event\Support\EventWords;
 use Iquesters\Event\Support\RegistrationActions;
 use Iquesters\Foundation\System\Http\ApiResponse;
 
@@ -72,12 +71,11 @@ class MyRegistrationActionsApiController extends Controller
             return ApiResponse::validationError([], $registration && $event->is_paid ? EventPaidRegistrar::whyNotChange($registration) : 'This registration can no longer be changed here.');
         }
         // The form follows what's on sale now (as the website's page does).
-        EventForms::syncPaid($event);
-        $form = EventWords::form(EventForms::paidChange($event));
+        $form = EventForms::served(EventForms::paidChange($event));
 
         return ApiResponse::success([
             'form' => ['fields' => $form['fields'], 'submit_label' => 'Save changes'],
-            'values' => is_array($registration->people) ? EventRegistrationEditor::changeFormData($registration) : [],
+            'values' => $registration->hasPeople() ? EventRegistrationEditor::changeFormData($registration) : [],
             // Venue and seating: the seats come first, as when registering (the seat map shows
             // this registration's seats as theirs, already chosen).
             'seating' => app(EventSeating::class)->isOn($event),
@@ -127,7 +125,7 @@ class MyRegistrationActionsApiController extends Controller
         if (! $registration || ! EventRegistrationEditor::mayEdit($request->user(), $registration)) {
             return ApiResponse::validationError([], 'Registration has closed: please contact the organisers to change your details.');
         }
-        $form = EventWords::form(EventRegistrationEditor::form($event, false));
+        $form = EventForms::served(EventRegistrationEditor::form($event, false));
 
         return ApiResponse::success([
             'form' => ['fields' => $form['fields'], 'submit_label' => $form['submitButtonLabel'] ?? 'Save'],
