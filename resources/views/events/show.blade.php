@@ -253,7 +253,7 @@
                     const json = await res.json();
                     if (mine !== seq || !json?.data) return;
                     const q = json.data;
-                    linesEl.replaceChildren(...q.lines.map(l => row(l.who + (l.ticket ? ' · ' + l.ticket : ''), l.price === null ? @json(\Iquesters\Event\Support\EventWords::t('Choose a ticket')) : (l.price > 0 ? money(l.price) : 'Free'), l.price === null)));
+                    linesEl.replaceChildren(...q.lines.map(l => row(l.who + (l.ticket ? ' · ' + l.ticket : ''), l.price === null ? '–' : (l.price > 0 ? money(l.price) : 'Free'), l.price === null)));
                     if (q.code) {
                         // A free pass or discount code: what it takes off, or why it can't be used.
                         if (q.discount > 0) linesEl.append(row('Code ' + q.code.code, '−' + money(q.discount)));
