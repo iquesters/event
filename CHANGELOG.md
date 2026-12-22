@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (22 Dec): the total before registering
+- **An event with two or more tickets to choose from showed ₹0**: the total ignored the ticket picked for the person or a guest. The order itself always charged the right one. While none is picked, the line says *Choose a ticket* instead of only a dash.
+
 ### Fixed (22 Dec): updating the database
 - **The conversion of registrations can run again after it stopped halfway** (`php artisan migrate`): nothing is lost and nothing is there twice. A value longer than its column is cut, instead of stopping it.
 

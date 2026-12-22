@@ -5,6 +5,7 @@ namespace Iquesters\Event\Support;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Iquesters\Commerce\Models\Order;
@@ -676,7 +677,7 @@ class EventPaidRegistrar
     {
         $userId = $user ? (int) $user->getAuthIdentifier() : null;
         $sellsMembership = EventProducts::sellsMembership($event);
-        $people = [['who' => trim((string) ($data['name'] ?? '')) ?: 'You', 'age_group' => 'adult', 'member' => $sellsMembership, 'email' => $data['email'] ?? null, 'meal' => $data['meal'] ?? null]];
+        $people = [['who' => trim((string) ($data['name'] ?? '')) ?: 'You', 'age_group' => 'adult', 'member' => $sellsMembership, 'email' => $data['email'] ?? null, 'meal' => $data['meal'] ?? null, 'ticket_id' => (int) ($data['ticket'] ?? 0) ?: null]];
         foreach (array_values(array_filter((array) ($data['guests'] ?? []), 'is_array')) as $i => $guest) {
             $age = ($guest['age_group'] ?? 'adult') === 'child' ? 'child' : 'adult';
             $people[] = [
@@ -686,6 +687,7 @@ class EventPaidRegistrar
                 'email' => $guest['email'] ?? null,
                 'mode' => $event->attendModeFor($guest['attend_mode'] ?? null),
                 'meal' => $guest['meal'] ?? null,
+                'ticket_id' => (int) ($guest['ticket'] ?? 0) ?: null,
             ];
         }
         // How the registrant attends (each guest says their own).
@@ -706,12 +708,14 @@ class EventPaidRegistrar
         foreach ($people as $index => $person) {
             $email = ($e = mb_strtolower(trim((string) $person['email']))) !== '' ? $e : null;
             try {
-                $ticket = EventProducts::choose($event, $person['age_group'], $person['member'], null, false,
+                $ticket = EventProducts::choose($event, $person['age_group'], $person['member'], $person['ticket_id'], false,
                     fn (int $membershipId) => $this->hasMembership($membershipId, $index === 0 ? $userId : null, $email), $person['who'], $person['mode'], $seats[$index] ?? null);
                 $lines[$index] = ['who' => $person['who'], 'ticket' => $ticket['name'], 'price' => $ticket['product']->priceNow(), 'discount' => 0.0];
                 $items[] = ['product' => $ticket['product'], 'meta' => ['person' => $index]];
-            } catch (\DomainException) {
-                $lines[$index] = ['who' => $person['who'], 'ticket' => null, 'price' => null, 'discount' => 0.0];
+            } catch (\DomainException $e) {
+                // No price yet: the line says why, e.g. "Choose a ticket".
+                $why = ucfirst(rtrim(Str::after($e->getMessage(), $person['who'].': '), '.'));
+                $lines[$index] = ['who' => $person['who'], 'ticket' => $why, 'price' => null, 'discount' => 0.0];
             }
             $answer = EventMeals::answer($event, $person['meal'], $person['mode'] === EventRegistration::ATTEND_IN_PERSON);
             if ($mealProduct && $answer) {

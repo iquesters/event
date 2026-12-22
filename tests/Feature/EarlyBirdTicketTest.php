@@ -7,6 +7,8 @@ use Iquesters\Commerce\Models\Product;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Support\EventForms;
+use Iquesters\Event\Support\EventPaidRegistrar;
+use Iquesters\Event\Support\EventProducts;
 use Iquesters\Event\Tests\TestCase;
 use Iquesters\Organisation\Models\Organisation;
 
@@ -39,6 +41,34 @@ class EarlyBirdTicketTest extends TestCase
             'guests' => array_map(fn ($i) => ['name' => 'Guest '.chr(65 + $i), 'relation' => array_key_first(EventRegistration::RELATIONS), 'gender' => 'female', 'age_group' => 'adult', 'meal' => 'veg'], $guests ? range(0, $guests - 1) : [])];
     }
 
+    public function test_the_total_follows_the_ticket_picked(): void
+    {
+        $this->save([])->assertCreated();
+        $event = Event::query()->sole();
+        $row = fn (string $name, int $price) => ['name' => $name, 'price' => $price, 'for' => 'everyone'];
+        EventProducts::sync($event, [$row('Standard', 600), $row('Front rows', 500)], null);
+        $event = $event->fresh();
+        $id = collect(EventProducts::tickets($event))->mapWithKeys(fn ($t) => [$t['name'] => (string) $t['product']->id]);
+        $member = $this->makeUser();
+        $quote = fn (array $data) => app(EventPaidRegistrar::class)->quote($event, $data, $member);
+        $data = $this->people(1);
+
+        // Nobody has picked: no price, and the line says what to do.
+        $none = $quote($data);
+        $this->assertSame([0.0, null, 'Choose a ticket'], [$none['total'], $none['lines'][0]['price'], $none['lines'][0]['ticket']]);
+
+        // Each one's own ticket.
+        $data['ticket'] = $id['Front rows'];
+        $one = $quote($data);
+        $this->assertSame([500.0, 'Front rows', null], [$one['total'], $one['lines'][0]['ticket'], $one['lines'][1]['price']]);
+        $data['guests'][0]['ticket'] = $id['Standard'];
+        $this->assertSame(1100.0, $quote($data)['total']);
+
+        // The order asks for the same, also through the page's own request.
+        $this->actingAs($member)->postJson('/events/'.$event->uid.'/pay-register', $data)->assertOk();
+        $this->assertSame('1100.00', Order::query()->sole()->total);
+    }
+
     public function test_the_early_bird_price_ends_by_itself(): void
     {
         $until = now()->addDays(10)->setTime(18, 0);
@@ -57,7 +87,7 @@ class EarlyBirdTicketTest extends TestCase
         $this->assertSame([500, 600], [(int) $data['tickets'][0]['price'], (int) $data['tickets'][0]['regular_price']]);
         $this->assertStringContainsString('then ₹600', $data['tickets'][0]['price_note']);
         $member = $this->makeUser();
-        $quote = app(\Iquesters\Event\Support\EventPaidRegistrar::class)->quote($event, $this->people(1), $member);
+        $quote = app(EventPaidRegistrar::class)->quote($event, $this->people(1), $member);
         $this->assertSame([1000.0, 'Standard · Early bird'], [$quote['total'], $quote['lines'][0]['ticket']]);
 
         $this->actingAs($member)->postJson('/events/'.$event->uid.'/pay-register', $this->people(1))->assertOk();
@@ -67,7 +97,7 @@ class EarlyBirdTicketTest extends TestCase
 
         // Over: ₹600 for the next ones; the order made before keeps its price.
         $this->travelTo($until->copy()->addMinute());
-        $this->assertSame(600.0, app(\Iquesters\Event\Support\EventPaidRegistrar::class)->quote($event->fresh(), $this->people(0), $this->makeUser())['total']);
+        $this->assertSame(600.0, app(EventPaidRegistrar::class)->quote($event->fresh(), $this->people(0), $this->makeUser())['total']);
         $this->assertSame('1000.00', $order->fresh()->total);
         $data = $this->getJson($api)->json('response_schema.data') ?? $this->getJson($api)->json('data');
         $this->assertSame(['₹600', null], [$data['price_label'], $data['tickets'][0]['price_note']]);
@@ -79,7 +109,7 @@ class EarlyBirdTicketTest extends TestCase
         $event = Event::query()->sole();
 
         // Five people: three at ₹500, two at ₹600.
-        $quote = app(\Iquesters\Event\Support\EventPaidRegistrar::class)->quote($event, $this->people(4), $this->makeUser());
+        $quote = app(EventPaidRegistrar::class)->quote($event, $this->people(4), $this->makeUser());
         $this->assertSame([500.0, 500.0, 500.0, 600.0, 600.0], array_column($quote['lines'], 'price'));
         $first = $this->makeUser();
         $this->actingAs($first)->postJson('/events/'.$event->uid.'/pay-register', $this->people(1))->assertOk();
@@ -103,7 +133,7 @@ class EarlyBirdTicketTest extends TestCase
         $this->assertNull(Product::query()->sole()->price_phases);
 
         // Added later, then taken off.
-        $id = \Iquesters\Event\Support\EventProducts::ticketRows($event, true)[0]['product_id'];
+        $id = EventProducts::ticketRows($event, true)[0]['product_id'];
         $this->save(['product_id' => $id, 'early_bird' => true, 'early_price' => 450, 'early_first' => 10], $event)->assertOk();
         $this->assertSame(450.0, Product::query()->sole()->priceNow());
         $this->assertStringContainsString('₹450 (early bird)', json_encode(EventForms::paidRegistration($event->fresh(), false), JSON_UNESCAPED_UNICODE));
