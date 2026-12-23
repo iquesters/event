@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added (23 Dec): when registration opens
+- **First day and time to register** (`registration_opens_at`, *Registration* step of the event form), like the last one. Before it, the event is shown with "Registration opens on ...", nobody can register, and *Can still register* leaves it out. An organiser can add people to a paid event, and those already registered can change theirs. Empty: open straight away, as before. Run `php artisan migrate` (it only adds a column) and the module's seeder (the event form).
+- **API:** an event's details have `registration_opens_at` (UTC) while registration hasn't opened yet; otherwise it is null.
+
 ### Fixed (22 Dec): the total before registering
 - **An event with two or more tickets to choose from showed ₹0**: the total ignored the ticket picked for the person or a guest. The order itself always charged the right one. While none is picked, the line says *Choose a ticket* instead of only a dash.
 

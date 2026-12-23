@@ -2,7 +2,8 @@
 
 namespace Iquesters\Event\Support;
 
-use Iquesters\Foundation\Support\PublicSite;
+use Carbon\Carbon;
+use Carbon\CarbonInterface;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -10,6 +11,7 @@ use Illuminate\Support\Facades\Route;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Foundation\Support\LocalTime;
+use Iquesters\Foundation\Support\PublicSite;
 
 /**
  * The events anyone may find: the public list (/explore/events, the apps' Events tab) and
@@ -193,7 +195,7 @@ class PublicEvents
             'weekend' => match (true) {
                 $local->isSaturday() => [$local->copy()->startOfDay(), $local->copy()->addDay()->endOfDay()],
                 $local->isSunday() => [$local->copy()->startOfDay(), $local->copy()->endOfDay()],
-                default => [$saturday = $local->copy()->next(\Carbon\CarbonInterface::SATURDAY)->startOfDay(), $saturday->copy()->addDay()->endOfDay()],
+                default => [$saturday = $local->copy()->next(CarbonInterface::SATURDAY)->startOfDay(), $saturday->copy()->addDay()->endOfDay()],
             },
             'week' => [$local->copy(), $local->copy()->addDays(7)],
             'month' => [$local->copy(), $local->copy()->endOfMonth()],
@@ -214,6 +216,7 @@ class PublicEvents
         $now = now();
         $query->where('status', Event::STATUS_PUBLISHED)
             ->where('registration_open', true)
+            ->where(fn (Builder $q) => $q->whereNull('registration_opens_at')->orWhere('registration_opens_at', '<=', $now))
             ->where(fn (Builder $q) => $q->whereNull('registration_closes_at')->orWhere('registration_closes_at', '>', $now))
             // Not over (Event::isPast): its end, else the end of the day it starts (one today with no end stays open all day).
             ->where(fn (Builder $q) => $q->where('ends_at', '>=', $now)->orWhere(fn (Builder $q) => $q->whereNull('ends_at')->where('starts_at', '>=', $now->copy()->startOfDay())))
@@ -246,13 +249,13 @@ class PublicEvents
         return $tz && in_array($tz, \DateTimeZone::listIdentifiers(\DateTimeZone::ALL_WITH_BC), true) ? $tz : LocalTime::zone();
     }
 
-    private static function date(?string $value, string $zone): ?\Carbon\Carbon
+    private static function date(?string $value, string $zone): ?Carbon
     {
         if (! is_string($value) || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $value)) {
             return null;
         }
         try {
-            return \Carbon\Carbon::createFromFormat('Y-m-d', $value, $zone);
+            return Carbon::createFromFormat('Y-m-d', $value, $zone);
         } catch (\Throwable) {
             return null;
         }
@@ -293,7 +296,7 @@ class PublicEvents
      * app shows them in their own zone and format.
      *
      * @param  array<int, int>|array<int, string>  $registeredIds  the viewer's events (registered, or
-     *         waiting to pay): a list of event ids, or event id => registration status
+     *                                                             waiting to pay): a list of event ids, or event id => registration status
      * @return array<string, mixed>
      */
     public static function card(Event $event, array $registeredIds = []): array
@@ -392,7 +395,7 @@ class PublicEvents
 
     /**
      * @return array<int, float> the prices above zero of the tickets on sale; none on sale (a
-     * past event): the prices its tickets had, so its card says "₹600", not just "Paid"
+     *                           past event): the prices its tickets had, so its card says "₹600", not just "Paid"
      */
     private static function paidPrices(Event $event): array
     {
@@ -404,7 +407,7 @@ class PublicEvents
         }
         $prices = array_values(array_filter($prices, fn (float $p) => $p > 0));
         if ($prices === []) {
-            $had = array_map('floatval', array_column(\Iquesters\Event\Support\EventProducts::ticketRows($event), 'price'));
+            $had = array_map('floatval', array_column(EventProducts::ticketRows($event), 'price'));
             $prices = array_values(array_filter($had, fn (float $p) => $p > 0));
         }
 

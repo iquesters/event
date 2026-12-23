@@ -9,7 +9,7 @@ Open **Events → Manage events** and press **New event**. Setting up an event g
 3. **Page look** (optional): the cover image and colour.
 4. **Features** (optional): what this event needs, e.g. Venue and seating, Days and sessions.
 5. **Seating** (with Venue and seating ticked): the venue whose seats people choose.
-6. **Registration:** registration on or off, the number of places (leave empty for no limit) and a "register by" date.
+6. **Registration:** registration on or off, the number of places (leave empty for no limit) and the first and last day to register. Before the first day, people see the event and when registration opens; leave it empty to open straight away.
 7. **Tickets:** for a paid event, the tickets and their prices.
 8. **Feedback** (optional): ask attendees how it went.
 9. **Review and publish:** everything you entered, with **Edit** next to each step; then **Who can see it** (members of your organisation, or everyone on a public page) and the **Status**:

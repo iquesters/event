@@ -111,6 +111,8 @@ class PublicEventApiController extends Controller
             'maps_url' => $event->isOnline() ? null : $event->maps_url,
             'capacity' => $event->capacity,
             'seats_left' => $event->seatsLeft(),
+            // Only while registration hasn't opened yet: the website and the app show it in the person's own time.
+            'registration_opens_at' => $event->opensLater() ? $event->registration_opens_at->copy()->utc()->format('Y-m-d\TH:i:s\Z') : null,
             'registration_closes_at' => $event->registration_closes_at?->copy()->utc()->format('Y-m-d\TH:i:s\Z'),
             // Venue and seating: people choose their seats (GET .../seats is the map).
             'seating' => $seating = app(EventSeating::class)->isOn($event),

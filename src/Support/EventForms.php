@@ -2,7 +2,6 @@
 
 namespace Iquesters\Event\Support;
 
-use Iquesters\Foundation\Support\Author;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Iquesters\Commerce\Support\EarlyBird;
@@ -16,6 +15,7 @@ use Iquesters\Event\Models\EventVenueZone;
 use Iquesters\Event\Services\EventCodes;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
+use Iquesters\Foundation\Support\Author;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\Support\PersonGender;
 use Iquesters\Foundation\Support\PersonName;
@@ -227,10 +227,11 @@ class EventForms
                 ['id' => 'remove_cover', 'showWhen' => ['field' => 'has_cover', 'equals' => true], 'label' => 'Remove the current cover image', 'type' => 'checkbox'],
                 ['id' => 'theme', 'label' => 'Colour', 'type' => 'color', 'default' => Event::DEFAULT_COLOR, 'swatches' => self::THEME_SWATCHES, 'helperText' => 'Pick one, or any colour with the picker: the page, its cover and buttons use it.'],
                 ...self::featuresStep(),
-                ['id' => 'registration', 'type' => 'section', 'label' => 'Registration', 'description' => 'Who can come, and until when.', 'step' => 'registration'],
+                ['id' => 'registration', 'type' => 'section', 'label' => 'Registration', 'description' => 'Who can come, and from when until when.', 'step' => 'registration'],
                 ['id' => 'registration_open', 'label' => 'Registration open', 'type' => 'checkbox', 'default' => true, 'helperText' => 'Untick to stop new registrations.'],
                 ['id' => 'limit_places', 'label' => 'Limit the number of places', 'type' => 'checkbox'],
                 ['id' => 'capacity', 'showWhen' => ['field' => 'limit_places', 'equals' => true], 'label' => 'How many places', 'type' => 'number', 'min' => 1, 'helperText' => 'Everyone counts: the person registering and each guest. In person and online: only those coming in person.'],
+                ['id' => 'registration_opens_at', 'label' => 'First day and time to register', 'type' => 'datetime-local', 'helperText' => 'Before this, people see the event and when registration opens. Leave it empty to open registration straight away.'],
                 ['id' => 'registration_closes_at', 'label' => 'Last day and time to register', 'type' => 'datetime-local', 'helperText' => 'After this, nobody can register. Leave it empty to keep registration open until the event starts.'],
                 // Food: none, included, or paid (EventMeals).
                 ...EventMeals::settingsFields(),

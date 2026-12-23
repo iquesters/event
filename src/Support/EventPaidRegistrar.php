@@ -368,7 +368,7 @@ class EventPaidRegistrar
             && $order && EventBooking::open($order)
             && ! ($registration->pay_by !== null && $registration->pay_by->lt(Deploying::clock()))
             // Full is fine: they may remove people (adding someone checks the places).
-            && $registration->event && ! $registration->event->registrationClosedReason(ignoreFull: true);
+            && $registration->event && ! $registration->event->registrationClosedReason(ignoreFull: true, ignoreOpening: true);
     }
 
     /** Why the registrant can't change their registration now (mayChange() is false). */

@@ -2,10 +2,10 @@
 
 namespace Iquesters\Event\Support;
 
-use Iquesters\Foundation\Support\Author;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Foundation\Activity\ActivityLog;
+use Iquesters\Foundation\Support\Author;
 use Iquesters\Foundation\System\Traits\Loggable;
 
 /**
@@ -60,7 +60,7 @@ final class EventActivity
 
     /** The event's columns shown with their old and new value; any other changed column by its name only. */
     private const EVENT_FIELDS = [
-        'organisation_id', 'title', 'type', 'status', 'visibility', 'starts_at', 'ends_at', 'registration_closes_at', 'registration_open',
+        'organisation_id', 'title', 'type', 'status', 'visibility', 'starts_at', 'ends_at', 'registration_opens_at', 'registration_closes_at', 'registration_open',
         'location_type', 'venue', 'city', 'venue_id', 'venue_arrangement', 'capacity', 'is_paid', 'child_age', 'ask_donation',
         'with_membership', 'meal_mode', 'meal_price', 'meal_required', 'feedback_enabled', 'feedback_anonymous', 'ask_days',
     ];

@@ -33,6 +33,10 @@
                 <dt class="col-sm-3 text-muted fw-normal"><i class="fas fa-fw fa-video"></i> Online</dt>
                 <dd class="col-sm-9 text-muted">You can also join online: choose Online when you register; the link comes by email.</dd>
             @endif
+            @if ($event->opensLater())
+                <dt class="col-sm-3 text-muted fw-normal"><i class="fas fa-fw fa-hourglass-start"></i> Registration opens</dt>
+                <dd class="col-sm-9">{{ $event->localOpen()->format(\Iquesters\Foundation\Support\LocalTime::style('datetime').' T') }}</dd>
+            @endif
             @if ($event->registration_closes_at)
                 <dt class="col-sm-3 text-muted fw-normal"><i class="fas fa-fw fa-hourglass-end"></i> Register by</dt>
                 <dd class="col-sm-9">{{ $event->localClose()->format(\Iquesters\Foundation\Support\LocalTime::style('datetime').' T') }}</dd>
