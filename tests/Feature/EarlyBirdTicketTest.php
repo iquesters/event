@@ -41,6 +41,32 @@ class EarlyBirdTicketTest extends TestCase
             'guests' => array_map(fn ($i) => ['name' => 'Guest '.chr(65 + $i), 'relation' => array_key_first(EventRegistration::RELATIONS), 'gender' => 'female', 'age_group' => 'adult', 'meal' => 'veg'], $guests ? range(0, $guests - 1) : [])];
     }
 
+    public function test_the_ticket_is_asked_only_where_nothing_decides_it(): void
+    {
+        $this->save([])->assertCreated();
+        $event = Event::query()->sole();
+        $row = fn (string $name, string $for) => ['name' => $name, 'price' => 600, 'for' => $for];
+        // [the registrant's field, a guest's field]
+        $fields = function (array $rows) use ($event): array {
+            EventProducts::sync($event->fresh(), $rows, null);
+            $all = collect(EventForms::paidRegistration($event->fresh(), false)['fields']);
+
+            return [$all->firstWhere('id', 'ticket'), collect($all->firstWhere('id', 'guests')['fields'])->firstWhere('id', 'ticket')];
+        };
+        $asked = fn (array $field) => ($field['required'] ?? false) && ! collect($field['options'])->contains('value', '');
+
+        // Two fit everyone: both choose, nothing to leave as it is.
+        [$mine, $guest] = $fields([$row('Standard', 'everyone'), $row('Front rows', 'everyone')]);
+        $this->assertTrue($asked($mine) && $asked($guest));
+        $this->assertCount(2, $mine['options']);
+
+        // Only one fits a child: a guest's can be chosen for them.
+        [$mine, $guest] = $fields([$row('Standard', 'adults'), $row('Front rows', 'adults'), $row('Child', 'children')]);
+        $this->assertTrue($asked($mine));
+        $this->assertFalse($asked($guest));
+        $this->assertSame('Chosen for me', $guest['options'][0]['label']);
+    }
+
     public function test_the_total_follows_the_ticket_picked(): void
     {
         $this->save([])->assertCreated();

@@ -538,7 +538,12 @@ class EventForms
             ]))
             : null;
         $ticketOptions = array_map(fn ($t) => ['value' => (string) $t['product']->id, 'label' => $label($t)], EventProducts::tickets($event, $admin));
-        $ticket = ['id' => 'ticket', 'label' => 'Ticket', 'type' => 'select', 'options' => [['value' => '', 'label' => 'Chosen for me'], ...$ticketOptions], 'helperText' => 'Leave "Chosen for me": by age, and with membership for a '.strtolower($memberLabel).'.'];
+        $ticket = ['id' => 'ticket', 'label' => 'Ticket', 'type' => 'select'];
+        $picked = $ticket + ['options' => [['value' => '', 'label' => 'Chosen for me'], ...$ticketOptions], 'helperText' => 'Leave "Chosen for me": by age, and with membership for a '.strtolower($memberLabel).'.'];
+        // Where nothing decides it (EventProducts::mustChoose), they choose: no "Chosen for me" to leave.
+        $asked = $ticket + ['required' => true, 'options' => $ticketOptions];
+        $ticket = EventProducts::mustChoose($event, ['adult'], $admin) ? $asked : $picked;
+        $guestTicket = EventProducts::mustChoose($event, ['adult', 'child'], $admin) ? $asked : array_diff_key($picked, ['helperText' => 1]);
 
         $fields = [
             // In person and online: how they attend, first (it decides the meals and the tickets).
@@ -590,7 +595,7 @@ class EventForms
                     ['id' => 'phone_code', 'label' => 'Country code', 'type' => 'select', 'default' => Phone::defaultCode(), 'options' => $codes, 'showWhen' => ['field' => 'age_group', 'equals' => 'adult']],
                     ['id' => 'phone', 'label' => EventWords::mobile(), 'type' => 'tel', 'maxLength' => 20, 'placeholder' => 'e.g. 98000 00000', 'showWhen' => ['field' => 'age_group', 'equals' => 'adult']]
                     + ($sellsMembership && ! $admin ? ['requiredWhen' => $member] : []),
-                    ...($choice ? [array_diff_key($ticket, ['helperText' => 1])] : []),
+                    ...($choice ? [$guestTicket] : []),
                 ],
             ],
         ];

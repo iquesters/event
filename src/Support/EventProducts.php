@@ -2,14 +2,15 @@
 
 namespace Iquesters\Event\Support;
 
-use Iquesters\Foundation\Support\Author;
-use Iquesters\Event\Models\EventTicket;
-use Iquesters\Event\Services\EventSeating;
 use Illuminate\Support\Facades\DB;
 use Iquesters\Commerce\Models\Product;
 use Iquesters\Commerce\Support\EarlyBird;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Models\EventTicket;
+use Iquesters\Event\Services\EventSeating;
+use Iquesters\Foundation\Support\Author;
+use Iquesters\Foundation\Support\LocalTime;
 
 /**
  * A paid event's tickets and what people can buy with them.
@@ -227,9 +228,9 @@ class EventProducts
         $from = $product->valid_from;
         $until = $product->valid_until;
         $text = match (true) {
-            $product->validity === Product::VALIDITY_FIXED && $from && $until => 'valid from '.\Iquesters\Foundation\Support\LocalTime::date($from, 'long').' to '.\Iquesters\Foundation\Support\LocalTime::date($until, 'long'),
-            $product->validity === Product::VALIDITY_FIXED && (bool) $until => 'valid until '.\Iquesters\Foundation\Support\LocalTime::date($until, 'long'),
-            $product->validity === Product::VALIDITY_FIXED && (bool) $from => 'valid from '.\Iquesters\Foundation\Support\LocalTime::date($from, 'long'),
+            $product->validity === Product::VALIDITY_FIXED && $from && $until => 'valid from '.LocalTime::date($from, 'long').' to '.LocalTime::date($until, 'long'),
+            $product->validity === Product::VALIDITY_FIXED && (bool) $until => 'valid until '.LocalTime::date($until, 'long'),
+            $product->validity === Product::VALIDITY_FIXED && (bool) $from => 'valid from '.LocalTime::date($from, 'long'),
             default => method_exists($product, 'validityText') ? $product->validityText() : null,
         };
         // The year it covers, when it is one calendar year (e.g. 2027).
@@ -258,6 +259,28 @@ class EventProducts
             && in_array($t['for'] ?? 'everyone', ['everyone', $group], true)
             // In person and online: the tickets for how they attend.
             && self::allows($t, $mode)));
+    }
+
+    /**
+     * Must these people choose their ticket themselves? Yes when choose() can never decide it:
+     * several fit each of them, however they attend, and neither a membership nor a seat narrows it.
+     *
+     * @param  list<string>  $ageGroups  adult, child
+     */
+    public static function mustChoose(Event $event, array $ageGroups, bool $withAdminOnly = false): bool
+    {
+        if (self::sellsMembership($event) || collect(self::tickets($event, $withAdminOnly))->contains(fn ($t) => ! empty($t['zone']))) {
+            return false;
+        }
+        foreach ($event->isHybrid() ? array_keys(EventRegistration::ATTEND_MODES) : [null] as $mode) {
+            foreach ($ageGroups as $ageGroup) {
+                if (count(self::ticketsFor($event, $ageGroup, $withAdminOnly, $mode)) < 2) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
