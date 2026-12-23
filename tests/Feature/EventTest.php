@@ -366,4 +366,42 @@ class EventTest extends TestCase
         $meet->update(['status' => Event::STATUS_DRAFT]);
         $this->get('/o/'.$organisation->uid)->assertOk()->assertSee('Last Year Meet')->assertSee('data-tab="upcoming"', false)->assertSee('No events coming up right now.');
     }
+
+    public function test_nobody_registers_before_registration_opens(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $registrar = app(EventRegistrar::class);
+        $event = $this->makeEvent($organisation, ['title' => 'Later', 'visibility' => Event::VISIBILITY_PUBLIC]);
+        $early = $this->memberOf($organisation);
+        $registration = $registrar->register($early, $event);
+        $event->update(['registration_opens_at' => $opens = now()->addDays(2)->startOfMinute()]);
+
+        $this->expectExceptionMessageForRegistration(fn () => $registrar->register($this->memberOf($organisation), $event->fresh()), 'Registration opens on');
+        $this->get('/e/'.$event->uid)->assertOk()->assertSee('Registration opens on');
+        $this->getJson('/api/event/v1/public/events/'.$event->uid)->assertOk()
+            ->assertJsonFragment(['registration_open' => false, 'registration_opens_at' => $opens->copy()->utc()->format('Y-m-d\TH:i:s\Z')]);
+        // Already registered: they still change theirs.
+        $registration->savePeople([['name' => 'Asha', 'type' => 'adult']]);
+        $this->assertTrue(\Iquesters\Event\Support\EventRegistrationEditor::mayEdit($early, $registration->fresh()));
+
+        $this->travelTo($opens->copy()->addMinute());
+        $this->assertNull($event->fresh()->registrationClosedReason());
+        $this->getJson('/api/event/v1/public/events/'.$event->uid)->assertJsonFragment(['registration_open' => true, 'registration_opens_at' => null]);
+    }
+
+    public function test_the_organiser_sets_when_registration_opens(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $event = $this->makeEvent($organisation);
+        $form = ['organisation_id' => $organisation->id, 'title' => 'Annual Reunion', 'starts_at' => '2027-01-03T18:00', 'registration_closes_at' => '2027-01-02T23:59',
+            'venue' => 'School hall', 'visibility' => Event::VISIBILITY_MEMBERS, 'status' => Event::STATUS_PUBLISHED, 'registration_open' => true];
+        $save = fn (?string $opens) => $this->putJson(route('events.manage.update', $event->uid, false), $form + ['registration_opens_at' => $opens]);
+        $this->actingAs($this->memberOf($organisation, 'admin'))->withCredentials()->withUnencryptedCookie('iq_tz', 'Asia/Kolkata');
+
+        $save('2027-01-01T09:00')->assertOk();
+        $this->assertSame('2027-01-01 03:30:00', $event->fresh()->getRawOriginal('registration_opens_at'));
+        $save('2027-01-03T10:00')->assertStatus(422)->assertJsonValidationErrors('registration_opens_at'); // after the last day
+        $save(null)->assertOk();
+        $this->assertNull($event->fresh()->registration_opens_at);
+    }
 }

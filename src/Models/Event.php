@@ -7,12 +7,15 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Iquesters\Event\Support\PageWarnings;
-use Iquesters\Organisation\Models\Organisation;
+use Iquesters\Foundation\Support\LocalTime;
 use Iquesters\Foundation\Support\Uid;
+use Iquesters\Organisation\Models\Organisation;
 
 /**
  * An event of an organisation.
@@ -24,6 +27,7 @@ use Iquesters\Foundation\Support\Uid;
  * @property string $visibility
  * @property Carbon $starts_at
  * @property ?Carbon $ends_at
+ * @property ?Carbon $registration_opens_at
  * @property ?Carbon $registration_closes_at
  * @property ?int $capacity
  * @property bool $registration_open
@@ -74,6 +78,7 @@ class Event extends Model
         'status',
         'registration_open',
         'capacity',
+        'registration_opens_at',
         'registration_closes_at',
         'times_utc',
         'feedback_enabled',
@@ -108,6 +113,7 @@ class Event extends Model
     protected $casts = [
         'starts_at' => 'datetime',
         'ends_at' => 'datetime',
+        'registration_opens_at' => 'datetime',
         'registration_closes_at' => 'datetime',
         'times_utc' => 'boolean',
         'registration_open' => 'boolean',
@@ -257,13 +263,13 @@ class Event extends Model
         }
 
         $key = 'event-maps-link:'.sha1($link);
-        if (is_string($known = \Illuminate\Support\Facades\Cache::get($key))) {
+        if (is_string($known = Cache::get($key))) {
             return $known;
         }
         $url = $link;
         try {
             for ($hop = 0; $hop < 4; $hop++) {
-                $response = \Illuminate\Support\Facades\Http::timeout(5)->withoutRedirecting()->get($url);
+                $response = Http::timeout(5)->withoutRedirecting()->get($url);
                 $next = $response->header('Location');
                 if (! $response->redirect() || ! $next) {
                     break;
@@ -280,7 +286,7 @@ class Event extends Model
         }
         // Remembered only once it leads somewhere (a link never changes where it points).
         if ($url !== $link) {
-            \Illuminate\Support\Facades\Cache::forever($key, $url);
+            Cache::forever($key, $url);
         }
 
         return $url;
@@ -289,7 +295,7 @@ class Event extends Model
     /** The cover image's URL, or null (the page then draws one in the theme's colours). */
     public function coverUrl(): ?string
     {
-        return $this->cover_image ? \Illuminate\Support\Facades\Storage::disk('public')->url($this->cover_image) : null;
+        return $this->cover_image ? Storage::disk('public')->url($this->cover_image) : null;
     }
 
     /**
@@ -417,6 +423,11 @@ class Event extends Model
         return $this->localTime($this->ends_at);
     }
 
+    public function localOpen(): ?\Carbon\Carbon
+    {
+        return $this->localTime($this->registration_opens_at);
+    }
+
     public function localClose(): ?\Carbon\Carbon
     {
         return $this->localTime($this->registration_closes_at);
@@ -431,8 +442,8 @@ class Event extends Model
     private function localTime(?\DateTimeInterface $time): ?\Carbon\Carbon
     {
         return $this->times_utc === false
-            ? \Iquesters\Foundation\Support\LocalTime::wall($time)
-            : \Iquesters\Foundation\Support\LocalTime::at($time);
+            ? LocalTime::wall($time)
+            : LocalTime::at($time);
     }
 
     public function hasStarted(): bool
@@ -488,15 +499,25 @@ class Event extends Model
         return $this->capacity === null ? null : max(0, $this->capacity - $this->seatsTaken());
     }
 
-    /** Why registration is closed now, or null when people can register. $ignoreFull: a full event still lets those registered change theirs. */
-    public function registrationClosedReason(bool $ignoreFull = false): ?string
+    /** Its first day to register is still to come. */
+    public function opensLater(): bool
+    {
+        return $this->registration_opens_at !== null && $this->registration_opens_at->isFuture();
+    }
+
+    /**
+     * Why registration is closed now, or null when people can register. For someone already registered,
+     * changing theirs: $ignoreFull (a full event lets them) and $ignoreOpening (so does one that opens later).
+     */
+    public function registrationClosedReason(bool $ignoreFull = false, bool $ignoreOpening = false): ?string
     {
         return match (true) {
             $this->status === self::STATUS_CANCELLED => 'This event was cancelled.',
             $this->status !== self::STATUS_PUBLISHED => 'This event is not published yet.',
             $this->isPast() => 'This event is over.',
             ! $this->registration_open => 'Registration is closed.',
-            $this->registration_closes_at !== null && $this->registration_closes_at->isPast() => 'Registration closed on '.$this->localClose()->format(\Iquesters\Foundation\Support\LocalTime::style('date')).'.',
+            ! $ignoreOpening && $this->opensLater() => 'Registration opens on '.$this->localOpen()->format(LocalTime::style('datetime').' T').'.',
+            $this->registration_closes_at !== null && $this->registration_closes_at->isPast() => 'Registration closed on '.$this->localClose()->format(LocalTime::style('date')).'.',
             // In person and online: a full venue still leaves joining online.
             ! $ignoreFull && $this->seatsLeft() === 0 && ! $this->isHybrid() => 'This event is full.',
             default => null,

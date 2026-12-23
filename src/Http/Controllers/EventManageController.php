@@ -581,6 +581,7 @@ class EventManageController extends Controller
             'venue_arrangement' => $event->venue_arrangement,
             'registration_open' => $event->registration_open,
             'capacity' => $event->capacity,
+            'registration_opens_at' => $event->inputTime('registration_opens_at'),
             'registration_closes_at' => $event->inputTime('registration_closes_at'),
             'feedback_enabled' => $event->feedback_enabled,
             'feedback_anonymous' => $event->feedback_anonymous,
@@ -630,6 +631,7 @@ class EventManageController extends Controller
             'status' => ['required', Rule::in(Event::STATUSES)],
             'registration_open' => ['nullable', 'boolean'],
             'capacity' => ['nullable', 'integer', 'min:1', 'max:1000000', 'required_if_accepted:limit_places'],
+            'registration_opens_at' => ['nullable', 'date', 'before_or_equal:starts_at', ...($request->filled('registration_closes_at') ? ['before:registration_closes_at'] : [])],
             'registration_closes_at' => ['nullable', 'date', 'before_or_equal:starts_at'],
             'feedback_enabled' => ['nullable', 'boolean'],
             'feedback_anonymous' => ['nullable', 'boolean'],
@@ -669,6 +671,8 @@ class EventManageController extends Controller
             'tickets.*.name.distinct' => EventWords::t('Two tickets have the same name.'),
             'tickets.*.price.required' => 'Enter the price (0 for free).',
             'capacity.required_if_accepted' => 'How many places?',
+            'registration_opens_at.before_or_equal' => 'Registration must open before the event starts.',
+            'registration_opens_at.before' => 'Registration must open before its last day to register.',
             'meal_price.required_if' => 'Enter the price of a meal.',
             'meal_price.min' => 'A meal costs ₹1 or more. If people pay nothing for it, choose "Food is included".',
             'venue.required_unless' => 'Where is it? Enter the venue (or choose Online).',
@@ -714,7 +718,7 @@ class EventManageController extends Controller
         }
 
         // Times are typed in the organiser's own time zone and stored in UTC.
-        foreach (['starts_at', 'ends_at', 'registration_closes_at'] as $field) {
+        foreach (['starts_at', 'ends_at', 'registration_opens_at', 'registration_closes_at'] as $field) {
             if (array_key_exists($field, $data)) {
                 $data[$field] = LocalTime::fromInput($data[$field]);
             }

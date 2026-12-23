@@ -52,7 +52,7 @@ class EventRegistrationEditor
         }
 
         return $user && (int) $registration->user_id === (int) $user->getAuthIdentifier()
-            && $registration->event && ! $registration->event->registrationClosedReason();
+            && $registration->event && ! $registration->event->registrationClosedReason(ignoreOpening: true);
     }
 
     /** The form (form schema) for an event. */
