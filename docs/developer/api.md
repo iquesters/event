@@ -8,7 +8,7 @@ After adding or changing routes on a server that caches routes, run `php artisan
 
 | | |
 |---|---|
-| `GET /public/events` | Public events; signed in, also the person's organisations' members-only ones. `q`, `when=upcoming\|week\|past`, `mode=in_person\|online`, `price=free\|paid`, `organisation`, `mine=1`, `page`, `per_page` (max 50). |
+| `GET /public/events` | Public events; signed in, also the person's organisations' members-only ones. `q`, `when=upcoming\|week\|past`, `mode=in_person\|online`, `price=free\|paid`, `organisation`, `mine=1`, `page`, `per_page` (max 50). Events of a test organisation (`is_test` in `organisation_metas`) come last in every order. |
 | `GET /public/events/{uid}` | One event: the card, the description, tickets, seats left, going / interested, the viewer's `registration_status`, `register_url`. |
 
 Signed in means the website's session, or an app's `Authorization: Bearer {token}` (Sanctum).

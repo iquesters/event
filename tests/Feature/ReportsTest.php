@@ -2,6 +2,7 @@
 
 namespace Iquesters\Event\Tests\Feature;
 
+use Iquesters\Event\Contracts\MembershipDetails;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Reports\EventNumbers;
@@ -57,5 +58,87 @@ class ReportsTest extends TestCase
             $report->query($scope)->whereRaw("{$filter['sql']} = ?", ['x'])->count();
         }
         $this->assertCount(3, $report->cards($scope));
+    }
+
+    public function test_an_organisations_own_member_questions_are_columns_to_choose(): void
+    {
+        $school = $this->makeOrganisation('School');
+        $club = $this->makeOrganisation('Club');
+        $event = $this->makeEvent($school);
+        $this->makeEvent($club);
+        $report = new RegistrationsReport;
+        $own = fn (array $ids) => array_filter($report->columns(new ReportScope($ids)), fn ($key) => str_starts_with($key, 'member_'), ARRAY_FILTER_USE_KEY);
+        $this->app->offsetUnset(MembershipDetails::class);
+        $this->assertSame([], $own([$school->id]), 'no membership module');
+
+        $this->app->instance(MembershipDetails::class, new class($school->id) implements MembershipDetails
+        {
+            public function __construct(private int $schoolId) {}
+
+            public function memberLabel(Event $event): string
+            {
+                return 'Alumnus';
+            }
+
+            public function fields(Event $event): array
+            {
+                return (int) $event->organisation_id !== $this->schoolId ? [] : [
+                    ['id' => 'school_level', 'label' => 'Studied up to', 'type' => 'select', 'options' => [['value' => 'isc', 'label' => 'ISC']]],
+                    ['id' => 'school_year', 'label' => 'Year of passing', 'type' => 'number'],
+                    ['id' => "x' OR 1=1", 'label' => 'Bad', 'type' => 'text'],
+                ];
+            }
+
+            public function validate(Event $event, array $values): array
+            {
+                return [[], []];
+            }
+
+            public function prefill(Event $event, $user): array
+            {
+                return [];
+            }
+        });
+
+        // Only the organisation that asks them has them; together: both have the list.
+        $this->assertSame([], $own([$club->id]));
+        $this->assertSame([], $own([]));
+        $this->assertSame(['member_school_level', 'member_school_year'], array_keys($own([$school->id])));
+        $columns = $own([$school->id, $club->id]);
+        $this->assertSame(['Studied up to', 'Year of passing'], array_values(array_column($columns, 'label')));
+        $this->assertSame([false, false], array_values(array_column($columns, 'default')));
+        $this->assertSame(['isc' => ['ISC', 'plain']], $columns['member_school_level']['options']);
+
+        // The answers of the person registering, never a guest's; a registration without any: empty.
+        $this->register($event, 1, EventRegistration::STATUS_REGISTERED);
+        $this->register($event, 0, EventRegistration::STATUS_REGISTERED);
+        EventRegistration::query()->orderBy('id')->first()->savePeople([
+            ['role' => 'registrant', 'name' => 'Asha', 'member' => true, 'member_input' => ['school_level' => 'isc', 'school_year' => 2005]],
+            ['role' => 'guest', 'name' => 'Priya', 'member' => true, 'member_input' => ['school_level' => 'icse', 'school_year' => 1999]],
+        ]);
+        $query = $report->query(new ReportScope([$school->id]));
+        foreach ($columns as $key => $column) {
+            $query->selectRaw("{$column['sql']} as {$key}");
+        }
+        $rows = $query->orderByRaw($columns['member_school_year']['sql'].' desc')->get();
+        // Their filters come with the column: the choices of a list, or the numbers answered (not a guest's).
+        $filters = array_filter($report->filters(new ReportScope([$school->id])), fn ($key) => str_starts_with($key, 'member_'), ARRAY_FILTER_USE_KEY);
+        $this->assertSame(['member_school_level' => ['isc' => 'ISC'], 'member_school_year' => [2005 => '2005']], array_map(fn ($f) => $f['options'], $filters));
+        $this->assertSame(array_keys($filters), array_values(array_column($filters, 'column')));
+        foreach (['2005' => 1, '1999' => 0] as $year => $count) {
+            $this->assertSame($count, $report->query(new ReportScope([$school->id]))->whereRaw($filters['member_school_year']['sql'].' = ?', [(string) $year])->count());
+        }
+        $this->assertArrayNotHasKey('member_school_year', $report->filters(new ReportScope([$club->id])));
+        $this->assertArrayNotHasKey('organisation', $report->filters(new ReportScope([$school->id, $club->id])), 'chosen at the top of the page');
+        $this->assertSame([['isc', '2005'], [null, null]], $rows->map(fn ($r) => [$r->member_school_level, $r->member_school_year])->all());
+
+        // Sorted as numbers, though kept as text: 9 before 10 before 2005.
+        foreach ([10, 9] as $year) {
+            $this->register($event, 0, EventRegistration::STATUS_REGISTERED);
+            EventRegistration::query()->latest('id')->first()->savePeople([['role' => 'registrant', 'name' => 'Bina', 'member' => true, 'member_input' => ['school_year' => $year]]]);
+        }
+        $year = $columns['member_school_year'];
+        $this->assertSame(['9', '10', '2005'], $report->query(new ReportScope([$school->id]))->selectRaw("{$year['sql']} as answer")
+            ->orderByRaw("{$year['sort']} asc")->pluck('answer')->filter()->values()->all());
     }
 }

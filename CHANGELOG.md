@@ -5,6 +5,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added (24 Dec): test organisations' events come last
+- **Events of an organisation marked as a test come after the others** in the public list, whichever order is chosen (needs organisation 2.9; with an older one nothing changes).
+
+### Changed (24 Dec): the newest event first
+- **Manage events lists the event created last first**, not by the event's own date. A column header still sorts by that column.
+
+### Changed (24 Dec): the organisation is chosen only at the top
+- **The Registrations report has no Organisation filter any more**: with one organisation chosen at the top it shows that one, with *All organisations* every one, and the Organisation column says which.
+
+### Added (24 Dec): an organisation's own member questions in the Registrations report
+- **The *Columns* list of the Registrations report has what the organisation asks its members when they register** (the membership module's `MembershipDetails::fields()`, e.g. *Studied up to*, *Year of passing*, *Left after class*), not ticked at first. An organisation that asks nothing has none. The answers are those of the person who registered, not of their guests; they can be sorted and downloaded like the other columns.
+- **Each that is a list or a number has a filter** (e.g. *Year of passing*: 2020), there while its column is shown (needs the report module's filters that come with a column; with an older one they are always there).
+
 ### Fixed (23 Dec): choosing between several tickets
 - **The Ticket field is required and has no *Chosen for me* where nothing can decide it**: two or more tickets fit the person, and no membership or seat narrows it. Before, the form could be left as it was, showed no price, and only the bill said *Choose a ticket*. Where age, membership or a seat decides, *Chosen for me* stays.
 
