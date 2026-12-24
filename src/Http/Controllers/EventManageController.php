@@ -321,7 +321,25 @@ class EventManageController extends Controller
             'registration' => $registration,
             'payUrl' => $registration->order && ! $registration->order->isPaid() && Route::has('payment.pay')
                 ? route('payment.pay', $registration->order->uid) : null,
+            'recordPaymentUrl' => self::recordPaymentUrl($request, $registration),
         ]);
+    }
+
+    /**
+     * Payment's "Record a payment" for the registration's order, filled in, for who manages its
+     * payments: the person paid the organisers directly. None once details were sent (they wait
+     * in Payments), it is paid or cancelled, or with a payment module without that page.
+     */
+    private static function recordPaymentUrl(Request $request, EventRegistration $registration): ?string
+    {
+        $order = $registration->order;
+        if (! $order || ! Route::has('payment.orders.record')
+            || ! in_array($order->status, [Order::STATUS_AWAITING_PAYMENT, Order::STATUS_REJECTED], true)
+            || ! \Iquesters\Payment\Support\PaymentAccess::canManage($request->user(), $order)) {
+            return null;
+        }
+
+        return route('payment.orders.record', ['uid' => $order->uid, 'return' => route('events.manage.registrations.show', $registration->uid, false)]);
     }
 
     private const STATUS_TONES = [
@@ -381,6 +399,7 @@ class EventManageController extends Controller
                 && $registration->order->status === Order::STATUS_AWAITING_PAYMENT ? EventForms::UNLOCK_REGISTRATION : null,
             'payUrl' => $registration->order && ! $registration->order->isPaid() && Route::has('payment.pay')
                 ? route('payment.pay', $registration->order->uid) : null,
+            'recordPaymentUrl' => self::recordPaymentUrl($request, $registration),
         ]);
     }
 
