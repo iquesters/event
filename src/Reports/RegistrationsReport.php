@@ -106,7 +106,9 @@ class RegistrationsReport extends Report
             'type' => $field['options'] ? 'status' : 'text', // text: a year is not 2,005
             'sql' => $field['sql'],
             'default' => false,
-        ] + ($field['options'] ? ['options' => array_map(fn (string $label) => [$label, 'plain'], $field['options'])] : []), $this->memberFields($scope));
+        ] + ($field['options'] ? ['options' => array_map(fn (string $label) => [$label, 'plain'], $field['options'])] : [])
+            // Answers are kept as text: 9 comes before 10.
+            + ($field['number'] ? ['sort' => "CAST({$field['sql']} AS DECIMAL(20,4))"] : []), $this->memberFields($scope));
     }
 
     /**

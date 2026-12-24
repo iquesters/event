@@ -131,5 +131,14 @@ class ReportsTest extends TestCase
         $this->assertArrayNotHasKey('member_school_year', $report->filters(new ReportScope([$club->id])));
         $this->assertArrayNotHasKey('organisation', $report->filters(new ReportScope([$school->id, $club->id])), 'chosen at the top of the page');
         $this->assertSame([['isc', '2005'], [null, null]], $rows->map(fn ($r) => [$r->member_school_level, $r->member_school_year])->all());
+
+        // Sorted as numbers, though kept as text: 9 before 10 before 2005.
+        foreach ([10, 9] as $year) {
+            $this->register($event, 0, EventRegistration::STATUS_REGISTERED);
+            EventRegistration::query()->latest('id')->first()->savePeople([['role' => 'registrant', 'name' => 'Bina', 'member' => true, 'member_input' => ['school_year' => $year]]]);
+        }
+        $year = $columns['member_school_year'];
+        $this->assertSame(['9', '10', '2005'], $report->query(new ReportScope([$school->id]))->selectRaw("{$year['sql']} as answer")
+            ->orderByRaw("{$year['sort']} asc")->pluck('answer')->filter()->values()->all());
     }
 }
