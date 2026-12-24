@@ -5,6 +5,8 @@ namespace Iquesters\Event\Reports;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
+use Iquesters\Event\Contracts\MembershipDetails;
+use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Foundation\Reporting\Report;
 use Iquesters\Foundation\Reporting\ReportScope;
@@ -87,24 +89,89 @@ class RegistrationsReport extends Report
             'reference' => ['label' => 'Order', 'type' => 'text', 'sql' => 'orders.reference', 'search' => true, 'default' => false],
             'status' => ['label' => 'Status', 'type' => 'status', 'sql' => 'event_registrations.status', 'options' => $this->statuses()],
             'amount' => ['label' => 'Amount', 'type' => 'money', 'sql' => 'COALESCE(orders.total, 0)'],
-        ];
+        ] + $this->memberColumns($scope);
+    }
+
+    /**
+     * What the membership module asks a member of these organisations when they register (e.g.
+     * community's school level and year of passing), as answered by the person registering. Each
+     * organisation has its own; not shown until chosen.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function memberColumns(ReportScope $scope): array
+    {
+        return array_map(fn (array $field) => [
+            'label' => $field['label'],
+            'type' => $field['options'] ? 'status' : 'text', // text: a year is not 2,005
+            'sql' => $field['sql'],
+            'default' => false,
+        ] + ($field['options'] ? ['options' => array_map(fn (string $label) => [$label, 'plain'], $field['options'])] : []), $this->memberFields($scope));
+    }
+
+    /**
+     * A filter for each of those that is a list, or a number (then: the ones answered). It is
+     * there with its column.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function memberFilters(ReportScope $scope): array
+    {
+        $filters = [];
+        foreach ($this->memberFields($scope) as $key => $field) {
+            $options = $field['options'];
+            if (! $options && $field['number']) {
+                $options = $this->query($scope)->selectRaw("{$field['sql']} as answer")->distinct()->pluck('answer')
+                    ->filter(fn ($answer) => is_numeric($answer))->sortDesc()->take(300)->mapWithKeys(fn ($answer) => [(string) $answer => (string) $answer])->all();
+            }
+            if ($options) {
+                $filters[$key] = ['label' => $field['label'], 'all' => 'All', 'sql' => $field['sql'], 'options' => $options, 'column' => $key];
+            }
+        }
+
+        return $filters;
+    }
+
+    /** @return array<string, array{label: string, number: bool, options: array<int|string, string>, sql: string}> */
+    private function memberFields(ReportScope $scope): array
+    {
+        if ($scope->isEmpty() || ! app()->bound(MembershipDetails::class)) {
+            return [];
+        }
+        $details = app(MembershipDetails::class);
+        $newest = Event::query()->whereIn('organisation_id', $scope->organisationIds)->groupBy('organisation_id')->selectRaw('MAX(id)');
+        $fields = [];
+        foreach (Event::query()->with('organisation')->whereIn('id', $newest)->orderBy('id')->get() as $event) {
+            foreach ($details->fields($event) as $field) {
+                $id = (string) ($field['id'] ?? '');
+                if (! preg_match('/^[a-z0-9_]{1,50}$/', $id)) {
+                    continue; // it goes into the SQL below
+                }
+                $fields['member_'.$id] ??= [
+                    'label' => (string) ($field['label'] ?? $id),
+                    'number' => ($field['type'] ?? '') === 'number',
+                    'options' => [],
+                    'sql' => "(SELECT person_metas.meta_value FROM event_registration_person_metas AS person_metas
+                        INNER JOIN event_registration_people AS people ON people.id = person_metas.ref_parent
+                        WHERE people.registration_id = event_registrations.id AND people.role = 'registrant'
+                        AND person_metas.meta_key = 'member_input.{$id}' AND person_metas.status = 'active' LIMIT 1)",
+                ];
+                $fields['member_'.$id]['options'] += collect($field['options'] ?? [])->mapWithKeys(fn (array $o) => [(string) $o['value'] => (string) $o['label']])->all();
+            }
+        }
+
+        return $fields;
     }
 
     public function filters(ReportScope $scope): array
     {
-        $filters = [
+        return [
             'event' => ['label' => 'Event', 'all' => 'All events', 'sql' => 'events.uid', 'options' => DB::table('events')
                 ->whereIn('organisation_id', $scope->organisationIds)->orderByDesc('starts_at')->limit(300)->get(['uid', 'title', 'starts_at'])
                 ->mapWithKeys(fn ($e) => [$e->uid => $e->title.($e->starts_at ? ' · '.LocalTime::format($e->starts_at, LocalTime::style('date')) : '')])->all()],
             'status' => ['label' => 'Status', 'all' => 'All statuses', 'sql' => 'event_registrations.status', 'options' => EventRegistration::LABELS],
             'checked_in' => ['label' => 'Came', 'all' => 'Everyone', 'sql' => self::CAME_SQL, 'options' => array_map(fn ($c) => $c[0], self::CAME)],
-        ];
-        if (count($scope->organisationIds) > 1) {
-            $filters['organisation'] = ['label' => 'Organisation', 'all' => 'All organisations', 'sql' => 'organisations.uid',
-                'options' => DB::table('organisations')->whereIn('id', $scope->organisationIds)->orderBy('name')->pluck('name', 'uid')->all()];
-        }
-
-        return $filters;
+        ] + $this->memberFilters($scope);
     }
 
     public function quickFilters(): array
