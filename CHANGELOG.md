@@ -5,6 +5,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added (24 Dec): test organisations' events come last
+- **Events of an organisation marked as a test come after the others** in the public list, whichever order is chosen (needs organisation 2.9; with an older one nothing changes).
+
+### Changed (24 Dec): the newest event first
+- **Manage events lists the event created last first**, not by the event's own date. A column header still sorts by that column.
+
 ### Changed (24 Dec): the organisation is chosen only at the top
 - **The Registrations report has no Organisation filter any more**: with one organisation chosen at the top it shows that one, with *All organisations* every one, and the Organisation column says which.
 

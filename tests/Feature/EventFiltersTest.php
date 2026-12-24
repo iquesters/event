@@ -124,6 +124,28 @@ class EventFiltersTest extends TestCase
         $this->getJson(self::API.'?sort=cheapest')->assertStatus(422);
     }
 
+    public function test_test_organisations_events_come_last_in_every_order(): void
+    {
+        if (! method_exists(\Iquesters\Organisation\Support\PublicOrganisations::class, 'testLast')) {
+            $this->markTestSkipped('Needs organisation 2.9.');
+        }
+        $test = $this->makeOrganisation('Test Club');
+        $test->metas()->create(['meta_key' => 'is_test', 'meta_value' => '1', 'status' => 'active']);
+        $real = $this->makeOrganisation('Real Club');
+        $public = ['visibility' => Event::VISIBILITY_PUBLIC];
+        $this->makeEvent($real, $public + ['title' => 'Real Late', 'starts_at' => now()->addDays(20)]);
+        $this->makeEvent($real, $public + ['title' => 'Real Soon', 'starts_at' => now()->addDays(10)]);
+        Carbon::setTestNow(now()->addMinute());
+        $busy = $this->makeEvent($test, $public + ['title' => 'Dummy', 'starts_at' => now()->addDay()]);
+        EventRegistration::create(['event_id' => $busy->id, 'user_id' => $this->makeUser()->id, 'status' => EventRegistration::STATUS_REGISTERED, 'guests' => 3]);
+
+        $this->assertSame(['Real Soon', 'Real Late', 'Dummy'], $this->titles($this->getJson(self::API)));
+        foreach (['popular', 'newest'] as $sort) {
+            $this->assertSame('Dummy', $this->titles($this->getJson(self::API.'?sort='.$sort))[2], $sort);
+        }
+        $this->assertSame(['Dummy'], $this->titles($this->getJson(self::API.'?per_page=2&page=2')));
+    }
+
     public function test_facets_count_each_option_with_the_other_filters(): void
     {
         $org = $this->makeOrganisation('Riverside Club');

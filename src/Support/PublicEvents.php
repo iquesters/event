@@ -61,6 +61,11 @@ class PublicEvents
     {
         $past = ($filters['when'] ?? null) === 'past';
         $query = self::filtered($viewer, $filters);
+        // Test organisations' events after the others, in every order (organisation 2.9 and later).
+        $organisations = 'Iquesters\Organisation\Support\PublicOrganisations';
+        if (method_exists($organisations, 'testLast')) {
+            $organisations::testLast($query, 'events.organisation_id');
+        }
 
         return match ($filters['sort'] ?? 'soonest') {
             'popular' => $query->select('events.*')->selectSub(self::goingSql(), 'going_count')

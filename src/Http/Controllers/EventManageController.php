@@ -115,7 +115,11 @@ class EventManageController extends Controller
                 $sorted = true;
             }
         }
-        $sorted ? $query->orderByDesc('events.id') : $query->orderByDesc('starts_at');
+        // No column chosen: the event made last comes first.
+        if (! $sorted) {
+            $query->orderByDesc('events.created_at');
+        }
+        $query->orderByDesc('events.id');
 
         $rows = $query->skip($offset)->take($length)->get()->map(fn (Event $e) => $this->row($e))->all();
 
