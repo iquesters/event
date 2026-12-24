@@ -11,7 +11,7 @@
 <div class="d-grid gap-3">
     <a href="{{ route('events.manage.attendees', $event->uid) }}" class="small text-decoration-none"><i class="fas fa-fw fa-arrow-left"></i> Attendees of {{ $event->title }}</a>
 
-    @include('event::manage.partials.registration-card', ['event' => $event, 'registration' => $registration, 'payUrl' => $payUrl])
+    @include('event::manage.partials.registration-card', ['event' => $event, 'registration' => $registration, 'payUrl' => $payUrl, 'recordPaymentUrl' => $recordPaymentUrl])
 
     @if ($editFormId)
         {{-- Form schema event-registration-admin-edit-{event uid}; {uid} = the registration. Any time. --}}

@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed (24 Dec): record a payment from the registration
+- **A registration waiting for payment has *Record a payment*** in place of *Pay page* (which only opens for the person who pays): payment's form with the order filled in, for someone who paid the organisers directly. The pay link to send stays. Needs the next payment release; with an older one there is no button.
+
 ### Added (24 Dec): test organisations' events come last
 - **Events of an organisation marked as a test come after the others** in the public list, whichever order is chosen (needs organisation 2.9; with an older one nothing changes).
 

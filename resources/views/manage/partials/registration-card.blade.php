@@ -70,8 +70,10 @@
             @if ($registration->note)<p class="mb-2 text-muted">Note: {{ $registration->note }}</p>@endif
 
             <div class="d-flex flex-wrap gap-2 align-items-center">
+                @if ($recordPaymentUrl ?? null)
+                    <a href="{{ $recordPaymentUrl }}" class="btn btn-sm btn-primary">Record a payment</a>
+                @endif
                 @if ($payUrl)
-                    <a href="{{ $payUrl }}" class="btn btn-sm btn-outline-primary">Pay page</a>
                     <span class="text-muted">Pay link to send: <span class="font-monospace text-break">{{ $payUrl }}</span></span>
                 @endif
             </div>
