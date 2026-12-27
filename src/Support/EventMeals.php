@@ -92,7 +92,8 @@ final class EventMeals
     /** @return list<array<string, mixed>> */
     public static function settingsFields(): array
     {
-        $here = ['field' => 'location_type', 'equals' => ['in_person', 'hybrid']];
+        // Coming in person, and booked here (on another website, food is theirs).
+        $here = [['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], BookingLink::HERE];
         $paid = ['field' => 'meal_mode', 'equals' => self::PAID];
 
         return [

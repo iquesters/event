@@ -133,7 +133,9 @@
                     @if ($passes['note'])<p class="small text-muted mb-3">{{ $passes['note'] }}</p>@endif
                 @endif
 
-                @if ($passes['sold_out'])
+                @if ($event->isBookedElsewhere())
+                    @include('event::partials.booking-link', ['event' => $event, 'button' => 'btn btn-theme w-100'])
+                @elseif ($passes['sold_out'])
                     @if ($event->is_paid && $membershipUrl)
                         <a href="{{ $membershipUrl }}" class="btn btn-outline-secondary w-100 mt-3 rounded-3">Become a member of {{ $event->organisation?->name }}</a>
                     @endif

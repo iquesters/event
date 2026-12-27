@@ -9,9 +9,13 @@ use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventBookingVisit;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Services\BookingVisits;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
+use Iquesters\Event\Support\BookingLink;
+use Iquesters\Event\Support\EventAccess;
 use Iquesters\Event\Support\EventBooking;
 use Iquesters\Event\Support\EventMeals;
 use Iquesters\Event\Support\EventPaidRegistrar;
@@ -105,7 +109,11 @@ class PublicEventApiController extends Controller
 
         $passes = $this->passes($event, $viewer);
 
-        return ApiResponse::success(PublicEvents::card($event, $registration ? [(int) $event->id => $registration->status] : []) + [
+        $card = PublicEvents::card($event, $registration ? [(int) $event->id => $registration->status] : []);
+        // Booked on another website: what the button opens (it counts the click).
+        $card['booking']['open_url'] = BookingLink::openUrl($event, $viewer);
+
+        return ApiResponse::success($card + [
             'description' => $event->description,
             'type' => $event->type,
             'maps_url' => $event->isOnline() ? null : $event->maps_url,
@@ -146,8 +154,29 @@ class PublicEventApiController extends Controller
             // No registration now because the last one wasn't paid in time: the note to show (null: none).
             'my_expired_note' => EventBooking::cancelNote($expired?->cancel_reason),
             // Registering happens on the website for now (members' page, with ?register=1).
-            'register_url' => PublicSite::route('events.show', ['uid' => $event->uid, 'register' => 1]),
+            'register_url' => $event->isBookedElsewhere() ? BookingLink::pageUrl($event) : PublicSite::route('events.show', ['uid' => $event->uid, 'register' => 1]),
         ], 'Event.');
+    }
+
+    /**
+     * POST /api/event/v1/public/events/{uid}/booking-views {agent, who?, place?}: someone opened the
+     * page of an event booked on another website. From our website (agent: their browser; who:
+     * BookingVisits::who(), as it asks for all its visitors and sends no address), or from the
+     * app (place "app"; agent: the phone). The event's own admins aren't counted.
+     */
+    public function bookingView(Request $request, BookingVisits $visits, string $uid): JsonResponse
+    {
+        $data = $request->validate(['agent' => ['required', 'string', 'max:1000'], 'who' => ['required_unless:place,app', 'nullable', 'string', 'regex:/^[0-9a-f]{64}$/'], 'place' => ['nullable', Rule::in(EventBookingVisit::PLACES)]]);
+        $viewer = $this->viewer($request);
+        $event = PublicEvents::find($viewer, $uid);
+        if (! $event) {
+            return ApiResponse::notFound('Event not found.');
+        }
+        if (! $viewer || ! EventAccess::canManageEvent($viewer, $event)) {
+            $visits->record($event, EventBookingVisit::VIEW, $data['place'] ?? EventBookingVisit::PLACES[0], $data['agent'], $data['who'] ?? BookingVisits::who((string) $request->ip(), $data['agent']));
+        }
+
+        return ApiResponse::success(null, 'OK');
     }
 
     /**

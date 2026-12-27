@@ -33,7 +33,7 @@ use Iquesters\Event\Http\Controllers\Api\RegisterApiController;
 use Iquesters\Foundation\Support\Uid;
 
 Route::prefix('public')->name('public.')
-    ->middleware('throttle:60,1,event-public')
+    ->middleware('throttle:event-public')
     ->group(function () {
         Route::get('events', [PublicEventApiController::class, 'index'])->name('events.index');
         Route::get('events/facets', [PublicEventApiController::class, 'facets'])->name('events.facets');
@@ -41,6 +41,8 @@ Route::prefix('public')->name('public.')
         // Venue and seating: the seat map (signed in, the viewer's own seats and holds are marked).
         Route::get('events/{uid}/seats', [PublicEventApiController::class, 'seats'])->where('uid', Uid::PATTERN)->name('events.seats');
     });
+// Events booked on another website: our website tells us someone opened the page (all its visitors come from one address).
+Route::post('public/events/{uid}/booking-views', [PublicEventApiController::class, 'bookingView'])->where('uid', Uid::PATTERN)->middleware('throttle:event-booking-views')->name('public.events.booking-views');
 
 Route::middleware('auth:sanctum')->prefix('me')->name('me.')->group(function () {
     Route::get('registrations', [MyRegistrationsApiController::class, 'index'])->name('registrations.index');

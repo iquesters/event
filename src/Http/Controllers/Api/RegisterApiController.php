@@ -78,6 +78,9 @@ class RegisterApiController extends Controller
     public function quote(Request $request, string $uid): JsonResponse
     {
         $event = $this->find($request, $uid);
+        if ($event?->isBookedElsewhere()) {
+            return ApiResponse::validationError([], (string) $event->registrationClosedReason());
+        }
         if (! $event || ! $event->is_paid) {
             return ApiResponse::notFound('Event not found.');
         }
@@ -146,6 +149,9 @@ class RegisterApiController extends Controller
     public function holdSeats(Request $request, string $uid): JsonResponse
     {
         $event = $this->find($request, $uid);
+        if ($event?->isBookedElsewhere()) {
+            return ApiResponse::validationError([], (string) $event->registrationClosedReason());
+        }
         if (! $event || ! $this->seating->isOn($event)) {
             return ApiResponse::notFound('This event has no seat map.');
         }

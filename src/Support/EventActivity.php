@@ -63,6 +63,7 @@ final class EventActivity
         'organisation_id', 'title', 'type', 'status', 'visibility', 'starts_at', 'ends_at', 'registration_opens_at', 'registration_closes_at', 'registration_open',
         'location_type', 'venue', 'city', 'venue_id', 'venue_arrangement', 'capacity', 'is_paid', 'child_age', 'ask_donation',
         'with_membership', 'meal_mode', 'meal_price', 'meal_required', 'feedback_enabled', 'feedback_anonymous', 'ask_days',
+        'booking_mode', 'booking_label', 'booking_price_text',
     ];
 
     /** Columns that change with every save. */
@@ -107,6 +108,10 @@ final class EventActivity
             } else {
                 $others[] = $column;
             }
+        }
+        // The booking link by its website: the link itself may hold a mobile (https://wa.me/…).
+        if ($old->bookingHost() !== $event->bookingHost()) {
+            $changes['booking_site'] = [$old->bookingHost(), $event->bookingHost()];
         }
         // Its tickets, when they were read before the save (the event form; other saves don't touch them).
         if ($old->relationLoaded('tickets') && ($before = self::tickets($old)) !== ($after = self::tickets($event, true))) {

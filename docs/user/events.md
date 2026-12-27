@@ -9,7 +9,7 @@ Open **Events → Manage events** and press **New event**. Setting up an event g
 3. **Page look** (optional): the cover image and colour.
 4. **Features** (optional): what this event needs, e.g. Venue and seating, Days and sessions.
 5. **Seating** (with Venue and seating ticked): the venue whose seats people choose.
-6. **Registration:** registration on or off, the number of places (leave empty for no limit) and the first and last day to register. Before the first day, people see the event and when registration opens; leave it empty to open straight away.
+6. **Registration:** registration on or off, the number of places (leave empty for no limit) and the first and last day to register. Before the first day, people see the event and when registration opens; leave it empty to open straight away. For an event people book on the organiser's own website, see *Booked on another website* below.
 7. **Tickets:** for a paid event, the tickets and their prices.
 8. **Feedback** (optional): ask attendees how it went.
 9. **Review and publish:** everything you entered, with **Edit** next to each step; then **Who can see it** (members of your organisation, or everyone on a public page) and the **Status**:
@@ -18,6 +18,8 @@ Open **Events → Manage events** and press **New event**. Setting up an event g
    - **Cancelled:** it stays visible, marked cancelled, and nobody can register.
 
 Editing an event uses the same steps; every step is open, so click the one you want, change it and press **Save** (it is on every step).
+
+**Booked on another website:** an event's bookings can be taken on the organiser's own link instead (their website, a ticket site or WhatsApp). Only a super admin can choose this, event by event: on the first step, *Basics*, *How people book* → **On another website**, then the booking link, and if you like the button's text and a price text such as "From ₹2,000". As an organisation's admin, make the event, keep it a draft and send the link to a super admin, who adds it and publishes. You then see the link on the *Review* step and can try it with **Test link**. The event page shows everything else as usual; its button opens the link, and payment, passes and refunds are handled there. Features, places, food, tickets, feedback and the link to join online don't apply, so they go from the form. *Registration open* and the first and last day to register still decide when the button is there. An event people have already registered for can't change to this.
 
 **Attendees** lists who registered, with their guests and notes. **Download CSV** gives the same list for Excel.
 

@@ -4,6 +4,7 @@ namespace Iquesters\Event\Support;
 
 use Illuminate\Support\Facades\Schema;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventBookingVisit;
 use Iquesters\Event\Models\EventFeedbackResponse;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Models\EventRegistrationEdit;
@@ -149,6 +150,7 @@ final class AccountData
         }
         EventRegistration::query()->where('added_by', $from)->update(['added_by' => $to]);
         EventRegistrationEdit::query()->where('user_id', $from)->update(['user_id' => $to]);
+        EventBookingVisit::query()->where('user_id', $from)->update(['user_id' => $to]);
 
         $keptFeedback = EventFeedbackResponse::query()->where('user_id', $to)->pluck('event_id')->all();
         EventFeedbackResponse::query()->where('user_id', $from)->whereNotIn('event_id', $keptFeedback)->update(['user_id' => $to]);

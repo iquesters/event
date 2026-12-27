@@ -2,9 +2,11 @@
 
 namespace Iquesters\Event\Tests\Feature;
 
+use Iquesters\Event\Enums\Module;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Tests\TestCase;
+use Iquesters\Foundation\Support\ConfProvider;
 
 /**
  * The events anyone may find: /explore/events and /api/event/v1/public/events (the apps).
@@ -164,5 +166,12 @@ class ExploreEventsTest extends TestCase
             ->assertJsonPath('response_schema.data.my_registration_uid', $waiting->uid);
         // The website's card shows its Pay now tag (not hidden) for that event.
         $this->assertMatchesRegularExpression('/data-f="to-pay"\s*>/', $this->get('/explore/events')->assertOk()->getContent());
+    }
+
+    public function test_how_often_one_address_may_ask_is_a_setting(): void
+    {
+        $this->getJson(self::API)->assertOk()->assertHeader('X-RateLimit-Limit', '1500');
+        ConfProvider::from(Module::EVENT)->update(['public_requests_per_minute' => 75]);
+        $this->getJson(self::API)->assertOk()->assertHeader('X-RateLimit-Limit', '75');
     }
 }

@@ -96,8 +96,9 @@ class PublicEvents
             ->when(! empty($f('mine')), fn (Builder $q) => $q->whereIn('organisation_id', self::memberOrganisationIds($viewer) ?: [0]))
             ->when($f('mode') === 'in_person', fn (Builder $q) => $q->whereIn('location_type', [Event::LOCATION_IN_PERSON, Event::LOCATION_HYBRID]))
             ->when($f('mode') === 'online', fn (Builder $q) => $q->whereIn('location_type', [Event::LOCATION_ONLINE, Event::LOCATION_HYBRID]))
-            ->when($f('price') === 'free', fn (Builder $q) => $q->where('is_paid', false))
-            ->when($f('price') === 'paid', fn (Builder $q) => $q->where('is_paid', true))
+            // Booked on another website: only that website knows the price, so neither.
+            ->when($f('price') === 'free', fn (Builder $q) => $q->where('is_paid', false)->where('booking_mode', Event::BOOKING_OWN))
+            ->when($f('price') === 'paid', fn (Builder $q) => $q->where('is_paid', true)->where('booking_mode', Event::BOOKING_OWN))
             ->when($types !== [], fn (Builder $q) => $q->whereIn('type', $types))
             ->when($cities !== [], fn (Builder $q) => $q->whereIn('city', $cities))
             ->when($organisations !== [], fn (Builder $q) => $q->whereHas('organisation', fn (Builder $q) => $q->whereIn('uid', $organisations)))
@@ -347,6 +348,9 @@ class PublicEvents
             },
             'registration_open' => $closed === null,
             'registration_closed_reason' => $closed,
+            // Booked on another website: its link and words (mode: own | external). Nobody registers
+            // here then, so registration_open is false and booking.open says whether they can book there.
+            'booking' => BookingLink::payload($event),
             // Any active registration (confirmed, waiting to pay, payment being checked).
             'registered' => $myStatus !== null,
             // Which one: registered (confirmed) | awaiting_payment | payment_under_review | null.
@@ -379,6 +383,9 @@ class PublicEvents
     /** "₹600" when there is one price, "From ₹500" when there are several. */
     private static function priceLabel(Event $event, ?float $priceFrom): string
     {
+        if ($event->isBookedElsewhere()) {
+            return $event->booking_price_text ?: 'See booking site';
+        }
         if (! $event->is_paid) {
             return 'Free';
         }

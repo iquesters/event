@@ -51,7 +51,7 @@
                         </div>
                     </div>
                     <span class="op-btn op-btn-outline d-none d-sm-inline-flex py-2 px-3 small flex-shrink-0">
-                        {{ $key === 'past' ? 'See event' : ($event->is_paid ? \Iquesters\Event\Support\EventWords::t('Get tickets') : 'Register') }}<i class="fas fa-arrow-right"></i>
+                        {{ $key === 'past' ? 'See event' : ($event->isBookedElsewhere() ? \Iquesters\Event\Support\BookingLink::label($event) : ($event->is_paid ? \Iquesters\Event\Support\EventWords::t('Get tickets') : 'Register')) }}<i class="fas fa-arrow-right"></i>
                     </span>
                 </a>
             @endforeach

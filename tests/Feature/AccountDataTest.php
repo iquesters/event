@@ -4,6 +4,7 @@ namespace Iquesters\Event\Tests\Feature;
 
 use Iquesters\Commerce\Models\Order;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventBookingVisit;
 use Iquesters\Event\Models\EventFeedbackResponse;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Models\EventSession;
@@ -129,9 +130,11 @@ class AccountDataTest extends TestCase
         $keptRegistration = $this->registration($shared, $kept->id, ['note' => null]);
         $otherShared = $this->registration($shared, $other->id, ['note' => null]);
         $otherOnly = $this->registration($onlyOther, $other->id);
+        $click = EventBookingVisit::create(['event_id' => $onlyOther->id, 'organisation_id' => $organisation->id, 'kind' => 'forward', 'place' => 'page', 'device' => 'phone', 'booking_host' => 'tickets.example.com', 'visitor' => str_repeat('a', 32), 'user_id' => $other->id, 'visited_at' => now()]);
 
         $notes = AccountLifecycle::move($other->id, $kept->id);
 
+        $this->assertSame($kept->id, $click->fresh()->user_id);
         $this->assertSame($kept->id, (int) $otherOnly->fresh()->user_id);
         // Both kept (one registration per account and event), marked as the same person.
         $this->assertSame($other->id, (int) $otherShared->fresh()->user_id);

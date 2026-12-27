@@ -10,7 +10,9 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\View\View;
 use Iquesters\Commerce\Support\OrderException;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventBookingVisit;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Services\BookingVisits;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Support\EventAccess;
@@ -73,10 +75,13 @@ class EventController extends Controller
         return view('event::events.index', compact('events', 'mine', 'past'));
     }
 
-    public function show(Request $request, string $uid): View
+    public function show(Request $request, BookingVisits $visits, string $uid): View
     {
         $event = $this->find($request, $uid);
         $user = $request->user();
+        if ($event->isBookedElsewhere() && ! EventAccess::canManageEvent($user, $event)) {
+            $visits->fromRequest($event, EventBookingVisit::VIEW, EventBookingVisit::PLACES[0], $request);
+        }
         // A booking whose time ran out is cancelled first: the page doesn't offer to pay it.
         if ($user) {
             app(EventBooking::class)->expireDue($event);

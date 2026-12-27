@@ -201,6 +201,8 @@ class EventForms
                 ['id' => 'organisation_id', 'label' => 'Organisation', 'type' => 'select', 'required' => true, 'optionsFrom' => ['url' => '/events/manage/options/organisations', 'pickOnly' => true]],
                 ['id' => 'type', 'label' => 'Type', 'type' => 'select', 'optionsFrom' => ['url' => '/events/manage/options/types']],
                 ['id' => 'description', 'label' => 'Description', 'type' => 'textarea', 'rows' => 5, 'maxLength' => 10000],
+                // On another website (super admins): its link; the features, places, food, tickets and feedback below are hidden then.
+                ...BookingLink::fields(),
                 ['id' => 'when', 'type' => 'section', 'label' => 'When and where', 'description' => 'Date and time, and where: in person or online.', 'step' => 'when'],
                 ['id' => 'starts_at', 'label' => 'Starts', 'type' => 'datetime-local', 'required' => true],
                 ['id' => 'ends_at', 'label' => 'Ends', 'type' => 'datetime-local', 'required' => (bool) ($conf->require_end_time ?? false)],
@@ -213,7 +215,7 @@ class EventForms
                 ...(in_array(EventFeatures::VENUE, EventFeatures::available(), true) ? [
                     ['id' => 'venue_id', 'showWhen' => ['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], 'label' => 'Saved venue', 'type' => 'select', 'size' => 12, 'optionsFrom' => ['url' => '/events/manage/options/venues'],
                         'helperText' => 'One of your venues (Event → Venues): it fills the place in below, and people choose their seats on its seat map. Or leave it and type the place.'],
-                    ['id' => 'venue_arrangement', 'showWhen' => ['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], 'label' => 'How it is set up', 'type' => 'select', 'size' => 12, 'optionsFrom' => ['url' => '/events/manage/options/arrangements'], 'placeholder' => 'Its first (or only) set-up',
+                    ['id' => 'venue_arrangement', 'showWhen' => [['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], BookingLink::HERE], 'label' => 'How it is set up', 'type' => 'select', 'size' => 12, 'optionsFrom' => ['url' => '/events/manage/options/arrangements'], 'placeholder' => 'Its first (or only) set-up',
                         'helperText' => 'Only for a venue set up in more than one way (e.g. Theatre or Round tables).'],
                 ] : []),
                 ['id' => 'venue', 'showWhen' => ['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], 'label' => 'Place', 'type' => 'text', 'required' => true, 'maxLength' => 255, 'placeholder' => 'e.g. School auditorium'],
@@ -221,7 +223,7 @@ class EventForms
                 ['id' => 'city', 'showWhen' => ['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], 'label' => 'City', 'type' => 'text', 'maxLength' => 100, 'placeholder' => 'e.g. Kolkata', 'helperText' => 'People can find the event by its city.'],
                 ['id' => 'maps_url', 'showWhen' => ['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], 'label' => 'Google Maps link', 'type' => 'url', 'maxLength' => 500, 'placeholder' => 'https://maps.app.goo.gl/…', 'required' => (bool) ($conf->require_maps_link ?? false),
                     'helperText' => 'In Google Maps: Share → Copy link. The event page shows the map and "Open in Maps".'],
-                ['id' => 'online_url', 'showWhen' => ['field' => 'location_type', 'equals' => ['online', 'hybrid']], 'label' => 'Online link', 'type' => 'url', 'maxLength' => 255, 'placeholder' => 'https://', 'helperText' => 'Sent only to people joining online once they are registered (and shown to them on the event page); never on the public page.'],
+                ['id' => 'online_url', 'showWhen' => [['field' => 'location_type', 'equals' => ['online', 'hybrid']], BookingLink::HERE], 'label' => 'Online link', 'type' => 'url', 'maxLength' => 255, 'placeholder' => 'https://', 'helperText' => 'Sent only to people joining online once they are registered (and shown to them on the event page); never on the public page.'],
                 ['id' => 'look', 'type' => 'section', 'label' => 'Page look', 'description' => 'How the event page looks to people. Leave it: a cover is made from the title.', 'step' => 'look', 'optional' => true],
                 ['id' => 'cover_image', 'label' => 'Cover image', 'type' => 'file', 'accept' => 'image/jpeg,image/png,image/webp', 'helperText' => 'Square works best (e.g. 1000 × 1000). JPG, PNG or WEBP, up to 5 MB. Without one, a cover is made from the title in the colour below.'],
                 ['id' => 'remove_cover', 'showWhen' => ['field' => 'has_cover', 'equals' => true], 'label' => 'Remove the current cover image', 'type' => 'checkbox'],
@@ -229,14 +231,14 @@ class EventForms
                 ...self::featuresStep(),
                 ['id' => 'registration', 'type' => 'section', 'label' => 'Registration', 'description' => 'Who can come, and from when until when.', 'step' => 'registration'],
                 ['id' => 'registration_open', 'label' => 'Registration open', 'type' => 'checkbox', 'default' => true, 'helperText' => 'Untick to stop new registrations.'],
-                ['id' => 'limit_places', 'label' => 'Limit the number of places', 'type' => 'checkbox'],
+                ['id' => 'limit_places', 'showWhen' => BookingLink::HERE, 'label' => 'Limit the number of places', 'type' => 'checkbox'],
                 ['id' => 'capacity', 'showWhen' => ['field' => 'limit_places', 'equals' => true], 'label' => 'How many places', 'type' => 'number', 'min' => 1, 'helperText' => 'Everyone counts: the person registering and each guest. In person and online: only those coming in person.'],
                 ['id' => 'registration_opens_at', 'label' => 'First day and time to register', 'type' => 'datetime-local', 'helperText' => 'Before this, people see the event and when registration opens. Leave it empty to open registration straight away.'],
                 ['id' => 'registration_closes_at', 'label' => 'Last day and time to register', 'type' => 'datetime-local', 'helperText' => 'After this, nobody can register. Leave it empty to keep registration open until the event starts.'],
                 // Food: none, included, or paid (EventMeals).
                 ...EventMeals::settingsFields(),
-                ['id' => 'paid', 'type' => 'section', 'label' => 'Tickets', 'description' => 'A free event needs nothing here. For a paid one, tick the box and add each ticket with its price.', 'step' => 'tickets'],
-                ['id' => 'is_paid', 'label' => 'People pay to register', 'type' => 'checkbox', 'helperText' => 'Tick it to add tickets with their prices. Leave it for a free event.'],
+                ['id' => 'paid', 'showWhen' => BookingLink::HERE, 'type' => 'section', 'label' => 'Tickets', 'description' => 'A free event needs nothing here. For a paid one, tick the box and add each ticket with its price.', 'step' => 'tickets'],
+                ['id' => 'is_paid', 'showWhen' => BookingLink::HERE, 'label' => 'People pay to register', 'type' => 'checkbox', 'helperText' => 'Tick it to add tickets with their prices. Leave it for a free event.'],
                 [
                     'id' => 'tickets',
                     'showWhen' => $paid,
@@ -266,11 +268,12 @@ class EventForms
                 ['id' => 'with_membership', 'showWhen' => $paid, 'label' => 'Registration includes membership of the organisation', 'type' => 'checkbox', 'helperText' => "People registering join: their ticket includes the membership (a bundle in Commerce with a ticket and a membership), and they're asked the membership details (e.g. what they completed at the school and when). Guests may join too."],
                 ['id' => 'ask_donation', 'showWhen' => $paid, 'label' => 'Ask for a donation', 'type' => 'checkbox', 'helperText' => "An optional amount, paid together with the tickets. It uses the organisation's donation product in Commerce; saving makes one if there is none."],
                 ['id' => 'child_age', 'showWhen' => $paid, 'label' => 'Children are up to age (included)', 'type' => 'number', 'min' => 0, 'max' => 17, 'default' => 5, 'helperText' => 'Someone registering a child picks "Child": they get the ticket for children (e.g. free).'],
-                ['id' => 'feedback', 'type' => 'section', 'label' => 'Feedback and ratings', 'description' => 'Ask attendees how it went, once the event starts.', 'step' => 'feedback', 'stepLabel' => 'Feedback', 'optional' => true],
-                ['id' => 'feedback_enabled', 'label' => 'Ask attendees for feedback', 'type' => 'checkbox', 'helperText' => 'Opens when the event starts; questions start from the event type\'s set.'],
-                ['id' => 'feedback_anonymous', 'label' => 'Attendees may stay anonymous', 'type' => 'checkbox'],
+                ['id' => 'feedback', 'showWhen' => BookingLink::HERE, 'type' => 'section', 'label' => 'Feedback and ratings', 'description' => 'Ask attendees how it went, once the event starts.', 'step' => 'feedback', 'stepLabel' => 'Feedback', 'optional' => true],
+                ['id' => 'feedback_enabled', 'showWhen' => BookingLink::HERE, 'label' => 'Ask attendees for feedback', 'type' => 'checkbox', 'helperText' => 'Opens when the event starts; questions start from the event type\'s set.'],
+                ['id' => 'feedback_anonymous', 'showWhen' => BookingLink::HERE, 'label' => 'Attendees may stay anonymous', 'type' => 'checkbox'],
                 // Review and publish: a summary of the steps above (each with Edit), then who sees it and its status.
                 ['id' => 'publish', 'type' => 'section', 'label' => 'Review and publish', 'description' => 'Check what you entered (Edit goes back to that step), then choose who sees it and save it as a draft or publish it.', 'step' => 'publish', 'stepLabel' => 'Review', 'review' => true],
+                BookingLink::previewField(),
                 ['id' => 'visibility', 'label' => 'Who can see it', 'type' => 'select', 'required' => true, 'default' => 'members', 'options' => [
                     ['value' => 'members', 'label' => 'Members'],
                     ['value' => 'public', 'label' => 'Everyone (public page)'],
@@ -291,8 +294,8 @@ class EventForms
         }
 
         return [
-            ['id' => 'features_section', 'type' => 'section', 'label' => 'Choose features', 'description' => 'Switch on what this event needs. Always included: tickets and early bird, registration, the pay page, passes with QR, check-in, emails, feedback and the event page.', 'step' => 'features', 'stepLabel' => 'Features', 'optional' => true],
-            ['id' => 'features', 'label' => 'Feature packs', 'type' => 'checkbox', 'options' => EventFeatures::options(), 'helperText' => 'Packs marked "coming soon" are on their way. A saved venue chosen in When and where turns on Venue and seating.'],
+            ['id' => 'features_section', 'showWhen' => BookingLink::HERE, 'type' => 'section', 'label' => 'Choose features', 'description' => 'Switch on what this event needs. Always included: tickets and early bird, registration, the pay page, passes with QR, check-in, emails, feedback and the event page.', 'step' => 'features', 'stepLabel' => 'Features', 'optional' => true],
+            ['id' => 'features', 'showWhen' => BookingLink::HERE, 'label' => 'Feature packs', 'type' => 'checkbox', 'options' => EventFeatures::options(), 'helperText' => 'Packs marked "coming soon" are on their way. A saved venue chosen in When and where turns on Venue and seating.'],
         ];
     }
 

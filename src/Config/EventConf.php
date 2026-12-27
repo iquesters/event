@@ -66,6 +66,13 @@ class EventConf extends BaseConf
      */
     protected bool $email_on_cancel;
 
+    /**
+     * How often one address may ask for the public events (lists, an event, its seats) in a
+     * minute. A website that asks for all its visitors comes from one address: keep it well
+     * above the pages opened there in a busy minute.
+     */
+    protected int $public_requests_per_minute;
+
     protected function prepareDefault(BaseConf $default_values)
     {
         $default_values->event_types = 'Meet-up,Reunion,Seminar,Workshop,Sports,Cultural,Fundraiser,Other';
@@ -82,6 +89,7 @@ class EventConf extends BaseConf
         $default_values->booking_minutes = 0;
         // Off as before; an app turns it on (Shoz does).
         $default_values->email_on_cancel = false;
+        $default_values->public_requests_per_minute = 1500;
     }
 
     protected function rules(): array
@@ -98,6 +106,7 @@ class EventConf extends BaseConf
             'require_maps_link' => 'boolean',
             'booking_minutes' => 'integer|min:0|max:240',
             'email_on_cancel' => 'boolean',
+            'public_requests_per_minute' => 'integer|min:60|max:100000',
         ];
     }
 

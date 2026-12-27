@@ -10,6 +10,24 @@ After adding or changing routes on a server that caches routes, run `php artisan
 |---|---|
 | `GET /public/events` | Public events; signed in, also the person's organisations' members-only ones. `q`, `when=upcoming\|week\|past`, `mode=in_person\|online`, `price=free\|paid`, `organisation`, `mine=1`, `page`, `per_page` (max 50). Events of a test organisation (`is_test` in `organisation_metas`) come last in every order. |
 | `GET /public/events/{uid}` | One event: the card, the description, tickets, seats left, going / interested, the viewer's `registration_status`, `register_url`. |
+| `POST /public/events/{uid}/booking-views` | Someone opened the page of an event booked on another website: `agent` (their browser or phone), and from a website `who` (sha256 of `{ip}|{agent}`; no address is sent), from an app `place: "app"`. The event's own admins aren't counted. |
+
+Every event has `booking`, how people book it:
+
+```json
+{
+  "mode": "external",                // own: they register here (the rest is null) | external: on the organiser's website
+  "open": true,                      // they can book now
+  "closed_reason": null,             // why not, when they can't
+  "url": "https://tickets.example.com/…", // the link itself, only while open
+  "label": "Get passes",             // the button
+  "price_text": "From ₹2,000",       // as typed (price_label: the same, or "See booking site")
+  "host": "tickets.example.com",
+  "open_url": "https://…/e/{uid}/book" // an event's details only: what the button opens
+}
+```
+
+The button opens `open_url` in the browser, without signing in, with `from=page` or `from=app` added: it counts the click and sends them on. Asked with someone's sign-in, `open_url` is signed and says for two hours whose button it is, so their click is saved with their account; use it as given and never share or cache it. For `external`, `registration_open` is false and registering, the total and holding seats are refused, so an app that doesn't know `booking` shows "Bookings are taken on …".
 
 Signed in means the website's session, or an app's `Authorization: Bearer {token}` (Sanctum).
 

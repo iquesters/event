@@ -5,6 +5,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added (27 Dec): an event people book on the organiser's own website
+- **How people book**, in the first step (*Basics*), for super admins only and event by event: here (as before), or *On another website* with its **booking link** (https only, at most 500 characters, a wa.me link works), the button's text and a price text. The *Features*, *Tickets* and *Feedback* steps, places, food and the link to join online go then, and are switched off when it is saved; *Registration open* and the first and last day still decide when people can book. The organisation's admins don't get the choice: they see the link on the *Review* step, with *Test link*, and edit everything else.
+- **The event page's button opens that link** in a new tab, without signing in, and says who handles payment and refunds. Nobody registers here: the registration form, the total, seats and registering refuse it. The price text stands where the price was (*See booking site* when there is none, never *Free*), and the *Free* and *Paid* filters leave the event out. Cancelled, over or closed: the usual message, no button.
+- **An event people have registered for can't move to another website.**
+- **Clicks and page views are saved** (`event_booking_visits`, no screen yet): event, organisation, time, where, phone or computer, the booking site's name. A click also saves who it was, for safety and security: the account of someone signed in, else the IP address and browser; a page view doesn't. Nothing is kept in the browser: a visitor is a code that is another one the next day. Bots, link previews, a repeat within 5 seconds and the event's own admins aren't counted.
+- **API:** every event has `booking` (docs/developer/api.md); an event's details add `open_url`. `POST public/events/{uid}/booking-views` counts a view.
+- Needs user-interface 2.14. Run `php artisan migrate` (new columns and one new table) and the module's seeder (the event form).
+
+### Changed (27 Dec): more people at once on the public events
+- **One address may ask for the public events 1500 times a minute** (it was 60), a setting: `public_requests_per_minute` in *Modules > Settings*. A website asks for all its visitors from one address, so 60 was soon used up when many people came at once, and they got an error.
+
 ### Changed (24 Dec): record a payment from the registration
 - **A registration waiting for payment has *Record a payment*** in place of *Pay page* (which only opens for the person who pays): payment's form with the order filled in, for someone who paid the organisers directly. The pay link to send stays. Needs the next payment release; with an older one there is no button.
 

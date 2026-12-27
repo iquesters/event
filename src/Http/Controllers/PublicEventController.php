@@ -3,17 +3,21 @@
 namespace Iquesters\Event\Http\Controllers;
 
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Route;
 use Illuminate\View\View;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventBookingVisit;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Services\BookingVisits;
+use Iquesters\Event\Support\EventAccess;
 use Iquesters\Event\Support\EventPaidRegistrar;
 
 /** /e/{uid}: a public event's page, without signing in. */
 class PublicEventController extends Controller
 {
-    public function show(string $key): View|RedirectResponse
+    public function show(Request $request, BookingVisits $visits, string $key): View|RedirectResponse
     {
         $event = Event::query()->with('organisation')->where('uid', $key)->first();
         if (! $event) {
@@ -32,6 +36,9 @@ class PublicEventController extends Controller
             app($context)->rememberVisit($organisation);
         }
         $profile = 'Iquesters\Organisation\Support\OrganisationProfile';
+        if ($event->isBookedElsewhere() && ! EventAccess::canManageEvent($request->user(), $event)) {
+            $visits->fromRequest($event, EventBookingVisit::VIEW, EventBookingVisit::PLACES[0], $request);
+        }
 
         return view('event::public.show', [
             'event' => $event,

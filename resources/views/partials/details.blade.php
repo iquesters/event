@@ -28,7 +28,7 @@
             @if ($event->online_url && ($showOnlineLink ?? true))
                 <dt class="col-sm-3 text-muted fw-normal"><i class="fas fa-fw fa-video"></i> Online</dt>
                 <dd class="col-sm-9"><a href="{{ $event->online_url }}" target="_blank" rel="noopener nofollow">{{ $event->online_url }}</a></dd>
-            @elseif ($event->isHybrid())
+            @elseif ($event->isHybrid() && ! $event->isBookedElsewhere())
                 {{-- In person and online: the link goes to those joining online, once registered. --}}
                 <dt class="col-sm-3 text-muted fw-normal"><i class="fas fa-fw fa-video"></i> Online</dt>
                 <dd class="col-sm-9 text-muted">You can also join online: choose Online when you register; the link comes by email.</dd>
