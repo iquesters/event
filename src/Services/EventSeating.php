@@ -55,7 +55,7 @@ class EventSeating
     /** People choose seats at this event. */
     public function isOn(Event $event): bool
     {
-        return $event->venue_id !== null && ! $event->isOnline() && self::installed()
+        return $event->venue_id !== null && ! $event->isOnline() && ! $event->isBookedElsewhere() && self::installed()
             && EventFeatures::on($event, EventFeatures::VENUE) && $this->zones($event)->isNotEmpty();
     }
 

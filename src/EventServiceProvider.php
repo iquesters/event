@@ -2,12 +2,16 @@
 
 namespace Iquesters\Event;
 
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event as Events;
+use Illuminate\Support\Facades\RateLimiter;
 use Iquesters\Commerce\Events\OrderStatusChanged;
 use Iquesters\Event\Console\ExpireBookings;
 use Iquesters\Event\Console\TimesToUtc;
+use Iquesters\Event\Enums\Module;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventPlace;
 use Iquesters\Event\Models\EventRegistration;
@@ -22,6 +26,7 @@ use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventTables;
 use Iquesters\Foundation\Reporting\DashboardNumbers;
 use Iquesters\Foundation\Reporting\Report;
+use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\Support\Deploying;
 use Iquesters\Foundation\Support\MasterList;
 use Iquesters\Foundation\Support\PublicSite;
@@ -51,6 +56,11 @@ class EventServiceProvider extends BaseServiceProvider
 
         // Uids are UUIDv7 now (foundation Support\Uid): old links with their ULIDs still work.
         Uid::acceptLegacyFor('Iquesters\\Event\\Http\\Controllers', '2026_12_09_000002_event_uids_to_uuid7');
+
+        // How often one address may ask for the public events, and count page views of those booked elsewhere: a setting.
+        foreach (['event-public', 'event-booking-views'] as $limit) {
+            RateLimiter::for($limit, fn (Request $request) => Limit::perMinute((int) ConfProvider::from(Module::EVENT)->public_requests_per_minute)->by((string) $request->ip()));
+        }
 
         // A guest's relation: master data an admin edits (event:seed writes the first choices).
         MasterList::define(EventRegistration::RELATION_LIST, 'Relation', EventRegistration::RELATIONS);

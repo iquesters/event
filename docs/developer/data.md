@@ -14,6 +14,8 @@ goes in a metas table (key and value).
 | Feature packs | `events.feature_schedule`, `feature_venue`, `feature_sponsors`, `feature_on_site`, `feature_screens`, `feature_engagement`, `feature_online`, `feature_merchandise`, `feature_stay` (`EventFeatures`) |
 | The screen | `events.screen_message`, `screen_wall`, `screen_approve`, `screen_rating`, `screen_qr`, `screen_seconds`, `screen_theme` (`EventScreens`) |
 | The screen's slides | `event_screen_slides` (title, text, sort) |
+| Booked on another website | `events.booking_mode` (`own`, `external`), `booking_url`, `booking_label`, `booking_price_text` (`BookingLink`) |
+| Its page views and clicks | `event_booking_visits`: one row each, `kind` `view` or `forward`, with the place, device and booking site then; `visitor` is a code of that day, never an address (`BookingVisits`) |
 | Tickets | `event_tickets`: one row a ticket, with its commerce product (`product_id`), price, limit, who it is for, early-bird price and end (UTC), zone (`EventProducts::ticketRows()`) |
 
 ## Registrations

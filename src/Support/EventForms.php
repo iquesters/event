@@ -228,15 +228,17 @@ class EventForms
                 ['id' => 'theme', 'label' => 'Colour', 'type' => 'color', 'default' => Event::DEFAULT_COLOR, 'swatches' => self::THEME_SWATCHES, 'helperText' => 'Pick one, or any colour with the picker: the page, its cover and buttons use it.'],
                 ...self::featuresStep(),
                 ['id' => 'registration', 'type' => 'section', 'label' => 'Registration', 'description' => 'Who can come, and from when until when.', 'step' => 'registration'],
+                // On another website (super admins): its link; places, food and tickets below are hidden then.
+                ...BookingLink::fields(),
                 ['id' => 'registration_open', 'label' => 'Registration open', 'type' => 'checkbox', 'default' => true, 'helperText' => 'Untick to stop new registrations.'],
-                ['id' => 'limit_places', 'label' => 'Limit the number of places', 'type' => 'checkbox'],
+                ['id' => 'limit_places', 'showWhen' => BookingLink::HERE, 'label' => 'Limit the number of places', 'type' => 'checkbox'],
                 ['id' => 'capacity', 'showWhen' => ['field' => 'limit_places', 'equals' => true], 'label' => 'How many places', 'type' => 'number', 'min' => 1, 'helperText' => 'Everyone counts: the person registering and each guest. In person and online: only those coming in person.'],
                 ['id' => 'registration_opens_at', 'label' => 'First day and time to register', 'type' => 'datetime-local', 'helperText' => 'Before this, people see the event and when registration opens. Leave it empty to open registration straight away.'],
                 ['id' => 'registration_closes_at', 'label' => 'Last day and time to register', 'type' => 'datetime-local', 'helperText' => 'After this, nobody can register. Leave it empty to keep registration open until the event starts.'],
                 // Food: none, included, or paid (EventMeals).
                 ...EventMeals::settingsFields(),
-                ['id' => 'paid', 'type' => 'section', 'label' => 'Tickets', 'description' => 'A free event needs nothing here. For a paid one, tick the box and add each ticket with its price.', 'step' => 'tickets'],
-                ['id' => 'is_paid', 'label' => 'People pay to register', 'type' => 'checkbox', 'helperText' => 'Tick it to add tickets with their prices. Leave it for a free event.'],
+                ['id' => 'paid', 'showWhen' => BookingLink::HERE, 'type' => 'section', 'label' => 'Tickets', 'description' => 'A free event needs nothing here. For a paid one, tick the box and add each ticket with its price.', 'step' => 'tickets'],
+                ['id' => 'is_paid', 'showWhen' => BookingLink::HERE, 'label' => 'People pay to register', 'type' => 'checkbox', 'helperText' => 'Tick it to add tickets with their prices. Leave it for a free event.'],
                 [
                     'id' => 'tickets',
                     'showWhen' => $paid,
@@ -271,6 +273,7 @@ class EventForms
                 ['id' => 'feedback_anonymous', 'label' => 'Attendees may stay anonymous', 'type' => 'checkbox'],
                 // Review and publish: a summary of the steps above (each with Edit), then who sees it and its status.
                 ['id' => 'publish', 'type' => 'section', 'label' => 'Review and publish', 'description' => 'Check what you entered (Edit goes back to that step), then choose who sees it and save it as a draft or publish it.', 'step' => 'publish', 'stepLabel' => 'Review', 'review' => true],
+                BookingLink::previewField(),
                 ['id' => 'visibility', 'label' => 'Who can see it', 'type' => 'select', 'required' => true, 'default' => 'members', 'options' => [
                     ['value' => 'members', 'label' => 'Members'],
                     ['value' => 'public', 'label' => 'Everyone (public page)'],

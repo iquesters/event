@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use Iquesters\Event\Http\Controllers\BookingLinkController;
 use Iquesters\Event\Http\Controllers\EventController;
 use Iquesters\Event\Http\Controllers\EventFeedbackController;
 use Iquesters\Event\Http\Controllers\EventFeedbackManageController;
@@ -21,6 +22,8 @@ Route::middleware('web')->group(function () use ($ulid) {
     // A public event's page (no sign-in): /e/{uid}. An old address by name (/e/{slug}) redirects to it.
     // Attendee pages: off with the event setting public_pages (then they go to the public site).
     Route::get('e/{key}', [PublicEventController::class, 'show'])->where('key', '[A-Za-z0-9-]+')->middleware('public.pages:event')->name('events.public');
+    // Booked on another website: counts the click and opens the link saved on the event (also when the event pages are on another site).
+    Route::get('e/{uid}/book', [BookingLinkController::class, 'open'])->where('uid', $ulid)->middleware('throttle:60,1,event-book')->name('events.book');
     // The events anyone may find (public ones; signed in, also their organisations' members-only ones).
     Route::get('explore/events', [ExploreEventController::class, 'index'])->middleware('public.pages:event')->name('events.explore');
     // An event's screen for the hall (Screens): no sign-in, its address is its key.
@@ -38,6 +41,8 @@ Route::middleware('web')->group(function () use ($ulid) {
             // Options of the event form's selects.
             Route::get('/options/organisations', [EventManageController::class, 'organisationOptions'])->name('options.organisations');
             Route::get('/options/types', [EventManageController::class, 'typeOptions'])->name('options.types');
+            Route::get('/options/booking', [BookingLinkController::class, 'options'])->name('options.booking');
+            Route::post('/booking/preview', [BookingLinkController::class, 'preview'])->middleware('throttle:120,1,event-booking-preview')->name('booking.preview');
             // The event-details form posts here.
             Route::post('/', [EventManageController::class, 'store'])->name('store');
             Route::get('/{uid}/edit', [EventManageController::class, 'edit'])->where('uid', $ulid)->name('edit');

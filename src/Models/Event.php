@@ -46,6 +46,11 @@ class Event extends Model
 
     public const VISIBILITY_PUBLIC = 'public';
 
+    /** How people book: here, or on the organiser's own website. */
+    public const BOOKING_OWN = 'own';
+
+    public const BOOKING_EXTERNAL = 'external';
+
     /** Where it happens: in person (venue, address), online (a link), or both (each registration chooses). */
     public const LOCATION_IN_PERSON = 'in_person';
 
@@ -80,6 +85,10 @@ class Event extends Model
         'capacity',
         'registration_opens_at',
         'registration_closes_at',
+        'booking_mode',
+        'booking_url',
+        'booking_label',
+        'booking_price_text',
         'times_utc',
         'feedback_enabled',
         'feedback_anonymous',
@@ -505,11 +514,38 @@ class Event extends Model
         return $this->registration_opens_at !== null && $this->registration_opens_at->isFuture();
     }
 
+    /** People book on the organiser's own website: nobody registers here (Support\BookingLink). */
+    public function isBookedElsewhere(): bool
+    {
+        return $this->booking_mode === self::BOOKING_EXTERNAL;
+    }
+
+    /** That website's name: "example.com"; null when people book here. */
+    public function bookingHost(): ?string
+    {
+        $host = $this->isBookedElsewhere() ? parse_url((string) $this->booking_url, PHP_URL_HOST) : null;
+
+        return is_string($host) && $host !== '' ? (string) preg_replace('/^www\./i', '', $host) : null;
+    }
+
+    /** Why nobody can book on the other website now, or null while they can. */
+    public function bookingClosedReason(): ?string
+    {
+        return $this->closedReason();
+    }
+
     /**
      * Why registration is closed now, or null when people can register. For someone already registered,
      * changing theirs: $ignoreFull (a full event lets them) and $ignoreOpening (so does one that opens later).
+     * An event booked on another website never takes one here.
      */
     public function registrationClosedReason(bool $ignoreFull = false, bool $ignoreOpening = false): ?string
+    {
+        return $this->closedReason($ignoreFull, $ignoreOpening)
+            ?? ($this->isBookedElsewhere() ? 'Bookings are taken on '.($this->bookingHost() ?? 'another website').'.' : null);
+    }
+
+    private function closedReason(bool $ignoreFull = false, bool $ignoreOpening = false): ?string
     {
         return match (true) {
             $this->status === self::STATUS_CANCELLED => 'This event was cancelled.',

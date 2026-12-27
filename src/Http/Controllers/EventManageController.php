@@ -27,6 +27,7 @@ use Iquesters\Event\Models\EventVenue;
 use Iquesters\Event\Models\EventVenueZone;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventVenues;
+use Iquesters\Event\Support\BookingLink;
 use Iquesters\Event\Support\EventAccess;
 use Iquesters\Event\Support\EventActivity;
 use Iquesters\Event\Support\EventFeatures;
@@ -141,7 +142,7 @@ class EventManageController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        $validated = $this->validated($request);
+        $validated = $this->validated($request, null);
         [$data, $paid] = $this->splitPaid($validated, null);
         $data['features'] = EventFeatures::fromInput($request->input('features', []));
         [$data['venue_id'], $data['venue_arrangement'], $validated['tickets']] = $this->seating($data, $validated['tickets'] ?? [], null);
@@ -157,14 +158,22 @@ class EventManageController extends Controller
     public function update(Request $request, string $uid): JsonResponse
     {
         $event = $this->find($request, $uid);
-        $validated = $this->validated($request);
+        $validated = $this->validated($request, $event);
         [$data, $paid] = $this->splitPaid($validated, $event);
         $data['features'] = EventFeatures::fromInput($request->input('features', []), $event);
         [$data['venue_id'], $data['venue_arrangement'], $validated['tickets']] = $this->seating($data, $validated['tickets'] ?? [], $event);
         // As it was, for the activity log (its tickets read now, before they are saved).
         $old = clone $event;
         EventProducts::ticketRows($old);
-        $event->update($this->columns($data) + $paid + ['updated_by' => $request->user()->id]);
+        $columns = $this->columns($data) + $paid + ['updated_by' => $request->user()->id];
+        DB::transaction(function () use ($event, $columns) {
+            // Booking moves to another website: not once people have registered here (nobody can meanwhile).
+            if (($columns['booking_mode'] ?? null) === Event::BOOKING_EXTERNAL && ! $event->isBookedElsewhere()) {
+                Event::query()->whereKey($event->id)->lockForUpdate()->first();
+                BookingLink::refuseWithRegistrations($event);
+            }
+            $event->update($columns);
+        });
         $changed = array_keys($event->getChanges());
         $this->saveCover($event, $request);
         $this->afterSave($event, (int) $request->user()->id, $validated['tickets'] ?? []);
@@ -610,6 +619,7 @@ class EventManageController extends Controller
             'feedback_anonymous' => $event->feedback_anonymous,
             'registered' => ($event->registered_count ?? 0).($event->capacity ? ' / '.$event->capacity : ''),
             'limit_places' => $event->capacity !== null,
+            ...BookingLink::row($event, auth()->user()),
             'is_paid' => (bool) $event->is_paid,
             // The ticket rows of the form (their products' current prices).
             'child_age' => $event->paid('child_age'),
@@ -631,9 +641,13 @@ class EventManageController extends Controller
         ];
     }
 
-    private function validated(Request $request): array
+    private function validated(Request $request, ?Event $event): array
     {
         $conf = ConfProvider::from(Module::EVENT);
+        // Booked on another website: places, tickets and food are theirs (the form hides them, whatever they still hold).
+        if (BookingLink::modeAfter($request, $event) === Event::BOOKING_EXTERNAL) {
+            $request->merge(['limit_places' => false, 'capacity' => null, 'is_paid' => false, 'tickets' => [], 'with_membership' => false, 'ask_donation' => false, 'meal_mode' => EventMeals::OFF]);
+        }
         $publicAllowed = (bool) $conf->public_events;
         $this->fromSavedVenue($request);
 
@@ -688,7 +702,10 @@ class EventManageController extends Controller
             // The feature packs (Choose features); only built packs are kept (EventFeatures::fromInput).
             'features' => ['nullable', 'array', 'max:20'],
             'features.*' => ['string', 'max:40'],
+            // How people book (super admins only).
+            ...BookingLink::rules($request),
         ], [
+            ...BookingLink::messages(),
             'tickets.required_if_accepted' => EventWords::t('Add at least one ticket with its price.'),
             'tickets.*.name.required' => EventWords::t('Name the ticket (e.g. Standard).'),
             'tickets.*.name.distinct' => EventWords::t('Two tickets have the same name.'),
@@ -719,7 +736,9 @@ class EventManageController extends Controller
         if ($request->has('limit_places') && ! $request->boolean('limit_places')) {
             $data['capacity'] = null;
         }
-        unset($data['limit_places'], $data['cover_image'], $data['remove_cover']);
+        $booking = BookingLink::columns($data, $request->user());
+        unset($data['limit_places'], $data['cover_image'], $data['remove_cover'], $data['booking_mode'], $data['booking_url'], $data['booking_label'], $data['booking_price_text']);
+        $data = $booking + $data;
         $data['theme'] = strtolower(($data['theme'] ?? null) ?: Event::DEFAULT_COLOR);
 
         // Only what fits where it happens is kept.

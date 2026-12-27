@@ -131,6 +131,8 @@
                                 }
                             </style>
                         @endif
+                    @elseif ($event->isBookedElsewhere())
+                        @include('event::partials.booking-link', ['event' => $event, 'button' => 'btn btn-sm btn-primary'])
                     @elseif ($closedReason)
                         <div class="text-muted small">{{ $closedReason }}</div>
                         @if ($event->is_paid && $membershipUrl)
