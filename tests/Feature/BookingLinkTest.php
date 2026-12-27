@@ -202,6 +202,19 @@ class BookingLinkTest extends TestCase
         }
     }
 
+    public function test_the_link_to_join_online_is_theirs_to_send(): void
+    {
+        foreach (['online', 'hybrid'] as $where) {
+            $event = $this->event(['location_type' => $where, 'online_url' => 'https://meet.example.com/private']);
+            $this->assertNull($event->online_url, $where);
+            $this->save($this->admin, $this->form(['location_type' => $where]), $event)->assertOk();
+            $this->actingAs($this->memberOf($this->club))->get('/events/'.$event->uid)->assertOk()->assertDontSee('meet.example.com')->assertDontSee('the link comes by email');
+            auth()->forgetGuards();
+        }
+        // Booked here it is asked, as before.
+        $this->save($this->admin, $this->form(['location_type' => 'online']))->assertUnprocessable()->assertJsonValidationErrors('online_url');
+    }
+
     public function test_a_changed_link_is_saved_when_the_choice_itself_did_not_load(): void
     {
         $event = $this->event();
@@ -369,7 +382,7 @@ class BookingLinkTest extends TestCase
         foreach (['features_section', 'features', 'limit_places', 'paid', 'is_paid', 'feedback', 'feedback_enabled', 'feedback_anonymous'] as $id) {
             $this->assertSame($here, $fields[$id]['showWhen'], $id);
         }
-        foreach (['food', 'meal_mode', 'venue_arrangement'] as $id) {
+        foreach (['food', 'meal_mode', 'venue_arrangement', 'online_url'] as $id) {
             $this->assertContains($here, $fields[$id]['showWhen'], $id);
         }
         foreach (['registration_open', 'registration_opens_at', 'registration_closes_at'] as $id) {

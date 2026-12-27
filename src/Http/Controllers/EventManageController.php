@@ -652,10 +652,11 @@ class EventManageController extends Controller
         $conf = ConfProvider::from(Module::EVENT);
         $publicAllowed = (bool) $conf->public_events;
         $this->fromSavedVenue($request);
-        // Booked on another website: features, places, tickets, food and feedback are not ours (the form hides them, whatever they still hold).
-        if (BookingLink::modeAfter($request, $event) === Event::BOOKING_EXTERNAL) {
+        // Booked on another website: features, places, tickets, food, feedback and the link to join online are not ours (the form hides them, whatever they still hold).
+        $elsewhere = BookingLink::modeAfter($request, $event) === Event::BOOKING_EXTERNAL;
+        if ($elsewhere) {
             $request->merge([
-                'features' => [], 'venue_arrangement' => null, 'limit_places' => false, 'capacity' => null, 'is_paid' => false, 'tickets' => [],
+                'features' => [], 'online_url' => null, 'venue_arrangement' => null, 'limit_places' => false, 'capacity' => null, 'is_paid' => false, 'tickets' => [],
                 'with_membership' => false, 'ask_donation' => false, 'meal_mode' => EventMeals::OFF, 'feedback_enabled' => false, 'feedback_anonymous' => false,
             ]);
         }
@@ -668,11 +669,11 @@ class EventManageController extends Controller
             'location_type' => ['nullable', Rule::in(Event::LOCATIONS)],
             'starts_at' => ['required', 'date'],
             'ends_at' => [$conf->require_end_time ?? false ? 'required' : 'nullable', 'date', 'after_or_equal:starts_at'],
-            // In person needs the venue; online needs the link.
+            // In person needs the venue; online needs the link (booked on another website: they send it).
             'venue' => ['nullable', 'string', 'max:255', 'required_unless:location_type,online'],
             'address' => ['nullable', 'string', 'max:1000'],
             'city' => ['nullable', 'string', 'max:100'],
-            'online_url' => ['nullable', 'url:http,https', 'max:255', 'required_if:location_type,online,hybrid'],
+            'online_url' => ['nullable', 'url:http,https', 'max:255', ...($elsewhere ? [] : ['required_if:location_type,online,hybrid'])],
             'visibility' => ['required', Rule::in($publicAllowed ? [Event::VISIBILITY_MEMBERS, Event::VISIBILITY_PUBLIC] : [Event::VISIBILITY_MEMBERS])],
             'status' => ['required', Rule::in(Event::STATUSES)],
             'registration_open' => ['nullable', 'boolean'],
