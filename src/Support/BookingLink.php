@@ -32,7 +32,7 @@ final class BookingLink
 
     // ---- The event form ----
 
-    /** The start of the Registration step. */
+    /** In the Basics step: it decides what the other steps ask. */
     public static function fields(): array
     {
         // A super admin's only; a new event has nothing saved yet.
@@ -80,12 +80,12 @@ final class BookingLink
         return $chosen !== '' ? $chosen : ($event?->booking_mode ?: Event::BOOKING_OWN);
     }
 
-    public static function rules(Request $request): array
+    public static function rules(Request $request, ?Event $event): array
     {
         if (! self::mayChoose($request->user())) {
             return [];
         }
-        $elsewhere = $request->input('booking_mode') === Event::BOOKING_EXTERNAL;
+        $elsewhere = ($request->filled('booking_mode') || $request->has('booking_url')) && self::modeAfter($request, $event) === Event::BOOKING_EXTERNAL;
 
         return [
             'booking_mode' => ['nullable', Rule::in([Event::BOOKING_OWN, Event::BOOKING_EXTERNAL])],
@@ -108,29 +108,36 @@ final class BookingLink
 
     /**
      * The event's columns to save from the form; [] when this person doesn't decide it or the
-     * form didn't ask. Booked here: the link and its words go.
+     * form didn't ask. Only the link sent (the choice didn't load): booked as it is. Booked
+     * here: the link and its words go.
      */
-    public static function columns(array $data, ?Authenticatable $user): array
+    public static function columns(array $data, ?Authenticatable $user, ?Event $event): array
     {
-        if (! self::mayChoose($user) || empty($data['booking_mode'])) {
+        $mode = ($data['booking_mode'] ?? null) ?: (array_key_exists('booking_url', $data) ? $event?->booking_mode : null);
+        if (! self::mayChoose($user) || ! $mode) {
             return [];
         }
-        $elsewhere = $data['booking_mode'] === Event::BOOKING_EXTERNAL;
+        $elsewhere = $mode === Event::BOOKING_EXTERNAL;
         $text = fn (string $key): ?string => $elsewhere ? (trim((string) ($data[$key] ?? '')) ?: null) : null;
 
-        return ['booking_mode' => $data['booking_mode'], 'booking_url' => $text('booking_url'), 'booking_label' => $text('booking_label'), 'booking_price_text' => $text('booking_price_text')];
+        return ['booking_mode' => $mode, 'booking_url' => $text('booking_url'), 'booking_label' => $text('booking_label'), 'booking_price_text' => $text('booking_price_text')];
     }
 
     /** @throws ValidationException people have registered here already: they keep their passes, so the event stays here */
     public static function refuseWithRegistrations(Event $event): void
     {
-        app(EventBooking::class)->expireDue($event);
         if ($event->registrations()->whereIn('status', EventRegistration::ACTIVE_STATUSES)->exists()) {
             throw ValidationException::withMessages(['booking_mode' => 'People have already registered on '.config('app.name').', so booking can\'t move to another website.']);
         }
     }
 
     // ---- The event page, the cards and the API ----
+
+    /** The booking button's words: the event's own, else the usual ones. */
+    public static function label(Event $event): string
+    {
+        return $event->booking_label ?: EventWords::t('Get tickets');
+    }
 
     /**
      * How an event is booked, for its card and page. The link only while people can book.
@@ -148,7 +155,7 @@ final class BookingLink
             'mode' => Event::BOOKING_EXTERNAL,
             'open' => $closed === null,
             'url' => $closed === null ? $event->booking_url : null,
-            'label' => $event->booking_label ?: EventWords::t('Get tickets'),
+            'label' => self::label($event),
             'price_text' => $event->booking_price_text,
             'host' => $event->bookingHost(),
             'closed_reason' => $closed,

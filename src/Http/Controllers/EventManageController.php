@@ -30,6 +30,7 @@ use Iquesters\Event\Services\EventVenues;
 use Iquesters\Event\Support\BookingLink;
 use Iquesters\Event\Support\EventAccess;
 use Iquesters\Event\Support\EventActivity;
+use Iquesters\Event\Support\EventBooking;
 use Iquesters\Event\Support\EventFeatures;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventMeals;
@@ -166,9 +167,14 @@ class EventManageController extends Controller
         $old = clone $event;
         EventProducts::ticketRows($old);
         $columns = $this->columns($data) + $paid + ['updated_by' => $request->user()->id];
-        DB::transaction(function () use ($event, $columns) {
+        $moves = ($columns['booking_mode'] ?? null) === Event::BOOKING_EXTERNAL && ! $event->isBookedElsewhere();
+        if ($moves) {
+            // Bookings whose time ran out are cancelled first, on their own: they stay cancelled if the save is refused.
+            app(EventBooking::class)->expireDue($event);
+        }
+        DB::transaction(function () use ($event, $columns, $moves) {
             // Booking moves to another website: not once people have registered here (nobody can meanwhile).
-            if (($columns['booking_mode'] ?? null) === Event::BOOKING_EXTERNAL && ! $event->isBookedElsewhere()) {
+            if ($moves) {
                 Event::query()->whereKey($event->id)->lockForUpdate()->first();
                 BookingLink::refuseWithRegistrations($event);
             }
@@ -644,12 +650,15 @@ class EventManageController extends Controller
     private function validated(Request $request, ?Event $event): array
     {
         $conf = ConfProvider::from(Module::EVENT);
-        // Booked on another website: places, tickets and food are theirs (the form hides them, whatever they still hold).
-        if (BookingLink::modeAfter($request, $event) === Event::BOOKING_EXTERNAL) {
-            $request->merge(['limit_places' => false, 'capacity' => null, 'is_paid' => false, 'tickets' => [], 'with_membership' => false, 'ask_donation' => false, 'meal_mode' => EventMeals::OFF]);
-        }
         $publicAllowed = (bool) $conf->public_events;
         $this->fromSavedVenue($request);
+        // Booked on another website: features, places, tickets, food and feedback are not ours (the form hides them, whatever they still hold).
+        if (BookingLink::modeAfter($request, $event) === Event::BOOKING_EXTERNAL) {
+            $request->merge([
+                'features' => [], 'venue_arrangement' => null, 'limit_places' => false, 'capacity' => null, 'is_paid' => false, 'tickets' => [],
+                'with_membership' => false, 'ask_donation' => false, 'meal_mode' => EventMeals::OFF, 'feedback_enabled' => false, 'feedback_anonymous' => false,
+            ]);
+        }
 
         $data = $request->validate([
             'organisation_id' => ['required', 'integer', Rule::in(EventAccess::manageableOrganisationIds($request->user()))],
@@ -703,7 +712,7 @@ class EventManageController extends Controller
             'features' => ['nullable', 'array', 'max:20'],
             'features.*' => ['string', 'max:40'],
             // How people book (super admins only).
-            ...BookingLink::rules($request),
+            ...BookingLink::rules($request, $event),
         ], [
             ...BookingLink::messages(),
             'tickets.required_if_accepted' => EventWords::t('Add at least one ticket with its price.'),
@@ -736,7 +745,7 @@ class EventManageController extends Controller
         if ($request->has('limit_places') && ! $request->boolean('limit_places')) {
             $data['capacity'] = null;
         }
-        $booking = BookingLink::columns($data, $request->user());
+        $booking = BookingLink::columns($data, $request->user(), $event);
         unset($data['limit_places'], $data['cover_image'], $data['remove_cover'], $data['booking_mode'], $data['booking_url'], $data['booking_label'], $data['booking_price_text']);
         $data = $booking + $data;
         $data['theme'] = strtolower(($data['theme'] ?? null) ?: Event::DEFAULT_COLOR);

@@ -5,13 +5,17 @@ namespace Iquesters\Event\Tests\Feature;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
+use Iquesters\Event\Enums\Module;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventBookingVisit;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Services\BookingVisits;
+use Iquesters\Event\Support\EventFeatures;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Tests\TestCase;
+use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Organisation\Models\Organisation;
+use Iquesters\Organisation\Support\OrganisationProfile;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /** An event people book on the organiser's own website (Support\BookingLink, Services\BookingVisits). */
@@ -164,6 +168,9 @@ class BookingLinkTest extends TestCase
         $this->get('/e/'.$event->uid)->assertOk()->assertSee('Book a table')->assertSee('From ₹2,000')->assertSee('rel="noopener nofollow"', false)
             ->assertSee('book on tickets.example.com', false)->assertDontSee('Sign in and register')->assertDontSee('Free');
         $this->actingAs($this->memberOf($this->club))->get('/events/'.$event->uid)->assertOk()->assertSee('Book a table')->assertSee("/e/{$event->uid}/book", false);
+        auth()->forgetGuards();
+        $this->club->setMetaValue(OrganisationProfile::PUBLIC_PAGE, '1');
+        $this->get('/o/'.$this->club->uid)->assertOk()->assertSee('Final Showdown')->assertSee('Book a table')->assertDontSee('Register');
     }
 
     public function test_nobody_registers_here(): void
@@ -180,6 +187,33 @@ class BookingLinkTest extends TestCase
         $this->assertSame([0, 0], [EventRegistration::query()->count(), DB::table('orders')->count()]);
     }
 
+    public function test_an_event_booked_elsewhere_uses_none_of_our_features(): void
+    {
+        $on = ['features' => ['schedule', 'screens'], 'feedback_enabled' => true, 'feedback_anonymous' => true];
+        $this->save($this->admin, $this->form($on))->assertCreated();
+        $event = Event::query()->latest('id')->firstOrFail();
+        $this->assertSame([['schedule', 'screens'], true], [EventFeatures::of($event), $event->feedback_enabled]);
+
+        // Whoever saves it, whatever the form still held.
+        foreach ([[$this->superAdmin, $this->elsewhere($on)], [$this->admin, $on]] as [$user, $sent]) {
+            $this->save($user, $this->form($sent), $event)->assertOk();
+            $event = $event->fresh();
+            $this->assertSame(['external', [], false, false], [$event->booking_mode, EventFeatures::of($event), $event->feedback_enabled, $event->feedback_anonymous]);
+        }
+    }
+
+    public function test_a_changed_link_is_saved_when_the_choice_itself_did_not_load(): void
+    {
+        $event = $this->event();
+        $sent = ['booking_mode' => null, 'booking_url' => 'https://new.example.com/book', 'booking_label' => 'Reserve', 'booking_price_text' => ''];
+        $this->save($this->superAdmin, $this->form($sent), $event)->assertOk();
+        $this->assertSame(['external', 'https://new.example.com/book', 'Reserve', null], [$event->refresh()->booking_mode, $event->booking_url, $event->booking_label, $event->booking_price_text]);
+        // Still checked; nothing sent at all leaves it as it is.
+        $this->save($this->superAdmin, $this->form(['booking_url' => 'http://new.example.com'] + $sent), $event)->assertUnprocessable()->assertJsonValidationErrors('booking_url');
+        $this->save($this->superAdmin, $this->form(), $event)->assertOk();
+        $this->assertSame('https://new.example.com/book', $event->refresh()->booking_url);
+    }
+
     public function test_booking_stays_here_once_people_have_registered(): void
     {
         $this->save($this->superAdmin, $this->form())->assertCreated();
@@ -193,6 +227,24 @@ class BookingLinkTest extends TestCase
 
         EventRegistration::query()->update(['status' => EventRegistration::STATUS_CANCELLED]);
         $this->save($this->superAdmin, $this->form($this->elsewhere()), $event)->assertOk();
+    }
+
+    public function test_a_booking_whose_time_ran_out_stays_cancelled_when_the_move_is_refused(): void
+    {
+        ConfProvider::from(Module::EVENT)->update(['booking_minutes' => 25]);
+        $this->save($this->admin, $this->form(['is_paid' => true, 'limit_places' => true, 'capacity' => 10, 'tickets' => [['name' => 'Entry', 'price' => 300, 'for' => 'everyone']]]))->assertCreated();
+        $event = Event::query()->latest('id')->firstOrFail();
+        foreach (['late', 'intime'] as $i => $who) {
+            $this->actingAs($this->makeUser(), 'sanctum')->postJson("/api/event/v1/me/events/{$event->uid}/register", ['name' => 'Rahul Sen', 'phone' => '980000000'.$i, 'email' => $who.'@example.test', 'gender' => 'male', 'meal' => 'veg', 'accept_terms' => true, 'guests' => []])->assertOk();
+        }
+        auth()->forgetGuards();
+        [$late, $inTime] = EventRegistration::query()->orderBy('id')->get()->all();
+        foreach ([$late, $late->order] as $row) {
+            $row->forceFill(['pay_by' => now()->subMinute()])->save();
+        }
+
+        $this->save($this->superAdmin, $this->form($this->elsewhere()), $event)->assertUnprocessable()->assertJsonValidationErrors('booking_mode');
+        $this->assertSame(['own', EventRegistration::STATUS_CANCELLED, EventRegistration::STATUS_AWAITING_PAYMENT], [$event->refresh()->booking_mode, $late->refresh()->status, $inTime->refresh()->status]);
     }
 
     public function test_the_button_goes_when_the_event_is_cancelled_over_or_closed(): void
@@ -298,6 +350,13 @@ class BookingLinkTest extends TestCase
         $this->get(str_replace('signature=', 'signature=0', $address))->assertNotFound();
         $this->assertSame(['app'], EventBookingVisit::query()->pluck('place')->all());
 
+        // The event page of who is signed in counts a view, for members only events too; not the organisers' own.
+        foreach ([[$this->memberOf($this->club), 1], [$this->admin, 1]] as [$user, $views]) {
+            $this->actingAs($user)->get('/events/'.$event->uid, ['User-Agent' => self::PHONE])->assertOk();
+            $this->assertSame($views, EventBookingVisit::query()->where(['kind' => 'view', 'place' => 'page'])->count());
+        }
+        auth()->forgetGuards();
+
         $event->forceFill(['status' => 'draft'])->save();
         $this->get($address)->assertNotFound();
     }
@@ -307,17 +366,18 @@ class BookingLinkTest extends TestCase
         $fields = collect(EventForms::details()['fields'])->keyBy('id');
         $this->assertSame(['url' => '/events/manage/options/booking', 'hideWhenEmpty' => true], $fields['booking_mode']['optionsFrom']);
         $here = ['field' => 'booking_mode', 'equals' => ['own', '']];
-        foreach (['limit_places', 'paid', 'is_paid'] as $id) {
+        foreach (['features_section', 'features', 'limit_places', 'paid', 'is_paid', 'feedback', 'feedback_enabled', 'feedback_anonymous'] as $id) {
             $this->assertSame($here, $fields[$id]['showWhen'], $id);
         }
-        foreach (['food', 'meal_mode'] as $id) {
+        foreach (['food', 'meal_mode', 'venue_arrangement'] as $id) {
             $this->assertContains($here, $fields[$id]['showWhen'], $id);
         }
         foreach (['registration_open', 'registration_opens_at', 'registration_closes_at'] as $id) {
             $this->assertArrayNotHasKey('showWhen', $fields[$id], $id);
         }
-        // The link is tried on the Review step.
+        // Asked in the first step, Basics: it decides what the others ask. The link is tried on the Review step.
         $ids = $fields->keys()->all();
+        $this->assertSame(['basics', 'title', 'organisation_id', 'type', 'description', 'booking_mode', 'booking_url', 'booking_label', 'booking_price_text', 'when'], array_slice($ids, 0, 10));
         $this->assertGreaterThan(array_search('publish', $ids, true), array_search('booking_preview', $ids, true));
     }
 }
