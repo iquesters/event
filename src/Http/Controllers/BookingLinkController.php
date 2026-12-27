@@ -24,14 +24,14 @@ class BookingLinkController extends Controller
     public function open(Request $request, BookingVisits $visits, string $uid): RedirectResponse
     {
         $event = Event::query()->where('uid', $uid)->firstOrFail();
-        abort_unless($event->isPublic() || EventAccess::canSee($request->user(), $event)
-            || ($event->status !== Event::STATUS_DRAFT && $request->hasValidSignatureWhileIgnoring(['from'], false)), 404);
+        $signed = $request->hasValidSignatureWhileIgnoring(['from'], false);
+        abort_unless($event->isPublic() || EventAccess::canSee($request->user(), $event) || ($event->status !== Event::STATUS_DRAFT && $signed), 404);
 
         if (! $event->isBookedElsewhere() || $event->bookingClosedReason() !== null) {
             return redirect()->away(BookingLink::pageUrl($event));
         }
         if (! EventAccess::canManageEvent($request->user(), $event)) {
-            $visits->fromRequest($event, EventBookingVisit::FORWARD, (string) $request->query('from'), $request);
+            $visits->fromRequest($event, EventBookingVisit::FORWARD, (string) $request->query('from'), $request, BookingLink::clickedBy($request, $signed));
         }
 
         return redirect()->away((string) $event->booking_url)->withHeaders(['Cache-Control' => 'no-store', 'X-Robots-Tag' => 'noindex, nofollow']);

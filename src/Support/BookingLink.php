@@ -10,6 +10,7 @@ use Illuminate\Validation\ValidationException;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Foundation\Support\PublicSite;
+use Iquesters\Foundation\Support\UserModel;
 use Iquesters\Organisation\Support\OrganisationAccess;
 
 /**
@@ -24,6 +25,9 @@ final class BookingLink
 
     /** …and this only while they book here. A new event has nothing saved: here. */
     public const HERE = ['field' => 'booking_mode', 'equals' => [Event::BOOKING_OWN, '']];
+
+    /** How long the button's address says whose it is; later the click counts as a guest's. */
+    private const KNOWS_WHO_MINUTES = 120;
 
     public static function mayChoose(?Authenticatable $user): bool
     {
@@ -176,10 +180,26 @@ final class BookingLink
             return $event->booking_url;
         }
 
-        // Members only: signed, so only someone who was shown the event can use the address.
-        return url($event->isPublic()
+        // Signed in: whose button it is, signed; only for a while, in case the address is passed on.
+        // Members only: always signed, so only someone who was shown the event can use the address.
+        $who = $viewer?->uid ? ['by' => $viewer->uid, 'until' => now()->addMinutes(self::KNOWS_WHO_MINUTES)->getTimestamp()] : [];
+
+        return url($event->isPublic() && ! $who
             ? route('events.book', $event->uid, false)
-            : URL::signedRoute('events.book', $event->uid, null, false));
+            : URL::signedRoute('events.book', [$event->uid, ...$who], null, false));
+    }
+
+    /** Whose button it was: signed in here, else as openUrl() says (the website and the app have their own sign-in). */
+    public static function clickedBy(Request $request, bool $signed): ?int
+    {
+        if ($user = $request->user()) {
+            return (int) $user->getAuthIdentifier();
+        }
+        if (! $signed || ! $request->filled('by') || (int) $request->query('until') < now()->getTimestamp()) {
+            return null;
+        }
+
+        return UserModel::query()->where('uid', (string) $request->query('by'))->value('id');
     }
 
     /** Where someone sees the event itself. */

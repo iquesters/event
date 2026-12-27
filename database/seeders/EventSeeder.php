@@ -107,7 +107,7 @@ class EventSeeder extends BaseSeeder
         'event_feedback_questions' => ['table_name' => 'event_feedback_questions', 'fields' => [], 'parent' => ['events', 'event_id'], 'api_writes' => false],
         'event_feedback_responses' => ['table_name' => 'event_feedback_responses', 'fields' => [], 'person' => 'user_id', 'parent' => ['events', 'event_id'], 'api_writes' => false],
         'event_feedback_answers' => ['table_name' => 'event_feedback_answers', 'fields' => [], 'personal' => ['text'], 'parent' => ['event_feedback_responses', 'event_feedback_response_id'], 'api_writes' => false],
-        'event_booking_visits' => ['table_name' => 'event_booking_visits', 'fields' => [], 'parent' => ['events', 'event_id'], 'api_writes' => false],
+        'event_booking_visits' => ['table_name' => 'event_booking_visits', 'fields' => [], 'person' => 'user_id', 'personal' => ['ip_address', 'user_agent'], 'parent' => ['events', 'event_id'], 'api_writes' => false],
         'event_venues' => ['table_name' => 'event_venues', 'fields' => [], 'parent' => ['organisations', 'organisation_id'], 'api_writes' => false],
         'event_venue_zones' => ['table_name' => 'event_venue_zones', 'fields' => [], 'parent' => ['event_venues', 'venue_id'], 'api_writes' => false],
         'event_venue_stages' => ['table_name' => 'event_venue_stages', 'fields' => [], 'parent' => ['event_venues', 'venue_id'], 'api_writes' => false],

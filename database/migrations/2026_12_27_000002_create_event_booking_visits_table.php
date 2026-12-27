@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\Schema;
 
 /**
  * Events booked on another website: one row each time someone opens the event's page
- * (view) or is sent on to the booking site (forward). Nothing in it says who they are.
+ * (view) or is sent on to the booking site (forward). Who it was is kept for a forward only.
  */
 return new class extends Migration
 {
@@ -30,6 +30,10 @@ return new class extends Migration
             $table->string('booking_host');
             // The same person's visits to this event that day: a code nobody can turn back into a person.
             $table->string('visitor', 32);
+            // Who pressed the button: their account when signed in, else the address and browser.
+            $table->unsignedBigInteger('user_id')->nullable()->index();
+            $table->string('ip_address', 45)->nullable();
+            $table->string('user_agent', 1000)->nullable();
             // UTC.
             $table->dateTime('visited_at');
             $table->index(['event_id', 'kind', 'visited_at']);

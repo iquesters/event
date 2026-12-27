@@ -18,9 +18,9 @@ class EventBookingVisit extends Model
 
     protected $table = 'event_booking_visits';
 
-    protected $fillable = ['event_id', 'organisation_id', 'kind', 'place', 'device', 'booking_host', 'visitor', 'visited_at'];
+    protected $fillable = ['event_id', 'organisation_id', 'kind', 'place', 'device', 'booking_host', 'visitor', 'user_id', 'ip_address', 'user_agent', 'visited_at'];
 
-    protected $casts = ['organisation_id' => 'integer', 'visited_at' => 'datetime'];
+    protected $casts = ['organisation_id' => 'integer', 'user_id' => 'integer', 'visited_at' => 'datetime'];
 
     public function event(): BelongsTo
     {

@@ -12,9 +12,12 @@ use Iquesters\Foundation\System\Traits\Loggable;
 
 /**
  * Counts, for an event booked on another website, who opens its page and who is sent on to
- * the booking site. Nothing is kept in the browser and no IP address is saved: a visitor is
- * a code made from their address and browser with a key that lasts one day and is then gone,
- * so the same person's visits that day count as one and nobody can work out who it was.
+ * the booking site. Nothing is kept in the browser. A visitor is a code made from their
+ * address and browser with a key that lasts one day and is then gone, so the same person's
+ * visits that day count as one.
+ *
+ * For safety and security, who pressed the button is kept with it: the account of someone
+ * signed in, else the IP address and browser. A page view keeps neither.
  *
  * Bots and link previews aren't counted, nor the same visitor again within a few seconds.
  * Counting never stops anyone: when it fails, that is logged and they go on.
@@ -29,19 +32,29 @@ class BookingVisits
     /** "cubot" is a make of phone. */
     private const BOTS = '/(?<!cu)bot\b|(?<!cu)bot[\/_-]|crawl|spider|slurp|preview|externalhit|facebookcatalog|whatsapp|embedly|pagerenderer|lighthouse|headless|curl|wget|python|go-http|java\/|axios|node-fetch|monitor/i';
 
-    /** A click or a page opened in this app. */
-    public function fromRequest(Event $event, string $kind, string $place, Request $request): bool
+    /** A click or a page opened in this app. $userId: who it is, when signed in. */
+    public function fromRequest(Event $event, string $kind, string $place, Request $request, ?int $userId = null): bool
     {
         // A browser that only looks ahead, or asks for the headers, hasn't clicked.
         if ($request->isMethod('HEAD') || str_contains(strtolower($request->header('Sec-Purpose', '').$request->header('Purpose', '')), 'prefetch')) {
             return false;
         }
 
-        return $this->record($event, $kind, $place, (string) $request->userAgent(), self::who((string) $request->ip(), (string) $request->userAgent()));
+        $agent = (string) $request->userAgent();
+        $person = match (true) {
+            $kind !== EventBookingVisit::FORWARD => [],
+            $userId !== null => ['user_id' => $userId],
+            default => ['ip_address' => $request->ip(), 'user_agent' => mb_substr($agent, 0, 1000)],
+        };
+
+        return $this->record($event, $kind, $place, $agent, self::who((string) $request->ip(), $agent), $person);
     }
 
-    /** @param  string  $who  who() of the visitor; another site of ours works it out the same way */
-    public function record(Event $event, string $kind, string $place, string $agent, string $who): bool
+    /**
+     * @param  string  $who  who() of the visitor; another site of ours works it out the same way
+     * @param  array{user_id?: int, ip_address?: ?string, user_agent?: string}  $person
+     */
+    public function record(Event $event, string $kind, string $place, string $agent, string $who, array $person = []): bool
     {
         try {
             if (! $event->isBookedElsewhere() || trim($agent) === '' || preg_match(self::BOTS, $agent)) {
@@ -53,7 +66,7 @@ class BookingVisits
             if ($again) {
                 return false;
             }
-            EventBookingVisit::create([
+            EventBookingVisit::create($person + [
                 'event_id' => $event->id,
                 'organisation_id' => $event->organisation_id,
                 'kind' => $kind,

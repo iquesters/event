@@ -14,6 +14,7 @@ use Iquesters\Event\Support\EventFeatures;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Tests\TestCase;
 use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\Foundation\Support\Uid;
 use Iquesters\Organisation\Models\Organisation;
 use Iquesters\Organisation\Support\OrganisationProfile;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -75,6 +76,14 @@ class BookingLinkTest extends TestCase
         auth()->forgetGuards();
 
         return $answer->assertOk()->json('response_schema.data');
+    }
+
+    /** With the uid every real account has. */
+    private function known($user)
+    {
+        $user->forceFill(['uid' => Uid::make()])->save();
+
+        return $user;
     }
 
     private function click(Event $event, array $headers = [], string $from = 'page', string $ip = '203.0.113.5'): TestResponse
@@ -279,7 +288,7 @@ class BookingLinkTest extends TestCase
         $this->assertSame(0, EventBookingVisit::query()->where('kind', 'forward')->count());
     }
 
-    public function test_every_click_is_counted_and_says_nothing_about_the_person(): void
+    public function test_every_click_is_counted(): void
     {
         $event = $this->event();
         // Three clicks a minute apart: three forwards, one visitor. A double click counts once.
@@ -291,17 +300,68 @@ class BookingLinkTest extends TestCase
         $rows = EventBookingVisit::query()->where('kind', 'forward')->get();
         $this->assertSame([3, 1], [$rows->count(), $rows->unique('visitor')->count()]);
         $this->assertSame([$event->id, (int) $event->organisation_id, 'page', 'phone', 'tickets.example.com'], [$rows[0]->event_id, $rows[0]->organisation_id, $rows[0]->place, $rows[0]->device, $rows[0]->booking_host]);
-        $this->assertStringNotContainsString('203.0.113.5', json_encode($rows));
 
         // Someone else, on a computer, from the app's button; an unknown place is the page.
         $this->click($event, ['User-Agent' => self::COMPUTER], 'app', '203.0.113.9');
         $this->click($event, ['User-Agent' => self::COMPUTER], 'https://bad.example', '203.0.113.10')->assertRedirect(self::LINK);
         $this->assertSame([['app', 'computer'], ['page', 'computer']], EventBookingVisit::query()->latest('id')->take(2)->get()->reverse()->map(fn ($v) => [$v->place, $v->device])->values()->all());
 
-        // The next day it is another code: nobody can be followed from day to day.
+        // The next day it is another code.
         $this->travel(1)->days();
         $this->click($event);
         $this->assertNotSame($rows[0]->visitor, EventBookingVisit::query()->latest('id')->first()->visitor);
+    }
+
+    public function test_a_click_says_who_it_was(): void
+    {
+        $event = $this->event();
+        [$person, $other] = [$this->known($this->makeUser()), $this->known($this->makeUser())];
+        $who = fn () => array_values(EventBookingVisit::query()->latest('id')->firstOrFail()->only(['kind', 'user_id', 'ip_address', 'user_agent']));
+        $press = fn (string $address, string $ip) => $this->withServerVariables(['REMOTE_ADDR' => $ip])->get($address, ['User-Agent' => self::PHONE])->assertRedirect(self::LINK);
+
+        // A guest: the address and the browser.
+        $this->click($event);
+        $this->assertSame(['forward', null, '203.0.113.5', self::PHONE], $who());
+        $this->click($event, ['User-Agent' => self::PHONE.str_repeat('x', 2000)], ip: '203.0.113.6');
+        $this->assertSame(1000, strlen($who()[3]));
+
+        // Signed in here: their account only.
+        $this->actingAs($person);
+        $this->click($event, ip: '203.0.113.7');
+        auth()->forgetGuards();
+        $this->assertSame(['forward', $person->id, null, null], $who());
+
+        // Signed in on the attendee website or in the app: the button they were given says so.
+        $address = $this->details($event, $person)['booking']['open_url'];
+        $press($address.'&from=app', '203.0.113.8');
+        $this->assertSame(['forward', $person->id, null, null], $who());
+
+        // An address made up or changed names nobody.
+        $press("/e/{$event->uid}/book?by={$person->uid}&until=".now()->addHour()->getTimestamp(), '203.0.113.9');
+        $this->assertSame(['forward', null, '203.0.113.9', self::PHONE], $who());
+        $press(str_replace($person->uid, $other->uid, $address), '203.0.113.10');
+        $this->assertSame(['forward', null, '203.0.113.10', self::PHONE], $who());
+
+        // Two hours later the button still works, as a guest's.
+        $this->travel(121)->minutes();
+        $press($address, '203.0.113.11');
+        $this->assertSame(['forward', null, '203.0.113.11', self::PHONE], $who());
+        $this->assertSame(7, EventBookingVisit::query()->count());
+    }
+
+    public function test_a_page_view_does_not_say_who_it_was(): void
+    {
+        $event = $this->event();
+        $this->actingAs($this->makeUser())->get('/events/'.$event->uid, ['User-Agent' => self::PHONE])->assertOk();
+        auth()->forgetGuards();
+        $this->postJson("/api/event/v1/public/events/{$event->uid}/booking-views", ['agent' => self::COMPUTER, 'who' => BookingVisits::who('203.0.113.5', self::COMPUTER)])->assertOk();
+        $this->assertSame([['view', null, null, null], ['view', null, null, null]], EventBookingVisit::query()->get()->map(fn ($v) => array_values($v->only(['kind', 'user_id', 'ip_address', 'user_agent'])))->all());
+    }
+
+    public function test_organisers_do_not_get_to_see_who_clicked(): void
+    {
+        $this->click($this->event());
+        $this->actingAs($this->admin)->getJson('/api/foundation/v1/entity/list/event_booking_visits')->assertForbidden();
     }
 
     public function test_bots_admins_and_browsers_looking_ahead_are_not_counted(): void
@@ -358,10 +418,14 @@ class BookingLinkTest extends TestCase
     {
         $event = $this->event(['visibility' => 'members']);
         $this->click($event)->assertNotFound();
-        $address = $this->details($event, $this->memberOf($this->club))['booking']['open_url'];
+        $address = $this->details($event, $this->known($this->memberOf($this->club)))['booking']['open_url'];
         $this->withHeaders(['User-Agent' => self::PHONE])->get($address.'&from=app')->assertRedirect(self::LINK);
         $this->get(str_replace('signature=', 'signature=0', $address))->assertNotFound();
         $this->assertSame(['app'], EventBookingVisit::query()->pluck('place')->all());
+        // It goes on working when it no longer says whose it is.
+        $this->travel(3)->hours();
+        $this->withHeaders(['User-Agent' => self::PHONE])->get($address)->assertRedirect(self::LINK);
+        $this->assertSame([true, false], EventBookingVisit::query()->orderBy('id')->get()->map(fn ($v) => $v->user_id !== null)->all());
 
         // The event page of who is signed in counts a view, for members only events too; not the organisers' own.
         foreach ([[$this->memberOf($this->club), 1], [$this->admin, 1]] as [$user, $views]) {

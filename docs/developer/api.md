@@ -27,7 +27,7 @@ Every event has `booking`, how people book it:
 }
 ```
 
-The button opens `open_url` in the browser, without signing in, with `from=page` or `from=app` added: it counts the click and sends them on. For `external`, `registration_open` is false and registering, the total and holding seats are refused, so an app that doesn't know `booking` shows "Bookings are taken on …".
+The button opens `open_url` in the browser, without signing in, with `from=page` or `from=app` added: it counts the click and sends them on. Asked with someone's sign-in, `open_url` is signed and says for two hours whose button it is, so their click is saved with their account; use it as given and never share or cache it. For `external`, `registration_open` is false and registering, the total and holding seats are refused, so an app that doesn't know `booking` shows "Bookings are taken on …".
 
 Signed in means the website's session, or an app's `Authorization: Bearer {token}` (Sanctum).
 
