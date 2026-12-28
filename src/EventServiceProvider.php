@@ -57,10 +57,13 @@ class EventServiceProvider extends BaseServiceProvider
         // Uids are UUIDv7 now (foundation Support\Uid): old links with their ULIDs still work.
         Uid::acceptLegacyFor('Iquesters\\Event\\Http\\Controllers', '2026_12_09_000002_event_uids_to_uuid7');
 
-        // How often one address may ask for the public events, and count page views of those booked elsewhere: a setting.
-        foreach (['event-public', 'event-booking-views'] as $limit) {
-            RateLimiter::for($limit, fn (Request $request) => Limit::perMinute((int) ConfProvider::from(Module::EVENT)->public_requests_per_minute)->by((string) $request->ip()));
-        }
+        // How often one address may ask for the public events, and count page views of one event booked elsewhere: settings.
+        $public = fn (Request $request) => Limit::perMinute((int) ConfProvider::from(Module::EVENT)->public_requests_per_minute)->by((string) $request->ip());
+        RateLimiter::for('event-public', $public);
+        RateLimiter::for('event-booking-views', fn (Request $request) => [
+            $public($request),
+            Limit::perHour((int) ConfProvider::from(Module::EVENT)->booking_views_per_hour)->by($request->ip().'|'.strtolower((string) $request->route('uid'))),
+        ]);
 
         // A guest's relation: master data an admin edits (event:seed writes the first choices).
         MasterList::define(EventRegistration::RELATION_LIST, 'Relation', EventRegistration::RELATIONS);

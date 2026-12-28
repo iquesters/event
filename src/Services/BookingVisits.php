@@ -47,20 +47,20 @@ class BookingVisits
             default => ['ip_address' => $request->ip(), 'user_agent' => mb_substr($agent, 0, 1000)],
         };
 
-        return $this->record($event, $kind, $place, $agent, self::who((string) $request->ip(), $agent), $person);
+        return $this->record($event, $kind, $place, $agent, (string) $request->ip(), $person);
     }
 
     /**
-     * @param  string  $who  who() of the visitor; another site of ours works it out the same way
+     * @param  string  $ip  the visitor's address: only a code made from it is kept, unless $person has it
      * @param  array{user_id?: int, ip_address?: ?string, user_agent?: string}  $person
      */
-    public function record(Event $event, string $kind, string $place, string $agent, string $who, array $person = []): bool
+    public function record(Event $event, string $kind, string $place, string $agent, string $ip, array $person = []): bool
     {
         try {
             if (! $event->isBookedElsewhere() || trim($agent) === '' || preg_match(self::BOTS, $agent)) {
                 return false;
             }
-            $visitor = substr(hash_hmac('sha256', $event->uid.'|'.$who, $this->keyOfToday()), 0, 32);
+            $visitor = substr(hash_hmac('sha256', $event->uid.'|'.$ip.'|'.$agent, $this->keyOfToday()), 0, 32);
             $again = EventBookingVisit::query()->where('event_id', $event->id)->where('visitor', $visitor)->where('kind', $kind)
                 ->where('visited_at', '>', now()->subSeconds(self::REPEAT_SECONDS))->exists();
             if ($again) {
@@ -83,11 +83,6 @@ class BookingVisits
 
             return false;
         }
-    }
-
-    public static function who(string $ip, string $agent): string
-    {
-        return hash('sha256', $ip.'|'.$agent);
     }
 
     /** Random, for one day of the app's own time zone, then gone. */

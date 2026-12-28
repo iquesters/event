@@ -159,21 +159,21 @@ class PublicEventApiController extends Controller
     }
 
     /**
-     * POST /api/event/v1/public/events/{uid}/booking-views {agent, who?, place?}: someone opened the
-     * page of an event booked on another website. From our website (agent: their browser; who:
-     * BookingVisits::who(), as it asks for all its visitors and sends no address), or from the
-     * app (place "app"; agent: the phone). The event's own admins aren't counted.
+     * POST /api/event/v1/public/events/{uid}/booking-views {agent, place?}: someone opened the
+     * page of an event booked on another website. From our website (agent: their browser), or
+     * from the app (place "app"; agent: the phone). Who it was is made here from the address the
+     * request comes from, never taken from the request. The event's own admins aren't counted.
      */
     public function bookingView(Request $request, BookingVisits $visits, string $uid): JsonResponse
     {
-        $data = $request->validate(['agent' => ['required', 'string', 'max:1000'], 'who' => ['required_unless:place,app', 'nullable', 'string', 'regex:/^[0-9a-f]{64}$/'], 'place' => ['nullable', Rule::in(EventBookingVisit::PLACES)]]);
+        $data = $request->validate(['agent' => ['required', 'string', 'max:1000'], 'place' => ['nullable', Rule::in(EventBookingVisit::PLACES)]]);
         $viewer = $this->viewer($request);
         $event = PublicEvents::find($viewer, $uid);
         if (! $event) {
             return ApiResponse::notFound('Event not found.');
         }
         if (! $viewer || ! EventAccess::canManageEvent($viewer, $event)) {
-            $visits->record($event, EventBookingVisit::VIEW, $data['place'] ?? EventBookingVisit::PLACES[0], $data['agent'], $data['who'] ?? BookingVisits::who((string) $request->ip(), $data['agent']));
+            $visits->record($event, EventBookingVisit::VIEW, $data['place'] ?? EventBookingVisit::PLACES[0], $data['agent'], (string) $request->ip());
         }
 
         return ApiResponse::success(null, 'OK');
