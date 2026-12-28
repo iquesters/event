@@ -3,6 +3,7 @@
 namespace Iquesters\Event\Tests\Feature;
 
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Iquesters\Event\Database\Seeders\EventSeeder;
 use Iquesters\Event\Models\Event;
@@ -327,6 +328,24 @@ class EventTest extends TestCase
         $this->assertTrue($this->makeUser('user')->can(EventSeeder::USE_PERMISSION));
         $this->assertFalse($this->makeUser('user')->can(EventSeeder::MANAGE_PERMISSION));
         $this->assertTrue($this->makeUser('admin')->can(EventSeeder::MANAGE_PERMISSION));
+    }
+
+    public function test_the_seeder_moves_an_events_buttons_to_the_top_of_a_list_saved_earlier(): void
+    {
+        $this->seed(EventSeeder::class);
+        $table = fn () => DB::table('table_schemas')->where('slug', 'event-manage-table');
+        $now = json_decode($table()->value('schema'), true);
+        $this->assertSame('/events/manage/{uid}/links', $now['record'][0]['html']);
+
+        // As it was: the details first. What an admin set stays.
+        $earlier = ['record' => array_reverse($now['record']), 'default_view_mode' => 'table'] + $now;
+        $table()->update(['schema' => json_encode($earlier)]);
+        $this->seed(EventSeeder::class);
+
+        $after = json_decode($table()->value('schema'), true);
+        $this->assertSame('/events/manage/{uid}/links', $after['record'][0]['html']);
+        $this->assertSame('event-details', $after['record'][1]['form']);
+        $this->assertSame('table', $after['default_view_mode']);
     }
 
     private function expectExceptionMessageForRegistration(callable $register, string $message): void

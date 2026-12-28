@@ -24,6 +24,10 @@
             @if ($event->venue || $event->address)
                 <dt class="col-sm-3 text-muted fw-normal"><i class="fas fa-fw fa-location-dot"></i> Where</dt>
                 <dd class="col-sm-9" style="white-space: pre-line;">{{ $event->venue }}@if ($event->venue && $event->address){{ "\n" }}@endif{{ $event->address }}@if ($event->maps_url && ! $event->isOnline()) <a href="{{ $event->maps_url }}" target="_blank" rel="noopener nofollow" class="d-block small mt-1"><i class="fas fa-map"></i> Open in Maps</a>@endif</dd>
+            @elseif ($event->isOnline() && $event->isBookedElsewhere())
+                {{-- Its link is the other website's to send. --}}
+                <dt class="col-sm-3 text-muted fw-normal"><i class="fas fa-fw fa-video"></i> Where</dt>
+                <dd class="col-sm-9">Online</dd>
             @endif
             @if ($event->online_url && ($showOnlineLink ?? true))
                 <dt class="col-sm-3 text-muted fw-normal"><i class="fas fa-fw fa-video"></i> Online</dt>
@@ -32,6 +36,9 @@
                 {{-- In person and online: the link goes to those joining online, once registered. --}}
                 <dt class="col-sm-3 text-muted fw-normal"><i class="fas fa-fw fa-video"></i> Online</dt>
                 <dd class="col-sm-9 text-muted">You can also join online: choose Online when you register; the link comes by email.</dd>
+            @elseif ($event->isHybrid())
+                <dt class="col-sm-3 text-muted fw-normal"><i class="fas fa-fw fa-video"></i> Online</dt>
+                <dd class="col-sm-9 text-muted">Or join online</dd>
             @endif
             @if ($event->opensLater())
                 <dt class="col-sm-3 text-muted fw-normal"><i class="fas fa-fw fa-hourglass-start"></i> Registration opens</dt>

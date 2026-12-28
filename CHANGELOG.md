@@ -5,6 +5,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (28 Dec): made-up page views of an event booked on another website
+- **Nobody can make up visitors any more**: `POST public/events/{uid}/booking-views` took the visitor's code (`who`) from the request; now the server makes it from the address the request comes from, and `who` is ignored. A website must pass its visitor's address on.
+- **At most 60 page views of one event are counted from one address in an hour**, a setting: `booking_views_per_hour` in *Modules > Settings*. One limit wherever the page is opened: the website, the app and this app's own event pages. More aren't counted; the page still opens.
+
+### Fixed (28 Dec): online events booked on another website
+- **The signed-in pages say that the event is online** (its page and the events list), or that people can also join online.
+- **The public page no longer promises the link to join**: the other website sends it.
+
+### Changed (28 Dec): an event's buttons are at the top
+- **Manage events: the buttons of an event (Attendees, Free passes and codes, Seats, Event page …) are above its details**, not under them, and each opens in a new tab. Run the module's seeder after the update.
+
 ### Added (27 Dec): an event people book on the organiser's own website
 - **How people book**, in the first step (*Basics*), for super admins only and event by event: here (as before), or *On another website* with its **booking link** (https only, at most 500 characters, a wa.me link works), the button's text and a price text. The *Features*, *Tickets* and *Feedback* steps, places, food and the link to join online go then, and are switched off when it is saved; *Registration open* and the first and last day still decide when people can book. The organisation's admins don't get the choice: they see the link on the *Review* step, with *Test link*, and edit everything else.
 - **The event page's button opens that link** in a new tab, without signing in, and says who handles payment and refunds. Nobody registers here: the registration form, the total, seats and registering refuse it. The price text stands where the price was (*See booking site* when there is none, never *Free*), and the *Free* and *Paid* filters leave the event out. Cancelled, over or closed: the usual message, no button.

@@ -4,9 +4,12 @@ namespace Iquesters\Event\Services;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
+use Iquesters\Event\Enums\Module;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventBookingVisit;
+use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\Support\LocalTime;
 use Iquesters\Foundation\System\Traits\Loggable;
 
@@ -19,7 +22,8 @@ use Iquesters\Foundation\System\Traits\Loggable;
  * For safety and security, who pressed the button is kept with it: the account of someone
  * signed in, else the IP address and browser. A page view keeps neither.
  *
- * Bots and link previews aren't counted, nor the same visitor again within a few seconds.
+ * Bots and link previews aren't counted, nor the same visitor again within a few seconds, nor more
+ * page views of one event from one address in an hour than the setting booking_views_per_hour.
  * Counting never stops anyone: when it fails, that is logged and they go on.
  */
 class BookingVisits
@@ -47,23 +51,23 @@ class BookingVisits
             default => ['ip_address' => $request->ip(), 'user_agent' => mb_substr($agent, 0, 1000)],
         };
 
-        return $this->record($event, $kind, $place, $agent, self::who((string) $request->ip(), $agent), $person);
+        return $this->record($event, $kind, $place, $agent, (string) $request->ip(), $person);
     }
 
     /**
-     * @param  string  $who  who() of the visitor; another site of ours works it out the same way
+     * @param  string  $ip  the visitor's address: only a code made from it is kept, unless $person has it
      * @param  array{user_id?: int, ip_address?: ?string, user_agent?: string}  $person
      */
-    public function record(Event $event, string $kind, string $place, string $agent, string $who, array $person = []): bool
+    public function record(Event $event, string $kind, string $place, string $agent, string $ip, array $person = []): bool
     {
         try {
             if (! $event->isBookedElsewhere() || trim($agent) === '' || preg_match(self::BOTS, $agent)) {
                 return false;
             }
-            $visitor = substr(hash_hmac('sha256', $event->uid.'|'.$who, $this->keyOfToday()), 0, 32);
+            $visitor = substr(hash_hmac('sha256', $event->uid.'|'.$ip.'|'.$agent, $this->keyOfToday()), 0, 32);
             $again = EventBookingVisit::query()->where('event_id', $event->id)->where('visitor', $visitor)->where('kind', $kind)
                 ->where('visited_at', '>', now()->subSeconds(self::REPEAT_SECONDS))->exists();
-            if ($again) {
+            if ($again || ($kind === EventBookingVisit::VIEW && ! $this->withinTheHour($event, $ip))) {
                 return false;
             }
             EventBookingVisit::create($person + [
@@ -85,9 +89,10 @@ class BookingVisits
         }
     }
 
-    public static function who(string $ip, string $agent): string
+    /** Wherever the page was opened (here, our website, the app): one limit for all of them. */
+    private function withinTheHour(Event $event, string $ip): bool
     {
-        return hash('sha256', $ip.'|'.$agent);
+        return (bool) RateLimiter::attempt('event-booking-views:'.$event->id.'|'.hash('sha256', $ip), (int) ConfProvider::from(Module::EVENT)->booking_views_per_hour, fn () => true, 3600);
     }
 
     /** Random, for one day of the app's own time zone, then gone. */

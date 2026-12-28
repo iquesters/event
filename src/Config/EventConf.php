@@ -68,10 +68,17 @@ class EventConf extends BaseConf
 
     /**
      * How often one address may ask for the public events (lists, an event, its seats) in a
-     * minute. A website that asks for all its visitors comes from one address: keep it well
-     * above the pages opened there in a busy minute.
+     * minute. A website that asks for all its visitors comes from one address, unless it passes
+     * theirs on: keep it well above the pages opened there in a busy minute.
      */
     protected int $public_requests_per_minute;
+
+    /**
+     * How many page views of one event booked on another website are counted from one address in
+     * an hour, so nobody can fill the numbers with made-up visits. Many people on one Wi-Fi or
+     * mobile network share an address. More aren't counted; the page still opens.
+     */
+    protected int $booking_views_per_hour;
 
     protected function prepareDefault(BaseConf $default_values)
     {
@@ -90,6 +97,7 @@ class EventConf extends BaseConf
         // Off as before; an app turns it on (Shoz does).
         $default_values->email_on_cancel = false;
         $default_values->public_requests_per_minute = 1500;
+        $default_values->booking_views_per_hour = 60;
     }
 
     protected function rules(): array
@@ -107,6 +115,7 @@ class EventConf extends BaseConf
             'booking_minutes' => 'integer|min:0|max:240',
             'email_on_cancel' => 'boolean',
             'public_requests_per_minute' => 'integer|min:60|max:100000',
+            'booking_views_per_hour' => 'integer|min:1|max:100000',
         ];
     }
 

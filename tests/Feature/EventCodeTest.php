@@ -266,7 +266,9 @@ class EventCodeTest extends TestCase
     public function test_the_links_and_the_forms(): void
     {
         $this->actingAs($this->admin);
-        $this->get('/events/manage/'.$this->event->uid.'/links')->assertOk()->assertSee('/events/manage/'.$this->event->uid.'/codes');
+        $links = (string) $this->get('/events/manage/'.$this->event->uid.'/links')->assertOk()->assertSee('/events/manage/'.$this->event->uid.'/codes')->getContent();
+        // Each in a new tab.
+        $this->assertSame(substr_count($links, '<a '), substr_count($links, 'target="_blank"'));
         $this->get('/events/manage/'.$this->event->uid.'/attendees')->assertOk()->assertSee('Free passes and codes');
         EventForms::syncAll();
         $this->assertSame(['name', 'code', 'what', 'percent', 'amount', 'ticket', 'max_uses', 'max_uses_per_user', 'valid_until'], $this->fieldIds(EventForms::CODE_ADD));

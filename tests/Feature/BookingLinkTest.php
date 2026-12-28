@@ -224,6 +224,23 @@ class BookingLinkTest extends TestCase
         $this->save($this->admin, $this->form(['location_type' => 'online']))->assertUnprocessable()->assertJsonValidationErrors('online_url');
     }
 
+    public function test_its_pages_say_that_it_is_online_and_promise_no_link(): void
+    {
+        $member = $this->memberOf($this->club);
+        foreach (['online' => ['Online', '· Online'], 'hybrid' => ['Or join online', '+ online']] as $where => [$onThePage, $inTheList]) {
+            $event = $this->event(['location_type' => $where, 'title' => 'Showdown '.$where]);
+            $this->actingAs($member)->get('/events/'.$event->uid)->assertOk()->assertSeeInOrder(['Where', $onThePage]);
+            $this->get('/events')->assertOk()->assertSeeInOrder(['Showdown '.$where, $inTheList]);
+            auth()->forgetGuards();
+            $this->get('/e/'.$event->uid)->assertOk()->assertSee($onThePage)->assertDontSee('link is shared');
+        }
+        // Booked here: as before.
+        $this->save($this->admin, $this->form(['location_type' => 'hybrid', 'online_url' => 'https://meet.example.com/private']))->assertCreated();
+        $here = Event::query()->latest('id')->firstOrFail();
+        $this->get('/e/'.$here->uid)->assertOk()->assertSee('Or join online: the link is shared with people who register online.');
+        $this->actingAs($member)->get('/events/'.$here->uid)->assertOk()->assertSee('the link comes by email')->assertDontSee('Or join online');
+    }
+
     public function test_a_changed_link_is_saved_when_the_choice_itself_did_not_load(): void
     {
         $event = $this->event();
@@ -354,7 +371,7 @@ class BookingLinkTest extends TestCase
         $event = $this->event();
         $this->actingAs($this->makeUser())->get('/events/'.$event->uid, ['User-Agent' => self::PHONE])->assertOk();
         auth()->forgetGuards();
-        $this->postJson("/api/event/v1/public/events/{$event->uid}/booking-views", ['agent' => self::COMPUTER, 'who' => BookingVisits::who('203.0.113.5', self::COMPUTER)])->assertOk();
+        $this->postJson("/api/event/v1/public/events/{$event->uid}/booking-views", ['agent' => self::COMPUTER])->assertOk();
         $this->assertSame([['view', null, null, null], ['view', null, null, null]], EventBookingVisit::query()->get()->map(fn ($v) => array_values($v->only(['kind', 'user_id', 'ip_address', 'user_agent'])))->all());
     }
 
@@ -388,30 +405,76 @@ class BookingLinkTest extends TestCase
     {
         $event = $this->event();
         Cache::shouldReceive('add')->andThrow(new \RuntimeException('no cache'));
-        $this->assertFalse(app(BookingVisits::class)->record($event, 'forward', 'page', self::PHONE, 'someone'));
+        $this->assertFalse(app(BookingVisits::class)->record($event, 'forward', 'page', self::PHONE, '203.0.113.5'));
         $this->assertSame(0, EventBookingVisit::query()->count());
     }
 
     public function test_the_attendee_website_says_when_the_page_is_opened(): void
     {
         $event = $this->event();
-        $who = BookingVisits::who('203.0.113.5', self::PHONE);
-        $this->postJson("/api/event/v1/public/events/{$event->uid}/booking-views", ['agent' => self::PHONE, 'who' => $who])->assertOk();
+        $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.5'])->postJson("/api/event/v1/public/events/{$event->uid}/booking-views", ['agent' => self::PHONE])->assertOk();
         $this->click($event);
         $rows = EventBookingVisit::query()->orderBy('id')->get();
         // The same person in both, so the report can say how many of those who looked went on.
         $this->assertSame([['view', 'forward'], 1], [$rows->pluck('kind')->all(), $rows->unique('visitor')->count()]);
 
-        $this->postJson("/api/event/v1/public/events/{$event->uid}/booking-views", ['agent' => self::PHONE, 'who' => 'not a code'])->assertUnprocessable();
         $this->save($this->superAdmin, $this->form(['title' => 'Booked here']))->assertCreated();
         $here = Event::query()->latest('id')->firstOrFail();
-        $this->postJson("/api/event/v1/public/events/{$here->uid}/booking-views", ['agent' => self::PHONE, 'who' => $who])->assertOk();
+        $this->postJson("/api/event/v1/public/events/{$here->uid}/booking-views", ['agent' => self::PHONE])->assertOk();
         $this->assertSame(2, EventBookingVisit::query()->count());
 
         // The app says which phone it is; the code is made from the address it asks from.
         $this->postJson("/api/event/v1/public/events/{$event->uid}/booking-views", ['agent' => 'Shoz app; Android 15; A06', 'place' => 'app'])->assertOk();
         $app = EventBookingVisit::query()->latest('id')->firstOrFail();
         $this->assertSame([3, 'view', 'app', 'phone'], [EventBookingVisit::query()->count(), $app->kind, $app->place, $app->device]);
+    }
+
+    public function test_nobody_can_make_up_visitors_or_fill_the_numbers_from_one_address(): void
+    {
+        ConfProvider::from(Module::EVENT)->update(['booking_views_per_hour' => 2]);
+        [$event, $other] = [$this->event(), $this->event()];
+        $view = fn (Event $event, string $who, string $ip = '203.0.113.5', ?string $uid = null) => $this->withServerVariables(['REMOTE_ADDR' => $ip])
+            ->postJson('/api/event/v1/public/events/'.($uid ?? $event->uid).'/booking-views', ['agent' => self::PHONE, 'who' => $who]);
+
+        // The visitor's code is made here: a made-up one changes nothing, the same person stays one.
+        $view($event, str_repeat('a', 64))->assertOk();
+        $this->travel(6)->seconds();
+        $view($event, str_repeat('b', 64))->assertOk();
+        $this->assertSame([2, 1], [EventBookingVisit::query()->count(), EventBookingVisit::query()->distinct()->count('visitor')]);
+
+        // That was this address's hour for this event, however its uid is written; not for another event, nor for someone else.
+        $this->travel(6)->seconds();
+        $view($event, '')->assertOk();
+        $view($event, '', uid: strtoupper($event->uid))->assertOk();
+        $this->assertSame(2, EventBookingVisit::query()->count());
+        $view($other, '')->assertOk();
+        $view($event, '', '203.0.113.6')->assertOk();
+        $this->assertSame(4, EventBookingVisit::query()->count());
+        $this->travel(61)->minutes();
+        $view($event, '')->assertOk();
+        $this->assertSame(5, EventBookingVisit::query()->count());
+    }
+
+    public function test_the_hourly_limit_is_one_for_this_apps_pages_and_the_api(): void
+    {
+        ConfProvider::from(Module::EVENT)->update(['booking_views_per_hour' => 2]);
+        $event = $this->event();
+        $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.5']);
+        // A new browser each time is a new visitor, but the address stays one. The page always opens.
+        foreach ([1, 2, 2, 2] as $i => $counted) {
+            $this->get('/e/'.$event->uid, ['User-Agent' => self::PHONE.' '.$i])->assertOk()->assertSee('Book a table');
+            $this->assertSame($counted, EventBookingVisit::query()->count());
+        }
+        $this->postJson("/api/event/v1/public/events/{$event->uid}/booking-views", ['agent' => self::COMPUTER])->assertOk();
+        $this->actingAs($this->makeUser())->get('/events/'.$event->uid, ['User-Agent' => self::COMPUTER])->assertOk();
+        auth()->forgetGuards();
+        $this->assertSame(2, EventBookingVisit::query()->count());
+        // Pressing the button is counted as always.
+        $this->click($event)->assertRedirect(self::LINK);
+        $this->assertSame(1, EventBookingVisit::query()->where('kind', 'forward')->count());
+        $this->travel(61)->minutes();
+        $this->get('/e/'.$event->uid, ['User-Agent' => self::PHONE])->assertOk();
+        $this->assertSame(3, EventBookingVisit::query()->where('kind', 'view')->count());
     }
 
     public function test_a_members_only_event_keeps_its_link_to_those_who_may_see_it(): void
