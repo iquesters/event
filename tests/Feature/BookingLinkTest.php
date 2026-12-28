@@ -224,6 +224,23 @@ class BookingLinkTest extends TestCase
         $this->save($this->admin, $this->form(['location_type' => 'online']))->assertUnprocessable()->assertJsonValidationErrors('online_url');
     }
 
+    public function test_its_pages_say_that_it_is_online_and_promise_no_link(): void
+    {
+        $member = $this->memberOf($this->club);
+        foreach (['online' => ['Online', '· Online'], 'hybrid' => ['Or join online', '+ online']] as $where => [$onThePage, $inTheList]) {
+            $event = $this->event(['location_type' => $where, 'title' => 'Showdown '.$where]);
+            $this->actingAs($member)->get('/events/'.$event->uid)->assertOk()->assertSeeInOrder(['Where', $onThePage]);
+            $this->get('/events')->assertOk()->assertSeeInOrder(['Showdown '.$where, $inTheList]);
+            auth()->forgetGuards();
+            $this->get('/e/'.$event->uid)->assertOk()->assertSee($onThePage)->assertDontSee('link is shared');
+        }
+        // Booked here: as before.
+        $this->save($this->admin, $this->form(['location_type' => 'hybrid', 'online_url' => 'https://meet.example.com/private']))->assertCreated();
+        $here = Event::query()->latest('id')->firstOrFail();
+        $this->get('/e/'.$here->uid)->assertOk()->assertSee('Or join online: the link is shared with people who register online.');
+        $this->actingAs($member)->get('/events/'.$here->uid)->assertOk()->assertSee('the link comes by email')->assertDontSee('Or join online');
+    }
+
     public function test_a_changed_link_is_saved_when_the_choice_itself_did_not_load(): void
     {
         $event = $this->event();
@@ -426,14 +443,38 @@ class BookingLinkTest extends TestCase
         $this->assertSame([2, 1], [EventBookingVisit::query()->count(), EventBookingVisit::query()->distinct()->count('visitor')]);
 
         // That was this address's hour for this event, however its uid is written; not for another event, nor for someone else.
-        $view($event, '')->assertTooManyRequests();
-        $view($event, '', uid: strtoupper($event->uid))->assertTooManyRequests();
+        $this->travel(6)->seconds();
+        $view($event, '')->assertOk();
+        $view($event, '', uid: strtoupper($event->uid))->assertOk();
+        $this->assertSame(2, EventBookingVisit::query()->count());
         $view($other, '')->assertOk();
         $view($event, '', '203.0.113.6')->assertOk();
         $this->assertSame(4, EventBookingVisit::query()->count());
         $this->travel(61)->minutes();
         $view($event, '')->assertOk();
         $this->assertSame(5, EventBookingVisit::query()->count());
+    }
+
+    public function test_the_hourly_limit_is_one_for_this_apps_pages_and_the_api(): void
+    {
+        ConfProvider::from(Module::EVENT)->update(['booking_views_per_hour' => 2]);
+        $event = $this->event();
+        $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.5']);
+        // A new browser each time is a new visitor, but the address stays one. The page always opens.
+        foreach ([1, 2, 2, 2] as $i => $counted) {
+            $this->get('/e/'.$event->uid, ['User-Agent' => self::PHONE.' '.$i])->assertOk()->assertSee('Book a table');
+            $this->assertSame($counted, EventBookingVisit::query()->count());
+        }
+        $this->postJson("/api/event/v1/public/events/{$event->uid}/booking-views", ['agent' => self::COMPUTER])->assertOk();
+        $this->actingAs($this->makeUser())->get('/events/'.$event->uid, ['User-Agent' => self::COMPUTER])->assertOk();
+        auth()->forgetGuards();
+        $this->assertSame(2, EventBookingVisit::query()->count());
+        // Pressing the button is counted as always.
+        $this->click($event)->assertRedirect(self::LINK);
+        $this->assertSame(1, EventBookingVisit::query()->where('kind', 'forward')->count());
+        $this->travel(61)->minutes();
+        $this->get('/e/'.$event->uid, ['User-Agent' => self::PHONE])->assertOk();
+        $this->assertSame(3, EventBookingVisit::query()->where('kind', 'view')->count());
     }
 
     public function test_a_members_only_event_keeps_its_link_to_those_who_may_see_it(): void

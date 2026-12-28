@@ -7,7 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed (28 Dec): made-up page views of an event booked on another website
 - **Nobody can make up visitors any more**: `POST public/events/{uid}/booking-views` took the visitor's code (`who`) from the request; now the server makes it from the address the request comes from, and `who` is ignored. A website must pass its visitor's address on.
-- **At most 60 page views of one event are counted from one address in an hour**, a setting: `booking_views_per_hour` in *Modules > Settings*. More aren't counted; the page still opens.
+- **At most 60 page views of one event are counted from one address in an hour**, a setting: `booking_views_per_hour` in *Modules > Settings*. One limit wherever the page is opened: the website, the app and this app's own event pages. More aren't counted; the page still opens.
+
+### Fixed (28 Dec): online events booked on another website
+- **The signed-in pages say that the event is online** (its page and the events list), or that people can also join online.
+- **The public page no longer promises the link to join**: the other website sends it.
 
 ### Changed (28 Dec): an event's buttons are at the top
 - **Manage events: the buttons of an event (Attendees, Free passes and codes, Seats, Event page …) are above its details**, not under them, and each opens in a new tab. Run the module's seeder after the update.

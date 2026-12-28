@@ -10,7 +10,7 @@ After adding or changing routes on a server that caches routes, run `php artisan
 |---|---|
 | `GET /public/events` | Public events; signed in, also the person's organisations' members-only ones. `q`, `when=upcoming\|week\|past`, `mode=in_person\|online`, `price=free\|paid`, `organisation`, `mine=1`, `page`, `per_page` (max 50). Events of a test organisation (`is_test` in `organisation_metas`) come last in every order. |
 | `GET /public/events/{uid}` | One event: the card, the description, tickets, seats left, going / interested, the viewer's `registration_status`, `register_url`. |
-| `POST /public/events/{uid}/booking-views` | Someone opened the page of an event booked on another website: `agent` (their browser or phone), and from an app `place: "app"`. Who it was is made here from the address the request comes from: a website must pass its visitor's address on (`X-Forwarded-For`, from a proxy the server trusts). At most `booking_views_per_hour` from one address for one event, then 429 and not counted. The event's own admins aren't counted. |
+| `POST /public/events/{uid}/booking-views` | Someone opened the page of an event booked on another website: `agent` (their browser or phone), and from an app `place: "app"`. Who it was is made here from the address the request comes from: a website must pass its visitor's address on (`X-Forwarded-For`, from a proxy the server trusts). At most `booking_views_per_hour` of one event are counted from one address, those of this app's own event pages included; the answer is the same when it isn't counted. The event's own admins aren't counted. |
 
 Every event has `booking`, how people book it:
 
