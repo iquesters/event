@@ -397,6 +397,23 @@ class AgendaRunTest extends TestCase
         }
     }
 
+    public function test_reschedule_past_midnight_keeps_the_day_while_the_start_stays(): void
+    {
+        $library = $this->event->rooms()->create(['name' => 'Attic', 'sort' => 9]);
+        foreach (['2027-01-03' => 'Day 1', '2027-01-04' => 'Day 2'] as $date => $label) {
+            $next = Carbon::parse($date)->addDay()->toDateString();
+            $this->add('Songs', '10:00', null, ['day_id' => $this->event->days()->where('label', $label)->value('id'), 'starts_at' => "{$next} 00:05:00", 'ends_at' => "{$next} 00:30:00"]);
+            Carbon::setTestNow("{$date} 23:40:00");
+            $this->press('reschedule', 'Songs', ['starts_at' => "{$next}T00:05", 'ends_at' => "{$next}T00:30", 'room' => $library->uid])->assertOk();
+            $songs = $this->sessions['Songs']->fresh();
+            $this->assertSame([$label, $library->id], [$songs->day?->label, $songs->room_id]);
+        }
+        // Another start: the day of that date, or none.
+        $this->press('reschedule', 'Songs', ['starts_at' => '2027-01-05T00:10', 'room' => $library->uid])->assertStatus(422);
+        $this->press('reschedule', 'Songs', ['starts_at' => '2027-01-04T23:50', 'room' => $library->uid])->assertOk();
+        $this->assertSame('Day 2', $this->sessions['Songs']->fresh()->day?->label);
+    }
+
     public function test_a_room_without_sessions_leaves_its_undo_to_the_new_room(): void
     {
         $library = $this->event->rooms()->create(['name' => 'Library', 'sort' => 2]);

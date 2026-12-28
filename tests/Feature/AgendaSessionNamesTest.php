@@ -111,7 +111,8 @@ class AgendaSessionNamesTest extends TestCase
             ],
             'table_schemas' => ['event-agenda-sessions Agenda sessions {"entity":"event_agenda_sessions","columns":[{"title":"Session","form-schema-uid":"event-agenda-session"}]}'],
         ];
-        $this->assertSame($moved, $this->names());
+        // MySQL keeps JSON with a space after each colon and comma.
+        $this->assertSame($moved, array_replace($now = $this->names(), ['table_schemas' => str_replace(['": ', ', "'], ['":', ',"'], $now['table_schemas'])]));
         // The new columns and tables come after it.
         foreach ($later as $migration) {
             $migration->up();

@@ -214,6 +214,11 @@ class EventManageController extends Controller
 
             return;
         }
+        // Its new date gets a reminder of its own, where that is still to come.
+        if (! $event->localStart()->equalTo($old->localStart())
+            && $event->starts_at->gt(now()->addHours((int) ConfProvider::from(Module::EVENT)->reminder_hours))) {
+            $event->removeMeta(Event::META_REMINDED_AT);
+        }
         // Not for a space or a capital letter in the address.
         $place = fn (Event $e) => Str::lower(Str::squish($e->place()));
         if ($event->status === Event::STATUS_PUBLISHED && ! $event->isPast()

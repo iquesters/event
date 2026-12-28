@@ -38,7 +38,7 @@ class EventUidMigrationTest extends TestCase
             $this->assertSame($oldEvent, DB::table('events')->where('id', $event->id)->value('uid'));
             $this->assertSame($oldRegistration, DB::table('event_registrations')->where('id', $registration->id)->value('uid'));
             $meta = json_decode(DB::table('order_lines')->where('id', $line->id)->value('meta'), true);
-            $this->assertSame(['event' => $oldEvent, 'registration' => $oldRegistration, 'note' => 'kept'], $meta);
+            $this->assertEquals(['event' => $oldEvent, 'registration' => $oldRegistration, 'note' => 'kept'], $meta);
         } finally {
             $commerce->up();
         }

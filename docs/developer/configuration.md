@@ -52,7 +52,7 @@ ConfProvider::from(Module::EVENT)->types();
 - `event.registration.cancelled_by_organiser` isn't sent once the event itself is cancelled or over.
 - Cancelling an event leaves its registrations as they are.
 - A message to everyone goes to each registration's registrant, confirmed or still to pay, read 100 at a time.
-- The reminder needs the scheduler too: `event:send-reminders` runs every five minutes, and notes on the event (`reminded_at` in `event_metas`) that it went.
+- The reminder needs the scheduler too: `event:send-reminders` runs every five minutes, and notes on the event (`reminded_at` in `event_metas`) that it went; the note goes when the event is moved to a date whose reminder is still to come.
 
 ## Access
 

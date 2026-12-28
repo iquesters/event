@@ -301,6 +301,27 @@ class EventMessagesTest extends TestCase
         $this->assertCount(2, $this->hooks('event.reminder'));
     }
 
+    public function test_an_event_moved_after_its_reminder_gets_another_one(): void
+    {
+        $event = $this->event(['starts_at' => now()->addHours(20)]);
+        $this->registered($event);
+        $this->artisan('event:send-reminders')->assertSuccessful();
+
+        // A little later the same day: people had their reminder.
+        $this->save($event, ['starts_at' => now()->addHours(22)->format('Y-m-d\TH:i')]);
+        $this->artisan('event:send-reminders')->assertSuccessful();
+        $this->assertSame([], $this->hooks('event.reminder'));
+
+        // Another day: again, before the new date.
+        $this->save($event, ['starts_at' => now()->addDays(8)->format('Y-m-d\TH:i')]);
+        $this->artisan('event:send-reminders')->assertSuccessful();
+        $this->assertSame([], $this->hooks('event.reminder'));
+        $this->travel(7 * 24 + 4)->hours();
+        $this->artisan('event:send-reminders')->assertSuccessful();
+        $this->artisan('event:send-reminders')->assertSuccessful();
+        $this->assertCount(1, $this->hooks('event.reminder'));
+    }
+
     public function test_joining_online_the_link_goes_first_and_alone_when_nobody_comes_in_person(): void
     {
         $free = ['location_type' => 'hybrid', 'online_url' => 'https://meet.example.test/talk', 'is_paid' => true, 'tickets' => [['name' => 'Entry', 'price' => 0, 'for' => 'everyone']]];

@@ -33,7 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added (28 Dec): messages when a registration or an event is cancelled, moved or near
 - **An organiser cancels a registration** (or an admin its order): the person gets a message, by email unless the organisation switches it off. Before, nobody told them. Not once the event itself is cancelled or over.
-- **To everyone registered**: the event is cancelled, its date or place changed (with the old ones), and a reminder before it starts, off by default. The reminder goes once an event, 24 hours before, a setting: `reminder_hours` in *Modules > Settings*. Notifications sends nothing to everyone yet.
+- **To everyone registered**: the event is cancelled, its date or place changed (with the old ones), and a reminder before it starts, off by default. The reminder goes once, 24 hours before, a setting: `reminder_hours` in *Modules > Settings*; an event moved to a later day gets one for its new date. Notifications sends nothing to everyone yet.
 - The messages there were stay as they are.
 - **The setting `email_on_cancel` is gone:** whether people get a message when they cancel their own registration is now only the switch in *Notification settings*. `php artisan migrate` copies what the app had: off, then off for every organisation; on, then as each organisation had it. New organisations start the same way as the app had it, and a new app starts with it off. The next release removes the stored value.
 - **Email is marked *Recommended* too** in *Notification settings*, for every message except the ones about cancelling your own registration and the reminder. What is on or off stays as it is.

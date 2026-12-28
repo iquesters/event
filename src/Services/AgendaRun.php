@@ -291,7 +291,9 @@ class AgendaRun implements RecordRules
         if ($ends && $ends->lte($starts)) {
             throw ValidationException::withMessages(['ends_at' => 'It must end after it starts.']);
         }
-        $day = $this->schedule->dayAt($this->event, $starts)
+        // Past midnight it stays on its evening's day, unless its start is changed.
+        $day = ($this->schedule->sameTime($session->starts_at, $starts) ? $session->day : null)
+            ?? $this->schedule->dayAt($this->event, $starts)
             ?? throw ValidationException::withMessages(['starts_at' => 'Choose a time on one of the event\'s days ('.$this->schedule->rangeLabel($this->event).').']);
         $room = filled($input['room'] ?? null) ? $this->event->rooms()->where('uid', $input['room'])->first() : null;
         if (filled($input['room'] ?? null) && ! $room) {
