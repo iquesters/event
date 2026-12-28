@@ -2,6 +2,8 @@
 
 namespace Iquesters\Event\Database\Seeders;
 
+use Illuminate\Support\Facades\DB;
+use Iquesters\Event\Http\Controllers\EventManageController;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventTables;
@@ -20,6 +22,12 @@ class EventSeeder extends BaseSeeder
 
     /** Who sees the Events module (organisation admins use the "admin" role). */
     public const MODULE_ROLES = ['super-admin', 'admin', 'user', 'member'];
+
+    /** An event opened in Manage events: its buttons, then its details. */
+    private const EVENT_RECORD = [
+        ['html' => '/events/manage/{uid}/links'],
+        ['form' => 'event-details', 'mode' => 'view'],
+    ];
 
     protected string $moduleName = 'event';
 
@@ -54,10 +62,7 @@ class EventSeeder extends BaseSeeder
                         'history' => true,
                         'data_url' => '/events/manage/data',
                         'create' => ['form' => 'event-details', 'label' => 'New event'],
-                        'record' => [
-                            ['form' => 'event-details', 'mode' => 'view'],
-                            ['html' => '/events/manage/{uid}/links'],
-                        ],
+                        'record' => self::EVENT_RECORD,
                         'dt-options' => [
                             'columns' => [
                                 ['data' => 'title', 'title' => 'Event', 'visible' => true, 'link' => true, 'form-schema-uid' => 'event-details'],
@@ -132,6 +137,7 @@ class EventSeeder extends BaseSeeder
         MasterList::seed(EventRegistration::RELATION_LIST, EventRegistration::MEAL_LIST);
         // The module's form schemas (rebuilt on every seed).
         EventForms::syncAll();
+        $this->updateManageTable();
         // The Attendees list (generic table).
         EventTables::ensureAttendees();
         // Venues, and the screen's feedback wall (generic tables).
@@ -141,5 +147,16 @@ class EventSeeder extends BaseSeeder
         EventTables::ensureDays();
         EventTables::ensureRooms();
         EventTables::ensureSessions();
+    }
+
+    /** The Manage events list of a database set up earlier: its record sections as they are now. */
+    private function updateManageTable(): void
+    {
+        $row = DB::table('table_schemas')->where('slug', EventManageController::TABLE)->first(['id', 'schema']);
+        $schema = $row ? json_decode((string) $row->schema, true) : null;
+        if (is_array($schema) && ($schema['record'] ?? null) != self::EVENT_RECORD) {
+            $schema['record'] = self::EVENT_RECORD;
+            DB::table('table_schemas')->where('id', $row->id)->update(['schema' => json_encode($schema, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'updated_at' => now()]);
+        }
     }
 }
