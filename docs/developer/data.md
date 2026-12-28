@@ -16,6 +16,11 @@ goes in a metas table (key and value).
 | The screen's slides | `event_screen_slides` (title, text, sort) |
 | Booked on another website | `events.booking_mode` (`own`, `external`), `booking_url`, `booking_label`, `booking_price_text` (`BookingLink`) |
 | Its page views and clicks | `event_booking_visits`: one row each, `kind` `view` or `forward`, with the place, device and booking site then; `visitor` is a code of that day. A click also has `user_id` (signed in) or `ip_address` and `user_agent` (a guest); a view has none of the three (`BookingVisits`). Personal data: in *Download my data*, and never shown to an organisation's admins |
+| When its reminder went out | `event_metas`, key `reminded_at` (UTC; `Event::META_REMINDED_AT`). Its `status` is a master data id (`entity_status`) |
+| The agenda: days, rooms, sessions | `event_days`, `event_rooms`, `event_agenda_sessions` (`EventSchedule`). A session's `starts_at` and `ends_at` are the time expected now; `status` what was pressed for it (empty: planned); `is_fixed` keeps its time when others move |
+| What only some sessions have | `event_agenda_session_metas`: `planned_starts_at`, `planned_ends_at` (the time before it was changed on the day), `started_at`, `ended_at` (when it really was). UTC, as text; `EventAgendaSession` gives them as times |
+| How the day was run | `event_agenda_changes`: one row a press (day, room, session, `action`, `status` done or undone, who). `event_agenda_change_sessions`: one row for each session it changed, before and after. What only some have is in their metas: `later`; the room, the plan and the real times before |
+| The agenda screen's link | `events.agenda_key` |
 | Tickets | `event_tickets`: one row a ticket, with its commerce product (`product_id`), price, limit, who it is for, early-bird price and end (UTC), zone (`EventProducts::ticketRows()`) |
 
 ## Registrations
@@ -61,6 +66,12 @@ Never a person's name, email, mobile, gender, note or answer: only uids, counts,
 amounts and names of fields. A session's title, speakers and description may name people, so only
 that they changed is kept; of a code, its uid and what it gives.
 
+### The agenda on the day
+
+A press isn't written here in the request: `RecordHistoryJob` (foundation, the normal queue) writes
+one entry, *Changed the agenda on the day* (what was pressed, the session's uid, minutes), and the rows of
+`event_agenda_changes`, a moment after the answer. Undo reads those rows, so it needs the queue worker.
+
 ## Lists from master data
 
 A guest's relation (`relation`) and a person's gender (foundation's `gender`, without *Prefer not
@@ -76,6 +87,26 @@ EventRegistration::genderOptions();      // for a form field: ['optionsFrom' => 
 The apps' forms go through `EventForms::served()`, which fills the options in. The kinds of
 meal are the list `meal` (`EventMeals::kinds()`, `EventRegistration::mealLabel()`); a registration's
 counts are rows of `event_registration_meals` (`$registration->meals()`, `saveMeals()`).
+
+The agenda's statuses are master data too, and those columns hold the **id** of the row, not the word:
+`event_agenda_session_status` (planned, live, ended, cancelled), `event_agenda_action` and
+`event_agenda_change_status`. The models turn the id into the word and back (foundation `MasterStatus`); in a query
+use `MasterList::id('event_agenda_session_status', 'live')`. The code works with the keys, so an admin can change only the names.
+
+## Saving the agenda
+
+The sessions are saved through three business entities (`database/business-entities`, written by the module's seeder):
+
+| Business entity | Saves | Used by |
+| --- | --- | --- |
+| `event-agenda` | An event's rooms and sessions with their metas; only the rows that are sent | The event form's Agenda step (`EventSchedule::saveAgenda()`) and *Run the agenda* (`AgendaRun`) |
+| `event-agenda-session` | One session with its metas; the reservations go when it has no limit any more | *Days and sessions*: change or delete a session (`AgendaSessionRules`) |
+| `event-agenda-change` | A press and the sessions it changed | Only the queued job |
+
+The rest of *Days and sessions* changes one table each and goes through the entity API (api.md).
+
+`AgendaTimes` works out what a change of time does to the later sessions in the room; it doesn't touch the database.
+When the whole event moves to another date, its days and sessions move by the same number of days (`EventSchedule::moveWith()`), unless one was started.
 
 ## Forms
 

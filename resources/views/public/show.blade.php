@@ -155,18 +155,18 @@
                 @endif
             </div>
 
+            {{-- Agenda: a small one, View more opens all of it (reserving a seat is on the members' event page and in the apps). --}}
+            @if ($schedule ?? null)
+                <div class="mb-4">
+                    @include('event::partials.schedule', ['event' => $event, 'schedule' => $schedule, 'interactive' => false])
+                </div>
+            @endif
+
             {{-- About --}}
             @if ($event->description)
                 <div class="mb-4">
                     <div class="section-label mb-2">About</div>
                     <div style="white-space: pre-line;">{{ $event->description }}</div>
-                </div>
-            @endif
-
-            {{-- Schedule: the days and sessions (reserving a seat is on the members' event page and in the apps). --}}
-            @if ($schedule ?? null)
-                <div class="mb-4">
-                    @include('event::partials.schedule', ['event' => $event, 'schedule' => $schedule, 'interactive' => false])
                 </div>
             @endif
 

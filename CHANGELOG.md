@@ -5,6 +5,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added (28 Dec): the agenda, planned in the event form and run on the day
+- **Run the agenda**: start, end, start the next one, 5 to 15 minutes more or less, reschedule, cancel, and Undo. When a change runs into the next session the organiser chooses: move the later ones or keep their times. Free time is used first, a session with a **fixed time** never moves, and another room is never touched. Two organisers at once: the second press is refused and shows the agenda as it is.
+- **An item stays between the event's start and its end**, in the *Agenda* step and on *Days and sessions*: a new or changed time outside is refused. One nobody touched is left as it is, and on the day everything can move past the end.
+- **What is on now**: a session stays *Now* until someone ends it, or 3 hours after its expected end, a setting: `agenda_end_after_hours`. Where nobody runs the agenda it goes by the clock, as before; a session without an end now lasts until the next one in its room, not only the moment it starts.
+- **A cancelled session** takes no more reservations, isn't a place at the door any more, and keeps the seats people reserved. **A session that was started, or has reserved seats, can't be deleted.**
+- **The event moves to another date: its days and sessions move with it**, by the same number of days. Not once a session was started.
+- **A new message**, *Session cancelled* (`event.agenda_session.cancelled`), to everyone registered, off by default. Notifications sends nothing to everyone yet.
+- **API:** each session has `status`, `planned_starts_at` and `planned_ends_at`; `over` is true for a cancelled one too (docs/developer/api.md).
+- Each press and what it changed is kept (`event_agenda_changes` and three more tables), written by a queued job. **Needs foundation 2.9 and the queue worker.** Run `php artisan migrate` and the module's seeder (the statuses in master data, two business entities, the event form).
+
+### Changed (28 Dec): *Days and sessions* saves through foundation
+- **Rooms and sessions can be deleted on this page**, with the form's own Delete. A session that was started or has reserved seats is refused, with the reason. The sessions of a deleted room stay, without a room.
+- **Its messages are the form's own**, in the snackbar; the green bar at the top is gone.
+- **Saved by foundation's rule**: a day, a room, a new session and *Which days will you come?* through the entity API, changing or deleting a session through the business entity `event-agenda-session`, each with the module's own rules. Their history is written by the queued job. The page's own save addresses are gone (docs/developer/api.md).
+- **Someone who doesn't manage the event gets 404** when saving here, as on *Run the agenda*.
+- Neither can be deleted while a press on *Run the agenda* is still being written to the history: "One moment, this is still being saved."
+- Run the module's seeder (the forms and the business entity). **Needs user-interface 2.15** (`composer.json`): with an older one a refused Delete shows no reason.
+
+### Fixed (28 Dec): the link to join a cancelled session
+- **API:** a cancelled session has no `online_url` any more, also for people with a pass. The website and the app didn't show it.
+
+### Changed (28 Dec): "event session" is "agenda session" in the code and the database
+- The old name was easily mixed up with the application's sign-in sessions. **Tables**: `event_agenda_sessions` and `event_agenda_session_reservations`, renamed with their rows, indexes and foreign keys; the names saved in entities, permissions, the activity log, forms and tables move with them. **Models**: `EventAgendaSession`, `EventAgendaSessionReservation`; the relations are `agendaSessions()` and `agendaSession()`.
+- The words people read, the API and the web addresses stay as they are.
+- **A normal deploy, no planned pause:** where people have registered, the old names stay as views of the new tables, so the version before goes on working meanwhile. The next release drops them. On a copy of such a database use `php artisan migrate:fresh --drop-views`.
+
+### Added (28 Dec): messages when a registration or an event is cancelled, moved or near
+- **An organiser cancels a registration** (or an admin its order): the person gets a message, by email unless the organisation switches it off. Before, nobody told them. Not once the event itself is cancelled or over.
+- **To everyone registered**: the event is cancelled, its date or place changed (with the old ones), and a reminder before it starts, off by default. The reminder goes once, 24 hours before, a setting: `reminder_hours` in *Modules > Settings*; an event moved to a later day gets one for its new date. Notifications sends nothing to everyone yet.
+- The messages there were stay as they are.
+- **The setting `email_on_cancel` is gone:** whether people get a message when they cancel their own registration is now only the switch in *Notification settings*. `php artisan migrate` copies what the app had: off, then off for every organisation; on, then as each organisation had it. New organisations start the same way as the app had it, and a new app starts with it off. The next release removes the stored value.
+- **Email is marked *Recommended* too** in *Notification settings*, for every message except the ones about cancelling your own registration and the reminder. What is on or off stays as it is.
+
+### Changed (28 Dec): messages through hooks
+- **What happens is fired as a hook** (`event.registration.made`, `.changed`, `.online`, `.cancelled`, `event.cancelled`, `event.moved`, `event.reminder`), and the messages are declared on it (docs/developer/configuration.md). `EventNotifications::available()`, `registered()`, `updated()`, `timeUp()`, `cancelled()` and `joinOnline()` are gone.
+- **Needs foundation 2.9**, and notifications 1.5 where it is installed: an older one doesn't hear the hooks. Run `php artisan migrate` (a new table, `event_metas`) and the module's seeder.
+
 ### Fixed (28 Dec): made-up page views of an event booked on another website
 - **Nobody can make up visitors any more**: `POST public/events/{uid}/booking-views` took the visitor's code (`who`) from the request; now the server makes it from the address the request comes from, and `who` is ignored. A website must pass its visitor's address on.
 - **At most 60 page views of one event are counted from one address in an hour**, a setting: `booking_views_per_hour` in *Modules > Settings*. One limit wherever the page is opened: the website, the app and this app's own event pages. More aren't counted; the page still opens.

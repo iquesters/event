@@ -5,24 +5,27 @@ namespace Iquesters\Event\Services;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventAgendaSession;
+use Iquesters\Event\Models\EventAgendaSessionReservation;
 use Iquesters\Event\Models\EventDay;
 use Iquesters\Event\Models\EventDayCheckIn;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Models\EventRegistrationDay;
 use Iquesters\Event\Models\EventRoom;
-use Iquesters\Event\Models\EventSession;
-use Iquesters\Event\Models\EventSessionReservation;
 use Iquesters\Event\Support\EventActivity;
 use Iquesters\Event\Support\EventFeatures;
 use Iquesters\Event\Support\EventWords;
-use Iquesters\Foundation\Activity\ActivityLog;
+use Iquesters\Foundation\Services\BusinessEntity\BusinessEntityRecords;
+use Iquesters\Foundation\Support\Author;
 use Iquesters\Foundation\Support\LocalTime;
+use Iquesters\Foundation\Support\MasterList;
 use Iquesters\Foundation\System\Traits\Loggable;
 
 /**
- * Schedule (feature pack): an event of several days, with rooms and sessions.
+ * Agenda (feature pack "schedule"): an event of several days, with rooms and sessions.
  *
  * - Days are made from the event's dates (one per calendar date, in the
  *   organiser's zone) and kept in step when the dates change; an organiser can
@@ -34,6 +37,8 @@ use Iquesters\Foundation\System\Traits\Loggable;
  *   with a limit then counts only those coming that day.
  * - Check-in at the entrance is per day; a limited session can also check in
  *   its reserved people at its door.
+ * - The event form's Agenda step saves its sessions through the business entity
+ *   event-agenda (saveAgenda()); running them on the day is AgendaRun.
  *
  * All times are stored in UTC and shown in each viewer's own zone.
  */
@@ -43,6 +48,13 @@ class EventSchedule
 
     /** The most days one event gets from its dates. */
     public const MAX_DAYS = 31;
+
+    /** The most sessions in the event form's Agenda step: a form with a picture holds 1,000 values. */
+    public const MAX_ROWS = 60;
+
+    private const CHANGED = 'The agenda changed meanwhile. Open the event again.';
+
+    private const STARTED = 'Sessions of this event were started already, so it can\'t move to another date.';
 
     public function isOn(?Event $event): bool
     {
@@ -86,7 +98,7 @@ class EventSchedule
                 }
             }
             foreach ($existing as $date => $day) {
-                if (! in_array($date, $dates, true) && ! in_array((int) $day->id, $chosen, true) && ! $day->sessions()->exists() && ! $day->checkIns()->exists()) {
+                if (! in_array($date, $dates, true) && ! in_array((int) $day->id, $chosen, true) && ! $day->agendaSessions()->exists() && ! $day->checkIns()->exists()) {
                     $day->delete();
                 }
             }
@@ -198,27 +210,6 @@ class EventSchedule
         $end = $this->endsAt($day, $event);
 
         return $end ? $start.' – '.LocalTime::show($end, 'time') : 'From '.$start;
-    }
-
-    /** An organiser changes a day: its label, hours and limit. */
-    public function saveDay(EventDay $day, array $data): EventDay
-    {
-        $starts = LocalTime::fromInput($data['starts_at'] ?? null);
-        $ends = LocalTime::fromInput($data['ends_at'] ?? null);
-        if ($starts && $ends && $ends->lte($starts)) {
-            throw ValidationException::withMessages(['ends_at' => 'The day must close after it opens.']);
-        }
-        $old = clone $day;
-        $day->update([
-            'label' => trim((string) $data['label']),
-            'starts_at' => $starts,
-            'ends_at' => $ends,
-            'capacity' => isset($data['capacity']) && $data['capacity'] !== '' ? (int) $data['capacity'] : null,
-        ]);
-        $this->recordChange('event.day_changed', $day, $old, ['label', 'starts_at', 'ends_at', 'capacity'], (int) $day->event->organisation_id);
-        static::logInfo('Day changed', ['event' => $day->event->uid, 'day' => $day->uid, 'by' => auth()->id()]);
-
-        return $day;
     }
 
     /**
@@ -354,17 +345,6 @@ class EventSchedule
         ];
     }
 
-    /** What the last save of a record changed: these fields with their values, any other by its name only. */
-    private function recordChange(string $action, EventDay|EventSession $record, EventDay|EventSession $old, array $shown, int $organisationId, ?int $by = null, array $details = []): void
-    {
-        $changed = array_diff(array_keys($record->getChanges()), ['updated_at', 'updated_by']);
-        $changes = [];
-        foreach (array_intersect($shown, $changed) as $field) {
-            $changes[$field] = [$old->getAttribute($field), $record->getAttribute($field)];
-        }
-        EventActivity::changed($action, $record, $changes, $details + ['also_changed' => array_values(array_diff($changed, $shown)) ?: null], $organisationId, $by);
-    }
-
     /** The registrant changes the days they come (their registration stays as it is). */
     public function changeDays(EventRegistration $registration, mixed $input): EventRegistration
     {
@@ -391,36 +371,31 @@ class EventSchedule
         return $registration;
     }
 
-    // ---- Rooms ----
-
-    public function saveRoom(Event $event, ?EventRoom $room, array $data): EventRoom
-    {
-        $values = [
-            'name' => trim((string) $data['name']),
-            'capacity' => isset($data['capacity']) && $data['capacity'] !== '' ? (int) $data['capacity'] : null,
-            'note' => isset($data['note']) ? (trim((string) $data['note']) ?: null) : null,
-        ];
-        if ($room) {
-            $room->update($values);
-            static::logInfo('Room changed', ['event' => $event->uid, 'room' => $room->uid, 'by' => auth()->id()]);
-
-            return $room;
-        }
-
-        $room = EventRoom::create($values + ['event_id' => $event->id, 'sort' => (int) $event->rooms()->max('sort') + 1]);
-        static::logInfo('Room added', ['event' => $event->uid, 'room' => $room->uid, 'by' => auth()->id()]);
-
-        return $room;
-    }
-
     // ---- Sessions ----
 
     /**
-     * Add or change a session. Its day is the event's day of its start (in the
-     * organiser's zone); a start on no day of the event is refused.
+     * What an organiser typed for a session on Days and sessions, checked, as it is saved. Its day is
+     * the event's day of its start (in the organiser's zone); a start on no day of the event is
+     * refused, and so is a new time before the event's start or after its end.
+     *
+     * @param  ?EventAgendaSession  $session  as it is; null: a new one
+     * @return array<string, mixed> its columns
+     *
+     * @throws ValidationException
      */
-    public function saveSession(Event $event, ?EventSession $session, array $data, int $by): EventSession
+    public function sessionValues(Event $event, ?EventAgendaSession $session, array $input): array
     {
+        $data = Validator::validate($input, [
+            'title' => ['required', 'string', 'max:255'],
+            'starts_at' => ['required', 'date'],
+            'ends_at' => ['nullable', 'date'],
+            'room' => ['nullable', 'string', 'max:40'],
+            'speakers' => ['nullable', 'string', 'max:2000'],
+            'description' => ['nullable', 'string', 'max:5000'],
+            'capacity' => ['nullable', 'integer', 'min:1', 'max:100000'],
+            'online_url' => ['nullable', 'url', 'max:500'],
+            'is_fixed' => ['nullable', 'boolean'],
+        ]);
         $starts = LocalTime::fromInput($data['starts_at'] ?? null);
         $ends = LocalTime::fromInput($data['ends_at'] ?? null);
         if (! $starts) {
@@ -429,10 +404,17 @@ class EventSchedule
         if ($ends && $ends->lte($starts)) {
             throw ValidationException::withMessages(['ends_at' => 'It must end after it starts.']);
         }
-        $this->syncDays($event);
-        $day = $this->dayAt($event, $starts);
+        // One whose start stays keeps its day, also past midnight.
+        $day = $session?->day && $this->sameTime($session->starts_at, $starts) ? $session->day : $this->dayAt($event, $starts);
         if (! $day) {
             throw ValidationException::withMessages(['starts_at' => 'Choose a time on one of the event\'s days ('.$this->rangeLabel($event).').']);
+        }
+        $outside = array_filter([
+            'starts_at' => $session && $this->sameTime($session->starts_at, $starts) ? null : $this->startsOutside($event, $starts),
+            'ends_at' => $session && $this->sameTime($session->ends_at, $ends) ? null : $this->endsOutside($event, $ends),
+        ]);
+        if ($outside) {
+            throw ValidationException::withMessages($outside);
         }
         $room = ! empty($data['room']) ? $event->rooms()->where('uid', (string) $data['room'])->first() : null;
         if (! empty($data['room']) && ! $room) {
@@ -442,39 +424,77 @@ class EventSchedule
         if ($session && $capacity !== null && ($reserved = $this->reservedSeats($session)) > $capacity) {
             throw ValidationException::withMessages(['capacity' => "{$reserved} seats are reserved already: the limit can't be lower."]);
         }
-        $speakers = implode("\n", array_values(array_filter(array_map('trim', preg_split('/[\r\n,]+/', (string) ($data['speakers'] ?? '')) ?: []))));
-        $values = [
+
+        return [
             'day_id' => $day->id,
             'room_id' => $room?->id,
             'title' => trim((string) $data['title']),
             'description' => isset($data['description']) ? (trim((string) $data['description']) ?: null) : null,
-            'speakers' => $speakers !== '' ? $speakers : null,
+            'speakers' => $this->names($data['speakers'] ?? null),
             'starts_at' => $starts,
             'ends_at' => $ends,
             'capacity' => $capacity,
             'online_url' => isset($data['online_url']) ? (trim((string) $data['online_url']) ?: null) : null,
-            'updated_by' => $by,
+            'is_fixed' => (bool) ($data['is_fixed'] ?? $session?->is_fixed ?? false),
         ];
-        if ($session) {
-            $old = clone $session;
-            $session->update($values);
-            // No limit any more: nothing to reserve.
-            $freed = $capacity === null ? (int) $session->reservations()->delete() : 0;
-            // Its words (title, speakers, description) may name people: only that they changed.
-            $this->recordChange('event.session_changed', $session, $old, ['day_id', 'room_id', 'starts_at', 'ends_at', 'capacity'], (int) $event->organisation_id, $by, ['event' => $event->uid, 'reservations_removed' => $freed ?: null]);
-            static::logInfo('Session changed', ['event' => $event->uid, 'session' => $session->uid, 'by' => $by]);
+    }
 
-            return $session;
+    /** Names typed with commas or on lines of their own, as they are saved: one a line. */
+    private function names(?string $typed): ?string
+    {
+        return implode("\n", array_filter(array_map('trim', preg_split('/[\r\n,]+/', (string) $typed) ?: []))) ?: null;
+    }
+
+    /** The same minute: a form knows no seconds. */
+    public function sameTime(?Carbon $one, ?Carbon $other): bool
+    {
+        return $one?->format('Y-m-d H:i') === $other?->format('Y-m-d H:i');
+    }
+
+    /** Why a session can't be deleted (it was started, people reserved seats at it, or a press is still being written); null: it can. */
+    public function mayDelete(EventAgendaSession $session): ?string
+    {
+        $reason = match (true) {
+            $session->wasStarted() => "{$session->title} has been started, so it can't be deleted.",
+            $this->reservedSeats($session) > 0 => "People reserved seats at {$session->title}, so it can't be deleted.",
+            default => null,
+        };
+        if (! $reason && AgendaBoard::isWriting($session->event)) {
+            return AgendaRun::WAIT;
         }
+        $cancellable = in_array($session->pressed(), [EventAgendaSession::STATUS_PLANNED, EventAgendaSession::STATUS_LIVE], true);
 
-        $session = EventSession::create($values + ['event_id' => $event->id, 'created_by' => $by]);
-        ActivityLog::record('event.session_created', $session, ['event' => $event->uid, 'starts_at' => $starts, 'capacity' => $capacity], (int) $event->organisation_id, $by);
+        return $reason && $cancellable ? $reason.' Cancel it instead.' : $reason;
+    }
 
-        return $session;
+    /** Why a session can't start then; null: it can. Only while the agenda is written: on the day everything may move past the end. */
+    private function startsOutside(Event $event, Carbon $starts): ?string
+    {
+        $opens = $this->inEventZone($event, $event->starts_at)->startOfMinute();
+        $closes = $this->inEventZone($event, $event->ends_at);
+
+        return match (true) {
+            $starts->lt($opens) => 'The event starts at '.LocalTime::show($opens, 'time').'. Choose that time or later.',
+            $closes && $starts->gte($closes) => $this->afterTheEnd($closes),
+            default => null,
+        };
+    }
+
+    /** The same for its end. An event without an end: any. */
+    private function endsOutside(Event $event, ?Carbon $ends): ?string
+    {
+        $closes = $this->inEventZone($event, $event->ends_at);
+
+        return $ends && $closes && $ends->gt($closes) ? $this->afterTheEnd($closes) : null;
+    }
+
+    private function afterTheEnd(Carbon $closes): string
+    {
+        return 'The event ends at '.LocalTime::show($closes, 'time').'. Choose that time or earlier.';
     }
 
     /** "3 Jan – 5 Jan 2027" */
-    private function rangeLabel(Event $event): string
+    public function rangeLabel(Event $event): string
     {
         $dates = $this->dates($event);
         $first = LocalTime::date($dates[0] ?? null, 'short');
@@ -483,7 +503,7 @@ class EventSchedule
         return count($dates) > 1 ? $first.' – '.$last : $last;
     }
 
-    public function reservedSeats(EventSession $session): int
+    public function reservedSeats(EventAgendaSession $session): int
     {
         return (int) $session->reservations()->sum('seats');
     }
@@ -494,14 +514,14 @@ class EventSchedule
      *
      * @throws \DomainException with a message for the person
      */
-    public function reserve(EventRegistration $registration, EventSession $session, int $seats = 1): EventSessionReservation
+    public function reserve(EventRegistration $registration, EventAgendaSession $session, int $seats = 1): EventAgendaSessionReservation
     {
         $this->mayReserve($registration, $session);
         $seats = max(1, min($seats, $this->peopleOf($registration)));
 
         $reservation = DB::transaction(function () use ($registration, $session, $seats) {
             // One at a time per session: nobody gets a seat someone else has.
-            $session = EventSession::query()->whereKey($session->id)->lockForUpdate()->firstOrFail();
+            $session = EventAgendaSession::query()->whereKey($session->id)->lockForUpdate()->firstOrFail();
             $mine = $session->reservations()->where('registration_id', $registration->id)->first();
             $taken = (int) $session->reservations()->where('registration_id', '!=', $registration->id)->sum('seats');
             $left = (int) $session->capacity - $taken;
@@ -518,7 +538,7 @@ class EventSchedule
                 return $mine;
             }
 
-            return EventSessionReservation::create(['session_id' => $session->id, 'registration_id' => $registration->id, 'seats' => $seats]);
+            return EventAgendaSessionReservation::create(['session_id' => $session->id, 'registration_id' => $registration->id, 'seats' => $seats]);
         });
         static::logInfo('Session seats reserved', ['session' => $session->uid, 'registration' => $registration->uid, 'seats' => $seats]);
 
@@ -526,17 +546,23 @@ class EventSchedule
     }
 
     /** Free the seats a registration reserved at a session. */
-    public function cancelReservation(EventRegistration $registration, EventSession $session): void
+    public function cancelReservation(EventRegistration $registration, EventAgendaSession $session): void
     {
-        if ($session->isOver()) {
-            throw new \DomainException('This session is over.');
-        }
+        $this->refuseOver($session);
         $session->reservations()->where('registration_id', $registration->id)->delete();
         static::logInfo('Session seats given back', ['session' => $session->uid, 'registration' => $registration->uid]);
     }
 
+    /** @throws \DomainException when nobody can come to the session any more */
+    private function refuseOver(EventAgendaSession $session): void
+    {
+        if ($session->isOver()) {
+            throw new \DomainException($session->pressed() === EventAgendaSession::STATUS_CANCELLED ? 'This session is cancelled.' : 'This session is over.');
+        }
+    }
+
     /** @throws \DomainException why a registration can't reserve at a session */
-    private function mayReserve(EventRegistration $registration, EventSession $session): void
+    private function mayReserve(EventRegistration $registration, EventAgendaSession $session): void
     {
         if ((int) $session->event_id !== (int) $registration->event_id) {
             throw new \DomainException('This session is for another event.');
@@ -549,15 +575,341 @@ class EventSchedule
         if (! $session->isLimited()) {
             throw new \DomainException('No need to reserve: every '.EventWords::t('ticket').' holder may come.');
         }
-        if ($session->isOver()) {
-            throw new \DomainException('This session is over.');
-        }
+        $this->refuseOver($session);
     }
 
     /** How many seats a registration may reserve: its registrant and guests. */
     public function peopleOf(EventRegistration $registration): int
     {
         return 1 + (int) $registration->guests;
+    }
+
+    // ---- The agenda as a whole ----
+
+    /**
+     * The event's sessions in time order, each knowing when it is expected to end and whether its
+     * room is run by hand that day (EventAgendaSession::state()).
+     *
+     * @return Collection<int, EventAgendaSession>
+     */
+    public function agenda(Event $event): Collection
+    {
+        $sessions = $event->agendaSessions()->with(['room', 'metas'])->withSum('reservations as reserved_seats', 'seats')->get();
+        $closes = $event->days()->get()->mapWithKeys(fn (EventDay $day) => [$day->id => $this->endsAt($day, $event)]);
+
+        foreach ($sessions->groupBy(fn (EventAgendaSession $session) => $session->day_id.'|'.$session->room_id) as $room) {
+            $started = $room->values()->filter(fn (EventAgendaSession $session) => $session->wasStarted())->keys()->last();
+            $held = $room->reject(fn (EventAgendaSession $session) => $session->pressed() === EventAgendaSession::STATUS_CANCELLED);
+            foreach ($room->values() as $i => $session) {
+                $end = $session->ends_at
+                    ?? $held->first(fn (EventAgendaSession $next) => $next->starts_at->gt($session->starts_at))?->starts_at
+                    ?? $closes[$session->day_id] ?? null;
+                $end = $end?->gt($session->starts_at) ? $end : null;
+                // The room went on to a later one: one whose time has passed is over, as by the clock.
+                $passed = $i < $started && ($end ?? $session->starts_at)->isPast();
+                $session->expect($end, $started !== null && ! $passed);
+            }
+        }
+
+        return $sessions;
+    }
+
+    /** @return array{0: ?Carbon, 1: bool} the same for one session: its expected end, and whether its room is run by hand */
+    public function expectationOf(EventAgendaSession $session): array
+    {
+        $found = $session->event ? $this->agenda($session->event)->firstWhere('id', $session->id) : null;
+
+        return $found ? [$found->expectedEnd(), $found->runByHand()] : [$session->ends_at, false];
+    }
+
+    /** The Agenda step's rows: the first sessions, in time order. */
+    public function agendaRows(Event $event): array
+    {
+        return $this->stepSessions($event)->map(fn (EventAgendaSession $session) => [
+            'uid' => $session->uid,
+            'title' => $session->title,
+            'starts_at' => LocalTime::toInput($session->starts_at),
+            'ends_at' => LocalTime::toInput($session->ends_at),
+            'room' => $session->room?->name,
+            'speakers' => implode(', ', $session->speakerNames()),
+            'is_fixed' => $session->is_fixed,
+        ])->values()->all();
+    }
+
+    /** @return Collection<string, EventAgendaSession> by uid; the ones after these are never touched by the step */
+    private function stepSessions(Event $event): Collection
+    {
+        return $event->agendaSessions()->with(['room', 'metas'])->limit(self::MAX_ROWS)->get()->keyBy('uid');
+    }
+
+    /** A short code of the whole agenda: another one means that someone changed it meanwhile. */
+    public function agendaToken(?Event $event): string
+    {
+        return $event ? AgendaRun::token($event->agendaSessions()->with('metas')->get(), ['title', 'speakers', 'room_id']) : '';
+    }
+
+    /**
+     * Nobody else changes the agenda until this transaction is over, and nobody did since the form with
+     * this token was opened. The transaction's first query, so that everything after it reads the latest.
+     * The event first, then its days: registering takes them in that order too.
+     *
+     * @throws ValidationException
+     */
+    public function holdAgenda(Event $event, ?string $token, string $refusal = self::CHANGED): void
+    {
+        Event::query()->whereKey($event->id)->lockForUpdate()->value('id');
+        EventDay::query()->where('event_id', $event->id)->lockForUpdate()->get();
+        if ($token !== $this->agendaToken($event)) {
+            throw ValidationException::withMessages(['agenda' => $refusal]);
+        }
+    }
+
+    /**
+     * What is wrong with the Agenda step, before anything of the event is saved.
+     *
+     * @param  ?list<array<string, mixed>>  $rows  as typed; null: the form has no agenda
+     * @param  Carbon  $starts  the event's dates as typed, in UTC
+     * @param  ?Event  $event  as it is before the save; null: a new one
+     * @param  ?string  $token  agendaToken() when the form was opened
+     * @return array<string, string> the form's field => what is wrong
+     */
+    public function agendaProblems(?array $rows, Carbon $starts, ?Carbon $ends, ?Event $event = null, ?string $token = null): array
+    {
+        $problems = [];
+        $days = $event ? $this->daysMoved($event, $starts, $ends) : 0;
+        if ($days !== 0 && $event->agendaSessions()->get()->contains(fn (EventAgendaSession $session) => $session->wasStarted())) {
+            $problems['starts_at'] = self::STARTED;
+        }
+        if ($rows === null) {
+            return $problems;
+        }
+        if ($event && $token !== $this->agendaToken($event)) {
+            return ['agenda' => self::CHANGED];
+        }
+        if (count($rows) > self::MAX_ROWS) {
+            return ['agenda' => 'At most '.self::MAX_ROWS.' items here. Add more on Days and sessions.'];
+        }
+
+        $typed = (new Event)->forceFill(['starts_at' => $starts, 'ends_at' => $ends, 'times_utc' => true]);
+        $dates = $this->dates($typed);
+        $sessions = $event ? $this->stepSessions($event) : collect();
+        foreach (array_values($rows) as $i => $row) {
+            $session = $sessions[$row['uid'] ?? ''] ?? null;
+            [$from, $to] = $this->rowTimes($row, $session?->starts_at, $session?->ends_at, $days, $dates);
+            // Its start wasn't touched: it stays on its day, also past midnight or on a day the event doesn't have any more.
+            $kept = $session && $this->sameTime($from, $this->movedBy($session->starts_at, $days));
+            $keptEnd = $session && $this->sameTime($to, $this->movedBy($session->ends_at, $days));
+            if ($kept && $keptEnd) {
+                continue;
+            }
+            $onADay = $kept || ($from && in_array($this->dateOf($from), $dates, true));
+            $problems += array_filter([
+                "agenda.{$i}.starts_at" => match (true) {
+                    ! $from => 'When does it start?',
+                    ! $onADay => 'Choose a time on one of the event\'s days ('.$this->rangeLabel($typed).').',
+                    default => $kept ? null : $this->startsOutside($typed, $from),
+                },
+                "agenda.{$i}.ends_at" => match (true) {
+                    // One that never had an end may stay without.
+                    ! $to => $session && ! $session->ends_at ? null : 'When does it end?',
+                    $from && $to->lte($from) => 'It must end after it starts.',
+                    default => $keptEnd || ! $onADay ? null : $this->endsOutside($typed, $to),
+                },
+            ]);
+        }
+        $gone = $sessions->diffKeys(array_flip(array_filter(array_column($rows, 'uid'))))->map(fn (EventAgendaSession $session) => $this->mayDelete($session))->filter()->unique();
+        if ($gone->isNotEmpty()) {
+            $problems['agenda'] = $gone->implode(' ');
+        }
+
+        return $problems;
+    }
+
+    /**
+     * Save the Agenda step (checked by agendaProblems()), once the event and its days are saved. A
+     * session that is there keeps its seats, description, limit and link; one gone from the form
+     * is deleted. A room that isn't there yet is made.
+     *
+     * @param  ?Event  $old  the event before the save, when it was there
+     *
+     * @throws ValidationException
+     */
+    public function saveAgenda(Event $event, array $rows, int $by, ?Event $old = null): void
+    {
+        $days = $old ? $this->daysMoved($old, $event->starts_at, $event->ends_at) : 0;
+
+        Author::during($by, now(), fn () => DB::transaction(function () use ($event, $rows, $days) {
+            EventDay::query()->where('event_id', $event->id)->lockForUpdate()->get();
+            $sessions = $this->stepSessions($event);
+            $dates = $this->dates($event);
+            $rooms = $this->roomIds($event, array_column($rows, 'room'));
+            $changes = [];
+
+            foreach ($rows as $row) {
+                $session = $sessions[$row['uid'] ?? ''] ?? null;
+                [$from, $to] = $this->rowTimes($row, $this->movedBy($session?->starts_at, -$days), $this->movedBy($session?->ends_at, -$days), $days, $dates);
+                $values = [
+                    'title' => trim((string) $row['title']),
+                    'speakers' => $this->names($row['speakers'] ?? null),
+                    'room_id' => $rooms[$this->roomKey($row['room'] ?? null)] ?? null,
+                    'is_fixed' => (bool) ($row['is_fixed'] ?? false),
+                ];
+                // One whose start stays keeps its day, also past midnight.
+                $day = $session?->day_id && $this->sameTime($session->starts_at, $from) ? $session->day_id : $this->dayAt($event, $from)?->id;
+                $times = ['day_id' => $day, 'starts_at' => $from, 'ends_at' => $to];
+                if (! $session) {
+                    $changes[] = $values + $times + ['status' => EventAgendaSession::STATUS_PLANNED];
+
+                    continue;
+                }
+                if ($this->roomKey($session->room?->name) === $this->roomKey($row['room'] ?? null)) {
+                    // The room it has, also when two have that name.
+                    unset($values['room_id']);
+                }
+                $changed = array_filter($values, fn ($value, string $field) => $value !== $session->getAttribute($field), ARRAY_FILTER_USE_BOTH);
+                if (! $this->sameTime($session->starts_at, $from) || ! $this->sameTime($session->ends_at, $to)) {
+                    // A new plan: no "was 11:30" any more.
+                    $plan = array_intersect_key($session->metaValues(), [EventAgendaSession::META_PLANNED_STARTS_AT => 1, EventAgendaSession::META_PLANNED_ENDS_AT => 1]);
+                    $changed += $times + ($plan ? ['meta' => array_map(fn () => null, $plan)] : []);
+                }
+                if ($changed) {
+                    $changes[] = ['uid' => $session->uid] + $changed;
+                }
+            }
+            foreach ($sessions->diffKeys(array_flip(array_filter(array_column($rows, 'uid')))) as $session) {
+                if ($reason = $this->mayDelete($session)) {
+                    throw ValidationException::withMessages(['agenda' => $reason]);
+                }
+                $changes[] = ['uid' => $session->uid, 'remove' => true];
+            }
+
+            if ($changes) {
+                app(BusinessEntityRecords::class)->save(AgendaRun::AGENDA, $event->uid, ['sessions' => $changes]);
+                static::logInfo('Agenda saved', ['event' => $event->uid, 'sessions' => count($changes), 'by' => Author::current()]);
+            }
+        }));
+    }
+
+    /**
+     * The rooms typed in the step, by roomKey(): the event's own, whatever the capitals; the others are made.
+     *
+     * @return array<string, int>
+     */
+    private function roomIds(Event $event, array $names): array
+    {
+        // Two of one name: the first.
+        $known = fn () => $event->rooms()->get()->reverse()->mapWithKeys(fn (EventRoom $room) => [$this->roomKey($room->name) => (int) $room->id])->all();
+        $rooms = $known();
+        $new = [];
+        foreach ($names as $name) {
+            $key = $this->roomKey($name);
+            if ($key !== '' && ! isset($rooms[$key])) {
+                $new[$key] ??= trim((string) $name);
+            }
+        }
+        if ($new === []) {
+            return $rooms;
+        }
+        $sort = (int) $event->rooms()->max('sort');
+        app(BusinessEntityRecords::class)->save(AgendaRun::AGENDA, $event->uid, [
+            'rooms' => array_map(function (string $name) use (&$sort) {
+                return ['name' => $name, 'sort' => ++$sort];
+            }, array_values($new)),
+        ]);
+
+        return $known();
+    }
+
+    private function roomKey(?string $name): string
+    {
+        return mb_strtolower(trim((string) $name));
+    }
+
+    /**
+     * A row's times in UTC. When the event itself moves, a time nobody touched goes with it, and so
+     * does one that is on none of the event's new days.
+     *
+     * @param  ?Carbon  $start  the session's saved times, before the event moved
+     * @param  list<string>  $dates  the event's dates now
+     * @return array{0: ?Carbon, 1: ?Carbon}
+     */
+    private function rowTimes(array $row, ?Carbon $start, ?Carbon $end, int $days, array $dates): array
+    {
+        $from = LocalTime::fromInput($row['starts_at'] ?? null);
+        $to = LocalTime::fromInput($row['ends_at'] ?? null);
+        $untouched = $start && $this->sameTime($from, $start) && $this->sameTime($to, $end);
+
+        return $from && ($untouched || ! in_array($this->dateOf($from), $dates, true))
+            ? [$this->movedBy($from, $days), $this->movedBy($to, $days)]
+            : [$from, $to];
+    }
+
+    /** A moment's calendar date in the event's own zone. */
+    private function dateOf(Carbon $moment): string
+    {
+        return $moment->copy()->setTimezone(LocalTime::typedZone())->toDateString();
+    }
+
+    /** The same time of day in the event's own zone, this many days later (earlier: below 0). */
+    private function movedBy(?Carbon $time, int $days): ?Carbon
+    {
+        return $time && $days !== 0 ? $time->copy()->setTimezone(LocalTime::typedZone())->addDays($days)->utc() : $time?->copy();
+    }
+
+    /** By how many days the whole event moves: its first and its last date by the same number, else 0. */
+    private function daysMoved(Event $old, Carbon $starts, ?Carbon $ends): int
+    {
+        $edges = fn (Event $event) => array_map(
+            fn (?\DateTimeInterface $time) => Carbon::parse($this->inEventZone($event, $time)->toDateString(), 'UTC'),
+            [$event->starts_at, $event->ends_at ?? $event->starts_at],
+        );
+        [$first, $last] = $edges($old);
+        [$newFirst, $newLast] = $edges((new Event)->forceFill(['starts_at' => $starts, 'ends_at' => $ends, 'times_utc' => true]));
+        $days = (int) $first->diffInDays($newFirst);
+
+        return $days === (int) $last->diffInDays($newLast) ? $days : 0;
+    }
+
+    /**
+     * The event moved to another date: its days (the same rows, so what people chose and check-ins
+     * stay attached) and its sessions move by as many days. Before syncDays().
+     *
+     * @throws ValidationException once a session was started
+     */
+    public function moveWith(Event $event, Event $old): void
+    {
+        $days = $this->isOn($event) ? $this->daysMoved($old, $event->starts_at, $event->ends_at) : 0;
+        if ($days === 0) {
+            return;
+        }
+        DB::transaction(function () use ($event, $days) {
+            // The far end first: no two days on one date meanwhile.
+            $rows = EventDay::query()->where('event_id', $event->id)->lockForUpdate()->get()->sortBy('date', descending: $days > 0);
+            $sessions = $event->agendaSessions()->with('metas')->get();
+            if ($sessions->contains(fn (EventAgendaSession $session) => $session->wasStarted())) {
+                throw ValidationException::withMessages(['starts_at' => self::STARTED]);
+            }
+            foreach ($rows as $day) {
+                $day->update([
+                    'date' => $day->date->copy()->addDays($days),
+                    'starts_at' => $this->movedBy($day->starts_at, $days),
+                    'ends_at' => $this->movedBy($day->ends_at, $days),
+                ]);
+            }
+            foreach ($sessions as $session) {
+                foreach ([EventAgendaSession::META_PLANNED_STARTS_AT, EventAgendaSession::META_PLANNED_ENDS_AT] as $key) {
+                    if ($planned = $session->metaTime($key)) {
+                        $session->setMeta($key, $this->movedBy($planned, $days)->format('Y-m-d H:i:s'));
+                    }
+                }
+                $session->update([
+                    'starts_at' => $this->movedBy($session->starts_at, $days),
+                    'ends_at' => $this->movedBy($session->ends_at, $days),
+                    'updated_by' => Author::current(),
+                ]);
+            }
+        });
+        static::logInfo('Days and sessions moved with the event', ['event' => $event->uid, 'days' => $days, 'by' => Author::current()]);
     }
 
     // ---- What the pages and the apps show ----
@@ -574,12 +926,12 @@ class EventSchedule
             return null;
         }
         $days = $event->days()->get();
-        $sessions = $event->sessions()->with('room')->withSum('reservations as reserved_seats', 'seats')->get();
+        $sessions = $this->agenda($event);
         if ($days->isEmpty() && $sessions->isEmpty()) {
             return null;
         }
         $active = $registration?->isActive() ? $registration : null;
-        $mine = $active ? EventSessionReservation::query()->where('registration_id', $active->id)->pluck('seats', 'session_id') : collect();
+        $mine = $active ? EventAgendaSessionReservation::query()->where('registration_id', $active->id)->pluck('seats', 'session_id') : collect();
         $holder = $active?->status === EventRegistration::STATUS_REGISTERED;
 
         return [
@@ -591,7 +943,7 @@ class EventSchedule
                 'ends_at' => $this->iso($this->endsAt($day, $event)),
                 // The viewer comes that day (null: not registered).
                 'coming' => $active ? $this->comesOn($active, $day) : null,
-                'sessions' => $sessions->where('day_id', $day->id)->values()->map(fn (EventSession $s) => $this->sessionCard($s, $mine, $holder, $active))->all(),
+                'sessions' => $sessions->where('day_id', $day->id)->values()->map(fn (EventAgendaSession $s) => $this->sessionCard($s, $mine, $holder, $active))->all(),
             ])->all(),
             // The registration form asks which days; the registrant may change theirs.
             'ask_days' => $this->asksDays($event),
@@ -602,10 +954,11 @@ class EventSchedule
     }
 
     /** One session as the pages show it. */
-    public function sessionCard(EventSession $session, Collection $mine, bool $holder, ?EventRegistration $registration): array
+    public function sessionCard(EventAgendaSession $session, Collection $mine, bool $holder, ?EventRegistration $registration): array
     {
         $reserved = (int) ($session->reserved_seats ?? $this->reservedSeats($session));
         $left = $session->isLimited() ? max(0, (int) $session->capacity - $reserved) : null;
+        $status = $session->shownStatus();
 
         return [
             'uid' => $session->uid,
@@ -620,14 +973,19 @@ class EventSchedule
             'capacity' => $session->capacity,
             'seats_left' => $left,
             'full' => $left === 0,
+            // Over or cancelled: for app versions that don't know "status".
             'over' => $session->isOver(),
+            'status' => $status,
+            // Its time before it was changed on the day; null: that didn't change.
+            'planned_starts_at' => $this->iso($session->plannedStart()),
+            'planned_ends_at' => $this->iso($session->plannedEnd()),
             // The viewer's seats there (0: none).
             'reserved' => (int) ($mine[$session->id] ?? 0),
             // The most they may reserve (themselves and their guests).
             'max_seats' => $registration ? $this->peopleOf($registration) : 1,
             'has_online' => $session->online_url !== null,
-            // Join online: for confirmed ticket holders only.
-            'online_url' => $holder ? $session->online_url : null,
+            // Join online: for confirmed ticket holders only, and not when it is cancelled.
+            'online_url' => $holder && $status !== EventAgendaSession::STATUS_CANCELLED ? $session->online_url : null,
         ];
     }
 
@@ -643,14 +1001,14 @@ class EventSchedule
         if (! $this->isOn($event) || ! $registration->isActive()) {
             return [];
         }
-        $reservations = EventSessionReservation::query()->where('registration_id', $registration->id)->pluck('seats', 'session_id');
+        $reservations = EventAgendaSessionReservation::query()->where('registration_id', $registration->id)->pluck('seats', 'session_id');
         if ($reservations->isEmpty()) {
             return [];
         }
         $holder = $registration->status === EventRegistration::STATUS_REGISTERED;
 
-        return $event->sessions()->with(['room', 'day'])->whereIn('id', $reservations->keys())->get()
-            ->map(fn (EventSession $s) => $this->sessionCard($s, $reservations, $holder, $registration) + ['day' => $s->day?->label])
+        return $this->agenda($event)->whereIn('id', $reservations->keys())->values()->loadMissing('day')
+            ->map(fn (EventAgendaSession $s) => $this->sessionCard($s, $reservations, $holder, $registration) + ['day' => $s->day?->label])
             ->all();
     }
 
@@ -706,7 +1064,7 @@ class EventSchedule
      * Check a registration in at a limited session's door: it must have seats
      * there. 'checked_in' | 'already' | 'no_seat'.
      */
-    public function checkInSession(EventRegistration $registration, EventSession $session): string
+    public function checkInSession(EventRegistration $registration, EventAgendaSession $session): string
     {
         $reservation = $session->reservations()->where('registration_id', $registration->id)->first();
         if (! $reservation) {
@@ -721,7 +1079,7 @@ class EventSchedule
     }
 
     /** Undo a check-in at a session's door. False: there was none. */
-    public function undoSession(EventRegistration $registration, EventSession $session): bool
+    public function undoSession(EventRegistration $registration, EventAgendaSession $session): bool
     {
         return $session->reservations()->where('registration_id', $registration->id)->whereNotNull('checked_in_at')->update(['checked_in_at' => null]) > 0;
     }
@@ -770,7 +1128,7 @@ class EventSchedule
     }
 
     /** @return array{checked_in: int, expected: int} seats reserved at a session, and of those checked in */
-    public function doorCountsForSession(EventSession $session): array
+    public function doorCountsForSession(EventAgendaSession $session): array
     {
         return [
             'checked_in' => (int) $session->reservations()->whereNotNull('checked_in_at')->sum('seats'),
@@ -790,8 +1148,9 @@ class EventSchedule
         foreach ($event->days()->get() as $day) {
             $places['day:'.$day->uid] = 'Entrance · '.$this->dayLabel($day, $event);
         }
-        $event->sessions()->with('room')->whereNotNull('capacity')->get()
-            ->each(function (EventSession $session) use (&$places) {
+        $event->agendaSessions()->with('room')->whereNotNull('capacity')->get()
+            ->reject(fn (EventAgendaSession $session) => $session->pressed() === EventAgendaSession::STATUS_CANCELLED)
+            ->each(function (EventAgendaSession $session) use (&$places) {
                 $where = $session->room ? ' · '.$session->room->name : '';
                 $places['session:'.$session->uid] = 'Session · '.$session->title.' · '.LocalTime::show($session->starts_at, 'daytime').$where;
             });
@@ -810,13 +1169,13 @@ class EventSchedule
     }
 
     /** A door place's record: an event day, a limited session, or null (not this event's). */
-    public function doorPlace(Event $event, ?string $place): EventDay|EventSession|null
+    public function doorPlace(Event $event, ?string $place): EventDay|EventAgendaSession|null
     {
         [$kind, $uid] = array_pad(explode(':', (string) $place, 2), 2, '');
 
         return match ($kind) {
             'day' => $event->days()->where('uid', $uid)->first(),
-            'session' => $event->sessions()->whereNotNull('capacity')->where('uid', $uid)->first(),
+            'session' => $event->agendaSessions()->whereNotNull('capacity')->where('uid', $uid)->first(),
             default => null,
         };
     }
@@ -834,7 +1193,7 @@ class EventSchedule
             'hours_label' => $this->hoursLabel($day, $event),
             'coming_label' => $day->capacity !== null ? "{$coming} of {$day->capacity}" : (string) $coming,
             'checked_in_label' => (string) ($attendance[$day->id] ?? 0),
-            'sessions_label' => (string) $day->sessions()->count(),
+            'sessions_label' => (string) $day->agendaSessions()->count(),
             // The form's values.
             'starts_at' => $day->starts_at ? LocalTime::toInput($day->starts_at) : null,
             'ends_at' => $day->ends_at ? LocalTime::toInput($day->ends_at) : null,
@@ -850,11 +1209,17 @@ class EventSchedule
             'capacity' => $room->capacity,
             'capacity_label' => $room->capacity !== null ? (string) $room->capacity : '',
             'note' => $room->note,
-            'sessions_label' => (string) $room->sessions()->count(),
+            'sessions_label' => (string) $room->agendaSessions()->count(),
         ];
     }
 
-    public function sessionRow(EventSession $session): array
+    /** A session as its form gets it: with the agenda as it is now, for the form's agenda_token. */
+    public function openedSession(Event $event, EventAgendaSession $session): array
+    {
+        return $this->sessionRow($session) + ['agenda_token' => $this->agendaToken($event)];
+    }
+
+    public function sessionRow(EventAgendaSession $session): array
     {
         $session->loadMissing(['room', 'day']);
         $reserved = $this->reservedSeats($session);
@@ -869,6 +1234,7 @@ class EventSchedule
             'speakers_label' => implode(', ', $session->speakerNames()),
             'seats_label' => $session->isLimited() ? "{$reserved} of {$session->capacity} reserved" : 'Open to all',
             'checked_in_label' => $session->isLimited() ? (string) (int) $session->reservations()->whereNotNull('checked_in_at')->sum('seats') : '',
+            'status_label' => MasterList::label(EventAgendaSession::STATUS_LIST, $session->shownStatus()),
             // The form's values.
             'starts_at' => LocalTime::toInput($session->starts_at),
             'ends_at' => LocalTime::toInput($session->ends_at),
@@ -877,6 +1243,7 @@ class EventSchedule
             'description' => $session->description,
             'capacity' => $session->capacity,
             'online_url' => $session->online_url,
+            'is_fixed' => $session->is_fixed,
         ];
     }
 }

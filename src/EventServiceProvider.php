@@ -10,14 +10,23 @@ use Illuminate\Support\Facades\Event as Events;
 use Illuminate\Support\Facades\RateLimiter;
 use Iquesters\Commerce\Events\OrderStatusChanged;
 use Iquesters\Event\Console\ExpireBookings;
+use Iquesters\Event\Console\SendReminders;
 use Iquesters\Event\Console\TimesToUtc;
 use Iquesters\Event\Enums\Module;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventAgendaChange;
+use Iquesters\Event\Models\EventAgendaSession;
 use Iquesters\Event\Models\EventPlace;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Reports\EventNumbers;
 use Iquesters\Event\Reports\RegistrationsReport;
+use Iquesters\Event\Services\AgendaRun;
 use Iquesters\Event\Support\AccountData;
+use Iquesters\Event\Support\AgendaDayRules;
+use Iquesters\Event\Support\AgendaLinkRules;
+use Iquesters\Event\Support\AgendaRoomRules;
+use Iquesters\Event\Support\AgendaSessionAddRules;
+use Iquesters\Event\Support\AgendaSessionRules;
 use Iquesters\Event\Support\EventActivity;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventMoneyHold;
@@ -26,6 +35,7 @@ use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventTables;
 use Iquesters\Foundation\Reporting\DashboardNumbers;
 use Iquesters\Foundation\Reporting\Report;
+use Iquesters\Foundation\Services\Records\RecordRulesRegistry;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\Support\Deploying;
 use Iquesters\Foundation\Support\MasterList;
@@ -66,6 +76,20 @@ class EventServiceProvider extends BaseServiceProvider
         MasterList::define(EventRegistration::RELATION_LIST, 'Relation', EventRegistration::RELATIONS);
         MasterList::define(EventRegistration::MEAL_LIST, 'Meal', EventRegistration::MEALS);
 
+        // The agenda's statuses: an admin may change their names, not their keys.
+        MasterList::define(EventAgendaSession::STATUS_LIST, 'Agenda session status', EventAgendaSession::STATUSES, locked: true);
+        MasterList::define(EventAgendaChange::ACTION_LIST, 'Agenda action', EventAgendaChange::ACTIONS, locked: true);
+        MasterList::define(EventAgendaChange::STATUS_LIST, 'Agenda change status', EventAgendaChange::STATUSES, locked: true);
+
+        // Who may run an agenda, make a new screen link or change days, rooms and sessions, and what is saved then.
+        $rules = $this->app->make(RecordRulesRegistry::class);
+        $rules->forBusinessEntity(AgendaRun::AGENDA, AgendaRun::class);
+        $rules->forTable('events', AgendaLinkRules::class);
+        $rules->forTable('event_days', AgendaDayRules::class);
+        $rules->forTable('event_rooms', AgendaRoomRules::class);
+        $rules->forTable('event_agenda_sessions', AgendaSessionAddRules::class);
+        $rules->forBusinessEntity(AgendaSessionRules::SESSION, AgendaSessionRules::class);
+
         // The forms of one event (registration, change, add attendee, days, feedback): built when opened.
         EventForms::registerLive();
 
@@ -88,14 +112,16 @@ class EventServiceProvider extends BaseServiceProvider
 
         // Once after updating: older events' times (typed in local time) to UTC. Every minute:
         // bookings not paid in time (the time to book, setting booking_minutes) are cancelled.
+        // Every five minutes: the reminder of events that start soon (setting reminder_hours).
         if ($this->app->runningInConsole()) {
-            $this->commands([TimesToUtc::class, ExpireBookings::class]);
+            $this->commands([TimesToUtc::class, ExpireBookings::class, SendReminders::class]);
         }
         $this->callAfterResolving(Schedule::class, function ($schedule) {
             $schedule->command('event:expire-bookings')->everyMinute()->withoutOverlapping();
+            $schedule->command('event:send-reminders')->everyFiveMinutes()->withoutOverlapping();
         });
 
-        // Its messages (registration received / confirmed), when notifications is installed.
+        // Its messages (registration received, confirmed, cancelled …): sent by notifications, when installed.
         EventNotifications::register();
 
         // The Attendees list's rows (resources/views/records/attendee/summary): only with

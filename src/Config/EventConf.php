@@ -60,13 +60,6 @@ class EventConf extends BaseConf
     protected int $booking_minutes;
 
     /**
-     * Email the person when they cancel their own registration: it is cancelled and their places
-     * are free for others (they're welcome back while places last). The "Time's up" email (not
-     * paid in time) needs no setting: it goes only where there's a time to book.
-     */
-    protected bool $email_on_cancel;
-
-    /**
      * How often one address may ask for the public events (lists, an event, its seats) in a
      * minute. A website that asks for all its visitors comes from one address, unless it passes
      * theirs on: keep it well above the pages opened there in a busy minute.
@@ -79,6 +72,12 @@ class EventConf extends BaseConf
      * mobile network share an address. More aren't counted; the page still opens.
      */
     protected int $booking_views_per_hour;
+
+    /** How many hours before an event starts its reminder is sent (the message "Reminder before the event"). */
+    protected int $reminder_hours;
+
+    /** An agenda session nobody ended on the day counts as over this many hours after its expected end. */
+    protected int $agenda_end_after_hours;
 
     protected function prepareDefault(BaseConf $default_values)
     {
@@ -94,10 +93,10 @@ class EventConf extends BaseConf
         $default_values->require_maps_link = false;
         // Off as before; an app sets its time (Shoz: 25 minutes).
         $default_values->booking_minutes = 0;
-        // Off as before; an app turns it on (Shoz does).
-        $default_values->email_on_cancel = false;
         $default_values->public_requests_per_minute = 1500;
         $default_values->booking_views_per_hour = 60;
+        $default_values->reminder_hours = 24;
+        $default_values->agenda_end_after_hours = 3;
     }
 
     protected function rules(): array
@@ -113,9 +112,10 @@ class EventConf extends BaseConf
             'require_end_time' => 'boolean',
             'require_maps_link' => 'boolean',
             'booking_minutes' => 'integer|min:0|max:240',
-            'email_on_cancel' => 'boolean',
             'public_requests_per_minute' => 'integer|min:60|max:100000',
             'booking_views_per_hour' => 'integer|min:1|max:100000',
+            'reminder_hours' => 'integer|min:1|max:168',
+            'agenda_end_after_hours' => 'integer|min:1|max:24',
         ];
     }
 

@@ -7,12 +7,13 @@ Open **Events → Manage events** and press **New event**. Setting up an event g
 1. **Basics:** the title, organisation, type and a description.
 2. **When and where:** date and time, the venue or online link.
 3. **Page look** (optional): the cover image and colour.
-4. **Features** (optional): what this event needs, e.g. Venue and seating, Days and sessions.
-5. **Seating** (with Venue and seating ticked): the venue whose seats people choose.
-6. **Registration:** registration on or off, the number of places (leave empty for no limit) and the first and last day to register. Before the first day, people see the event and when registration opens; leave it empty to open straight away. For an event people book on the organiser's own website, see *Booked on another website* below.
-7. **Tickets:** for a paid event, the tickets and their prices.
-8. **Feedback** (optional): ask attendees how it went.
-9. **Review and publish:** everything you entered, with **Edit** next to each step; then **Who can see it** (members of your organisation, or everyone on a public page) and the **Status**:
+4. **Features** (optional): what this event needs, e.g. Venue and seating, Agenda.
+5. **Agenda** (optional, with Agenda ticked): what happens when; see *Days and sessions* below.
+6. **Seating** (with Venue and seating ticked): the venue whose seats people choose.
+7. **Registration:** registration on or off, the number of places (leave empty for no limit) and the first and last day to register. Before the first day, people see the event and when registration opens; leave it empty to open straight away. For an event people book on the organiser's own website, see *Booked on another website* below.
+8. **Tickets:** for a paid event, the tickets and their prices.
+9. **Feedback** (optional): ask attendees how it went.
+10. **Review and publish:** everything you entered, with **Edit** next to each step; then **Who can see it** (members of your organisation, or everyone on a public page) and the **Status**:
    - **Draft:** only admins see it, while you prepare it;
    - **Published:** members can see it and register;
    - **Cancelled:** it stays visible, marked cancelled, and nobody can register.
@@ -98,14 +99,34 @@ Once people have seats, the event's venue and arrangement can't change, and a zo
 
 ## Days and sessions
 
-Tick **Schedule** under *Features* for an event that runs over several days or has a programme. The event's links get **Days and sessions**:
+Tick **Agenda** under *Features* for an event that runs over several days or has a programme. The *Agenda* step then takes its items: a title, start and end, room, speakers (with a comma between them) and **Fixed time**, for one whose time does not move when others do, e.g. lunch or a chief guest. A room that isn't there yet is made. An item can't start before the event or end after it; with several days, that is the first day's start and the last day's end. The step holds up to 60 items. If someone else changed the agenda while you had the event open, open the event again.
+
+If the event moves to another date, its days and sessions move with it. Once a session has been started, the event can't move.
+
+The event's links get **Days and sessions**, for everything else:
 
 - **Days**: one for each date from the start to the end of the event (up to 31), named *Day 1*, *Day 2*… Change the end date and the days follow. Open a day to give it its own name ("Opening day"), its hours, and a **limit** on how many people may come that day.
 - **Which days will you come?** (more than one day): tick it and the registration form asks each person which days they come; a full day can't be ticked. They can change their days later from the event page or the app. Not ticked: everyone comes every day.
-- **Rooms**: where sessions are (a hall, a stage), with an optional note ("Second floor").
-- **Sessions**: a title, start and end, room, speakers (one per line or separated by commas), a description and an online link. A session falls on the day of its start time. **Limit the seats** for a workshop: people with a confirmed pass then reserve seats (for themselves and their guests) and a full session says so. With no limit, everyone with a pass may come. The limit can't be set below the seats already reserved.
-- **The event page and the app** show the schedule by day, with each session's time, room and speakers; people see *My schedule* (the sessions they reserved). Cancelling a registration gives the seats back.
+- **Rooms**: where sessions are (a hall, a stage), with an optional note ("Second floor"). Open a room to change or delete it; its sessions stay, without a room.
+- **Sessions**: a title, start and end, room, speakers (one per line or separated by commas), a description and an online link. A session falls on the day of its start time, and stays between the event's start and its end. **Limit the seats** for a workshop: people with a confirmed pass then reserve seats (for themselves and their guests) and a full session says so. With no limit, everyone with a pass may come. The limit can't be set below the seats already reserved. Open a session to change or delete it. One with reserved seats, or one that has been started, can't be deleted; cancel it on *Run the agenda*.
+- **The event page and the app** show a small agenda before the description: three sessions, on now or coming next. **View more** opens all of it by day, with each session's time, room and speakers. Sessions are marked *Now*, *Over* or *Cancelled*, and a time you changed during the event shows the old one too: "11:40 AM (was 11:30 AM)". People see *My agenda* (the sessions they reserved). Cancelling a registration gives the seats back.
 - **Check-in** asks where you check in: a day's **entrance** (each pass once that day; if someone didn't choose that day you're told, and they still get in) or a limited session's **own door** (only those with seats there). The counts are for that place. The attendee list and the CSV show the days each person chose.
+
+### Run the agenda
+
+On the day, open **Run the agenda** from the event's links, on a phone. It shows the day's sessions, one group for each room, the current one first. Tap a session for its buttons:
+
+- **Start**, **End** and **Start next** (ends this one and starts the next one in that room).
+- **+5, +10, +15 min** and **−5, −10, −15 min**: the session ends later or earlier. If it is already past its end, more time counts from now. When later sessions in the room could move, choose **Move the later sessions** or **Keep the later times**; you see each session's new time first. A session with a fixed time never moves.
+- **Reschedule**: another time or room. Other sessions don't move. A cancelled session is put back this way.
+- **Cancel**: the session stays on the agenda, marked *Cancelled*.
+- **Undo** takes back the last change in that room.
+
+If nobody presses anything, sessions are *Now* and *Over* by the clock. In a room where you started one, the next one waits until you start it; one before it that you never started is *Over* once its time has passed. A session can move past the event's end here. After midnight the page and the hall screen stay on the evening's day until its sessions are over. A session nobody ended counts as over 3 hours after its end. If someone else changed the agenda meanwhile, the page shows it as it is now; press again.
+
+### The agenda screen
+
+**Agenda screen**, in the event's links, is for the hall's TV or projector: what is on now and next in each room, and the day's list. It needs no sign-in and checks for changes every 15 seconds. It opens once the event is published. *New link*, on *Run the agenda*, makes a new link; the old one stops working.
 
 ## Screens and the live feedback wall
 

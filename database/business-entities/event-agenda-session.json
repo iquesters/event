@@ -1,0 +1,40 @@
+{
+    "name": "Event agenda session",
+    "slug": "event-agenda-session",
+    "desc": "One session of an event's agenda with the seats reserved at it: changed or deleted on Days and sessions",
+    "output": "api",
+    "definition": {
+        "version": 2,
+        "parts": [
+            {
+                "alias": "session",
+                "entity": "event_agenda_sessions",
+                "label": "Session",
+                "fields": [
+                    {"field": "day_id"},
+                    {"field": "room_id"},
+                    {"field": "title"},
+                    {"field": "description"},
+                    {"field": "speakers"},
+                    {"field": "starts_at"},
+                    {"field": "ends_at"},
+                    {"field": "capacity"},
+                    {"field": "online_url"},
+                    {"field": "is_fixed"}
+                ],
+                "meta_fields": [
+                    {"meta_key": "planned_starts_at"},
+                    {"meta_key": "planned_ends_at"}
+                ]
+            },
+            {
+                "alias": "reservations",
+                "entity": "event_agenda_session_reservations",
+                "label": "Reserved seats",
+                "link": {"type": "has_many", "to": "session", "mode": "compose", "foreign_key": "session_id", "rows": "sent"},
+                "fields": [],
+                "meta_fields": []
+            }
+        ]
+    }
+}

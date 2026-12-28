@@ -2,6 +2,7 @@
 
 namespace Iquesters\Event\Tests\Feature;
 
+use Iquesters\Event\Database\Seeders\EventSeeder;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventPlace;
 use Iquesters\Event\Models\EventRegistration;
@@ -229,6 +230,8 @@ class EventSeatingCombinationsTest extends TestCase
 
     public function test_an_event_of_several_days_with_seating_keeps_one_seat_for_the_days_chosen(): void
     {
+        // Days and sessions saves through foundation: the entities must be there.
+        $this->seed(EventSeeder::class);
         $venue = $this->venue();
         $stalls = $venue->zones[0]->uid;
         $first = now()->addMonth()->startOfDay();
@@ -236,7 +239,7 @@ class EventSeatingCombinationsTest extends TestCase
             'title' => 'Book Fair', 'is_paid' => false, 'features' => ['venue', 'schedule'], 'venue_id' => $venue->id,
             'starts_at' => $first->copy()->setTime(10, 0)->format('Y-m-d\TH:i'), 'ends_at' => $first->copy()->addDay()->setTime(18, 0)->format('Y-m-d\TH:i'),
         ]);
-        $this->actingAs($this->admin)->putJson("/events/manage/{$event->uid}/schedule", ['ask_days' => true])->assertOk();
+        $this->actingAs($this->admin)->putJson(self::FOUNDATION."/entity/update/events/{$event->uid}", ['ask_days' => true])->assertOk();
         auth()->forgetGuards();
         [$one, $two] = $event->days()->get()->all();
 
@@ -267,6 +270,8 @@ class EventSeatingCombinationsTest extends TestCase
 
     public function test_a_paid_event_of_two_days_with_passes_for_one_block_each(): void
     {
+        // Days and sessions saves through foundation: the entities must be there.
+        $this->seed(EventSeeder::class);
         $venue = $this->venue();
         [$stalls, $lawn] = [$venue->zones[0]->uid, $venue->zones[1]->uid];
         $first = now()->addMonth()->startOfDay();
@@ -278,7 +283,7 @@ class EventSeatingCombinationsTest extends TestCase
                 ['name' => 'Lawn', 'price' => 300, 'for' => 'everyone', 'zone' => $lawn],
             ],
         ]);
-        $this->actingAs($this->admin)->putJson("/events/manage/{$event->uid}/schedule", ['ask_days' => true])->assertOk();
+        $this->actingAs($this->admin)->putJson(self::FOUNDATION."/entity/update/events/{$event->uid}", ['ask_days' => true])->assertOk();
         auth()->forgetGuards();
         [, $two] = $event->days()->get()->all();
 

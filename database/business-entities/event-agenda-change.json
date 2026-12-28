@@ -1,0 +1,49 @@
+{
+    "name": "Event agenda change",
+    "slug": "event-agenda-change",
+    "desc": "The history of running an agenda: what was pressed, and every session it changed, before and after. Written by the queued job only",
+    "output": "api",
+    "definition": {
+        "version": 2,
+        "parts": [
+            {
+                "alias": "change",
+                "entity": "event_agenda_changes",
+                "label": "Change",
+                "fields": [
+                    {"field": "day_id"},
+                    {"field": "room_id"},
+                    {"field": "session_id"},
+                    {"field": "action"},
+                    {"field": "status"}
+                ],
+                "meta_fields": [
+                    {"meta_key": "later"}
+                ]
+            },
+            {
+                "alias": "sessions",
+                "entity": "event_agenda_change_sessions",
+                "label": "Sessions",
+                "link": {"type": "has_many", "to": "change", "mode": "compose", "foreign_key": "change_id"},
+                "fields": [
+                    {"field": "session_id"},
+                    {"field": "before_status"},
+                    {"field": "after_status"},
+                    {"field": "before_starts_at"},
+                    {"field": "after_starts_at"},
+                    {"field": "before_ends_at"},
+                    {"field": "after_ends_at"}
+                ],
+                "meta_fields": [
+                    {"meta_key": "before_room_id"},
+                    {"meta_key": "after_room_id"},
+                    {"meta_key": "before_planned_starts_at"},
+                    {"meta_key": "before_planned_ends_at"},
+                    {"meta_key": "before_started_at"},
+                    {"meta_key": "before_ended_at"}
+                ]
+            }
+        ]
+    }
+}

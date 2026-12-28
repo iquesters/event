@@ -32,7 +32,7 @@ class MyScheduleApiController extends Controller
         if (! $registration) {
             return ApiResponse::validationError([], 'Register for the event first.');
         }
-        $target = $event->sessions()->where('uid', $session)->first();
+        $target = $event->agendaSessions()->where('uid', $session)->first();
         if (! $target) {
             return ApiResponse::notFound('Session not found.');
         }
@@ -50,7 +50,7 @@ class MyScheduleApiController extends Controller
     public function cancel(Request $request, string $uid, string $session): JsonResponse
     {
         [$event, $registration] = $this->find($request, $uid);
-        $target = $event->sessions()->where('uid', $session)->first();
+        $target = $event->agendaSessions()->where('uid', $session)->first();
         if (! $registration || ! $target) {
             return ApiResponse::notFound('Session not found.');
         }

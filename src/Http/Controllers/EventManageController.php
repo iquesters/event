@@ -10,6 +10,7 @@ use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -42,6 +43,7 @@ use Iquesters\Event\Support\EventWords;
 use Iquesters\Event\Support\FeedbackPresets;
 use Iquesters\Foundation\Activity\ActivityLog;
 use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\Foundation\Support\Hook;
 use Iquesters\Foundation\Support\LocalTime;
 use Iquesters\Foundation\Support\UserModel;
 use Iquesters\Foundation\System\Http\ApiResponse;
@@ -123,7 +125,7 @@ class EventManageController extends Controller
         }
         $query->orderByDesc('events.id');
 
-        $rows = $query->skip($offset)->take($length)->get()->map(fn (Event $e) => $this->row($e))->all();
+        $rows = $query->skip($offset)->take($length)->get()->map(fn (Event $e) => $this->row($e, false))->all();
 
         return ApiResponse::success($rows, 'OK', 200, ['pagination' => ['total' => $total, 'offset' => $offset, 'length' => $length]]);
     }
@@ -149,6 +151,7 @@ class EventManageController extends Controller
         [$data['venue_id'], $data['venue_arrangement'], $validated['tickets']] = $this->seating($data, $validated['tickets'] ?? [], null);
         $event = Event::create($this->columns($data) + $paid + ['created_by' => $request->user()->id, 'updated_by' => $request->user()->id]);
         $this->saveCover($event, $request);
+        $this->saveAgenda($event, $validated['agenda'], (int) $request->user()->id);
         $this->afterSave($event, (int) $request->user()->id, $validated['tickets'] ?? []);
         EventActivity::eventCreated($event, (int) $request->user()->id);
         static::logInfo('Event created', ['event' => $event->uid, 'user_id' => $request->user()->id]);
@@ -172,13 +175,20 @@ class EventManageController extends Controller
             // Bookings whose time ran out are cancelled first, on their own: they stay cancelled if the save is refused.
             app(EventBooking::class)->expireDue($event);
         }
-        DB::transaction(function () use ($event, $columns, $moves) {
+        DB::transaction(function () use ($request, $event, $old, $columns, $moves, $validated) {
+            // Checked again, now that nobody else can change the agenda: refused, nothing is saved.
+            if ($validated['agenda'] !== null) {
+                app(EventSchedule::class)->holdAgenda($event, $validated['agenda_token'] ?? null);
+            }
             // Booking moves to another website: not once people have registered here (nobody can meanwhile).
             if ($moves) {
                 Event::query()->whereKey($event->id)->lockForUpdate()->first();
                 BookingLink::refuseWithRegistrations($event);
             }
             $event->update($columns);
+            // Moved to another date: its days and sessions go with it.
+            app(EventSchedule::class)->moveWith($event, $old);
+            $this->saveAgenda($event, $validated['agenda'], (int) $request->user()->id, $old);
         });
         $changed = array_keys($event->getChanges());
         $this->saveCover($event, $request);
@@ -188,8 +198,33 @@ class EventManageController extends Controller
         }
         EventActivity::eventChanged($event, $old, $changed, (int) $request->user()->id);
         static::logInfo('Event changed', ['event' => $event->uid, 'fields' => $changed, 'by' => $request->user()->id]);
+        $this->fireChange($event, $old);
 
         return response()->json(['success' => true, 'message' => 'Event saved.', 'data' => $this->row($event->fresh('organisation'))]);
+    }
+
+    /** Cancelled, or moved to another date or place: only an event people could see and that isn't over. */
+    private function fireChange(Event $event, Event $old): void
+    {
+        if ($old->status !== Event::STATUS_PUBLISHED || $old->isPast()) {
+            return;
+        }
+        if ($event->status === Event::STATUS_CANCELLED) {
+            Hook::fire('event.cancelled', $event);
+
+            return;
+        }
+        // Its new date gets a reminder of its own, where that is still to come.
+        if (! $event->localStart()->equalTo($old->localStart())
+            && $event->starts_at->gt(now()->addHours((int) ConfProvider::from(Module::EVENT)->reminder_hours))) {
+            $event->removeMeta(Event::META_REMINDED_AT);
+        }
+        // Not for a space or a capital letter in the address.
+        $place = fn (Event $e) => Str::lower(Str::squish($e->place()));
+        if ($event->status === Event::STATUS_PUBLISHED && ! $event->isPast()
+            && (! $event->localStart()->equalTo($old->localStart()) || $place($event) !== $place($old))) {
+            Hook::fire('event.moved', $event, ['old' => $old->only(['starts_at', 'times_utc', 'location_type', 'venue', 'address'])]);
+        }
     }
 
     /** Options of the event form's selects. */
@@ -472,6 +507,7 @@ class EventManageController extends Controller
                 if ($registration->wasChanged('status')) {
                     EventActivity::cancelled($registration, $event, EventActivity::BY_ORGANISER, (int) $request->user()->id);
                     static::logInfo('Registration cancelled', ['event' => $event->uid, 'registration' => $registration->uid, 'by' => $request->user()->id]);
+                    Hook::fire('event.registration.cancelled', $registration, ['by' => 'organiser']);
                 }
             }
         } catch (\DomainException $e) {
@@ -566,10 +602,18 @@ class EventManageController extends Controller
         $event->forceFill(['cover_image' => $file ? $file->store('events/'.$event->uid, 'public') : null])->saveQuietly();
     }
 
+    /** Agenda: its days follow its dates, then its items ($rows null: none sent, they stay as they are). */
+    private function saveAgenda(Event $event, ?array $rows, int $by, ?Event $old = null): void
+    {
+        $schedule = app(EventSchedule::class);
+        $schedule->syncDays($event);
+        if ($rows !== null) {
+            $schedule->saveAgenda($event, $rows, $by, $old);
+        }
+    }
+
     private function afterSave(Event $event, ?int $by = null, array $tickets = []): void
     {
-        // Schedule: its days follow its dates.
-        app(EventSchedule::class)->syncDays($event);
         // Paid: its tickets as commerce products. Free: off sale.
         if ($event->is_paid) {
             EventProducts::sync($event, $tickets, $by);
@@ -588,7 +632,7 @@ class EventManageController extends Controller
         }
     }
 
-    private function row(Event $event): array
+    private function row(Event $event, bool $agenda = true): array
     {
         return [
             'uid' => $event->uid,
@@ -617,6 +661,12 @@ class EventManageController extends Controller
             'features' => EventFeatures::of($event),
             'venue_id' => $event->venue_id,
             'venue_arrangement' => $event->venue_arrangement,
+            // The Agenda step's rows, and the agenda as it is now (changed meanwhile, the save is refused). Also
+            // with Agenda off: it may be ticked in this form. Not in the list.
+            ...($agenda ? [
+                'agenda' => app(EventSchedule::class)->agendaRows($event),
+                'agenda_token' => app(EventSchedule::class)->agendaToken($event),
+            ] : []),
             'registration_open' => $event->registration_open,
             'capacity' => $event->capacity,
             'registration_opens_at' => $event->inputTime('registration_opens_at'),
@@ -660,6 +710,11 @@ class EventManageController extends Controller
                 'with_membership' => false, 'ask_donation' => false, 'meal_mode' => EventMeals::OFF, 'feedback_enabled' => false, 'feedback_anonymous' => false,
             ]);
         }
+
+        // The Agenda step: only with Agenda ticked. Sent without it (an older form), the agenda stays as it is;
+        // in a form with a cover image, a step without rows sends only its token.
+        $agenda = ! $elsewhere && in_array(EventFeatures::SCHEDULE, EventFeatures::fromInput($request->input('features', []), $event), true);
+        $sent = $agenda && ($request->has('agenda') || $request->filled('agenda_token'));
 
         $data = $request->validate([
             'organisation_id' => ['required', 'integer', Rule::in(EventAccess::manageableOrganisationIds($request->user()))],
@@ -712,6 +767,18 @@ class EventManageController extends Controller
             // The feature packs (Choose features); only built packs are kept (EventFeatures::fromInput).
             'features' => ['nullable', 'array', 'max:20'],
             'features.*' => ['string', 'max:40'],
+            // The Agenda step (its times are checked below, once the event's are known).
+            ...($sent ? [
+                'agenda_token' => ['nullable', 'string', 'max:100'],
+                'agenda' => ['nullable', 'array', 'max:'.EventSchedule::MAX_ROWS],
+                'agenda.*.uid' => ['nullable', 'string', 'max:40'],
+                'agenda.*.title' => ['required', 'string', 'max:255'],
+                'agenda.*.starts_at' => ['required', 'date'],
+                'agenda.*.ends_at' => ['nullable', 'date'],
+                'agenda.*.room' => ['nullable', 'string', 'max:80'],
+                'agenda.*.speakers' => ['nullable', 'string', 'max:2000'],
+                'agenda.*.is_fixed' => ['nullable', 'boolean'],
+            ] : []),
             // How people book (super admins only).
             ...BookingLink::rules($request, $event),
         ], [
@@ -720,6 +787,9 @@ class EventManageController extends Controller
             'tickets.*.name.required' => EventWords::t('Name the ticket (e.g. Standard).'),
             'tickets.*.name.distinct' => EventWords::t('Two tickets have the same name.'),
             'tickets.*.price.required' => 'Enter the price (0 for free).',
+            'agenda.max' => 'At most '.EventSchedule::MAX_ROWS.' items here. Add more on Days and sessions.',
+            'agenda.*.title.required' => 'Enter a title.',
+            'agenda.*.starts_at.required' => 'When does it start?',
             'capacity.required_if_accepted' => 'How many places?',
             'registration_opens_at.before_or_equal' => 'Registration must open before the event starts.',
             'registration_opens_at.before' => 'Registration must open before its last day to register.',
@@ -777,6 +847,15 @@ class EventManageController extends Controller
         }
         $data['times_utc'] = true;
 
+        // Its items on the event's days as typed, and whether the event may move: before anything is saved.
+        $data['agenda'] = $sent ? array_values($data['agenda'] ?? []) : null;
+        if ($sent || ($agenda && $event)) {
+            $problems = app(EventSchedule::class)->agendaProblems($data['agenda'], $data['starts_at'], $data['ends_at'] ?? null, $event, $data['agenda_token'] ?? null);
+            if ($problems) {
+                throw ValidationException::withMessages($problems);
+            }
+        }
+
         return $data;
     }
 
@@ -802,7 +881,7 @@ class EventManageController extends Controller
         if (! empty($data['meal_mode'])) {
             $settings += EventMeals::fromInput($data);
         }
-        unset($data['tickets'], $data['child_age'], $data['ask_donation'], $data['with_membership'], $data['meal_mode'], $data['meal_price'], $data['meal_required']);
+        unset($data['tickets'], $data['agenda'], $data['agenda_token'], $data['child_age'], $data['ask_donation'], $data['with_membership'], $data['meal_mode'], $data['meal_price'], $data['meal_required']);
 
         return [$data, $settings];
     }

@@ -9,6 +9,7 @@ use Iquesters\Commerce\Models\Product;
 use Iquesters\Commerce\Services\OrderService;
 use Iquesters\Event\Contracts\MembershipDetails;
 use Iquesters\Event\Enums\Module;
+use Iquesters\Event\Database\Seeders\EventSeeder;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Services\EventSchedule;
@@ -752,6 +753,8 @@ class EventPaidRegistrationTest extends TestCase
 
     public function test_switching_to_in_person_needs_room_on_the_days_chosen(): void
     {
+        // Days and sessions saves through foundation: the entities must be there.
+        $this->seed(EventSeeder::class);
         $organisation = $this->makeOrganisation();
         $admin = $this->memberOf($organisation, 'admin');
         $starts = now()->addWeek()->setTime(10, 0);
@@ -760,9 +763,9 @@ class EventPaidRegistrationTest extends TestCase
             'starts_at' => $starts->format('Y-m-d\TH:i'), 'ends_at' => $starts->copy()->addDay()->setTime(18, 0)->format('Y-m-d\TH:i'),
             'tickets' => [['name' => 'Guest pass', 'price' => 600, 'for' => 'everyone']],
         ]);
-        $this->actingAs($admin)->putJson("/events/manage/{$event->uid}/schedule", ['ask_days' => true])->assertOk();
+        $this->actingAs($admin)->putJson(self::FOUNDATION."/entity/update/events/{$event->uid}", ['ask_days' => true])->assertOk();
         [$one, $two] = $event->days()->get()->all();
-        $this->putJson("/events/manage/days/{$one->uid}", ['label' => 'Day 1', 'capacity' => 1])->assertOk();
+        $this->putJson(self::FOUNDATION."/entity/update/event_days/{$one->uid}", ['label' => 'Day 1', 'capacity' => 1])->assertOk();
         // Day 1 has one place, taken; someone joins that day online, which takes none.
         $this->register($event, $this->memberOf($organisation), ['attend_mode' => 'in_person', 'days' => [$one->uid]])->assertOk();
         $online = $this->memberOf($organisation);

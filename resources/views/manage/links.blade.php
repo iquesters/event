@@ -6,6 +6,10 @@
     @endif
     @if (app(\Iquesters\Event\Services\EventSchedule::class)->isOn($event))
         <a href="{{ route('events.manage.schedule', $event->uid) }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-calendar-days"></i> Days and sessions</a>
+        <a href="{{ route('events.manage.agenda', $event->uid) }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-stopwatch"></i> Run the agenda</a>
+        @if ($event->status !== 'draft')
+            <a href="{{ \Iquesters\Event\Support\AgendaLinkRules::url($event) }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-tv"></i> Agenda screen</a>
+        @endif
     @endif
     @if (app(\Iquesters\Event\Services\EventSeating::class)->isOn($event))
         <a href="{{ route('events.manage.seats', $event->uid) }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-chair"></i> Seats</a>

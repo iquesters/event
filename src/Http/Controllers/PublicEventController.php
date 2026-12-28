@@ -45,7 +45,7 @@ class PublicEventController extends Controller
             'closedReason' => $event->registrationClosedReason(),
             'tickets' => $event->is_paid ? EventPaidRegistrar::prices($event) : [],
             'passes' => \Iquesters\Event\Support\PassesLeft::of($event, auth()->id()),
-            // Schedule: the days and sessions (read only here).
+            // Agenda: the days and sessions (read only here).
             'schedule' => app(\Iquesters\Event\Services\EventSchedule::class)->payload($event),
             // People, guests included: approved ("going"), and paid but their payment still being
             // checked ("interested"). Not yet paid, or cancelled: neither.

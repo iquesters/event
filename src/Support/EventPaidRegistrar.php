@@ -15,12 +15,13 @@ use Iquesters\Commerce\Services\OrderService;
 use Iquesters\Commerce\Support\OrderException;
 use Iquesters\Event\Contracts\MembershipDetails;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventAgendaSessionReservation;
 use Iquesters\Event\Models\EventRegistration;
-use Iquesters\Event\Models\EventSessionReservation;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
 use Iquesters\Foundation\Rules\MobileNumber;
 use Iquesters\Foundation\Support\Deploying;
+use Iquesters\Foundation\Support\Hook;
 use Iquesters\Foundation\Support\PersonGender;
 use Iquesters\Foundation\Support\Phone;
 use Iquesters\Foundation\Support\UserModel;
@@ -351,8 +352,8 @@ class EventPaidRegistrar
         $total = $registration->order()->value('total');
         EventActivity::registered($registration, $event, $by, $total === null ? null : (float) $total, $admin);
         static::logInfo('Paid registration', ['event' => $event->uid, 'registration' => $registration->uid, 'people' => count($people), 'admin' => $admin]);
-        // The email: payment due, or confirmed when there's nothing to pay (notifications module, if installed).
-        EventNotifications::registered($registration->fresh(['order', 'event.organisation', 'user']));
+        // Their message: payment due, or confirmed when there's nothing to pay.
+        self::fireWithLink('event.registration.made', $registration->fresh(['order', 'event.organisation', 'user']));
 
         return $registration->fresh(['order', 'event']);
     }
@@ -479,11 +480,11 @@ class EventPaidRegistrar
         }
 
         // Schedule: fewer people now, so no more seats reserved at a session than they are.
-        EventSessionReservation::query()->where('registration_id', $registration->id)->where('seats', '>', count($people))->update(['seats' => count($people)]);
+        EventAgendaSessionReservation::query()->where('registration_id', $registration->id)->where('seats', '>', count($people))->update(['seats' => count($people)]);
 
         static::logInfo('Paid registration changed', ['event' => $event->uid, 'registration' => $registration->uid, 'people' => count($people)]);
 
-        // The new total by email (the first email's amount is out of date); confirmed when nothing is left to pay.
+        // The new total in a message (the first one's amount is out of date); confirmed when nothing is left to pay.
         $fresh = $registration->fresh(['order', 'event.organisation', 'user']);
         EventActivity::registrationChanged($registration, $event, array_filter([
             'people' => [count($before), count($people)],
@@ -491,9 +492,21 @@ class EventPaidRegistrar
             'days' => [$daysBefore ?? 'Every day', $registration->dayIds() ?? 'Every day'],
         ], fn (array $change) => $change[0] !== $change[1]), EventActivity::personFields($before, $people), $userId);
         $changes = self::peopleChange($before, $people);
-        EventNotifications::updated($fresh, $changes === 'Changed the registration' ? 'details of the people in it' : $changes, $previousTotal);
+        self::fireWithLink('event.registration.changed', $fresh, [
+            'changes' => $changes === 'Changed the registration' ? 'details of the people in it' : $changes,
+            'previous_total' => $previousTotal,
+        ]);
 
         return $registration->fresh(['order', 'event']);
+    }
+
+    /** Fires the hook; confirmed at once (nothing to pay), those joining online get their link first. */
+    private static function fireWithLink(string $hook, EventRegistration $registration, array $data = []): void
+    {
+        if ($registration->order?->isPaid() && $registration->anyOnline()) {
+            Hook::fire('event.registration.online', $registration);
+        }
+        Hook::fire($hook, $registration, $data);
     }
 
     /** The people as saved: without what only registering needed. */
@@ -569,12 +582,7 @@ class EventPaidRegistrar
             if (! $late) { // EventBooking writes that line
                 static::logInfo('Registration cancelled', ['event' => $registration->event?->uid, 'registration' => $registration->uid, 'by' => $by]);
             }
-        }
-        // Their email: time's up (not paid in time), or cancelled as they asked (not when an admin did).
-        if ($late) {
-            EventNotifications::timeUp($registration);
-        } elseif (! $admin) {
-            EventNotifications::cancelled($registration);
+            Hook::fire('event.registration.cancelled', $registration, ['by' => $late ? 'time' : ($admin ? 'organiser' : 'person')]);
         }
 
         return true;
@@ -605,12 +613,14 @@ class EventPaidRegistrar
             if (self::$cancelling !== (int) $registration->id) {
                 if ($status === EventRegistration::STATUS_CANCELLED) {
                     EventActivity::cancelled($registration, $registration->event, EventActivity::BY_ORDER);
+                    // An admin cancelled the order, or the system did (its buyer deleted their account).
+                    Hook::fire('event.registration.cancelled', $registration, ['by' => $order->updated_by ? 'order' : 'system']);
                 }
                 static::logInfo('Registration follows its order', ['registration' => $registration->uid, 'order' => $order->uid, 'from' => $before, 'to' => $status, 'by' => auth()->id()]);
             }
-            // Paid and joining online: their link by email.
-            if ($status === EventRegistration::STATUS_REGISTERED) {
-                EventNotifications::joinOnline($registration);
+            // Paid and joining online: their link.
+            if ($status === EventRegistration::STATUS_REGISTERED && $registration->anyOnline()) {
+                Hook::fire('event.registration.online', $registration);
             }
         }
     }

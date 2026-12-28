@@ -1,7 +1,10 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use Iquesters\Event\Http\Controllers\AgendaScreenController;
 use Iquesters\Event\Http\Controllers\BookingLinkController;
+use Iquesters\Event\Http\Controllers\EventAgendaController;
+use Iquesters\Event\Http\Controllers\EventAgendaSessionController;
 use Iquesters\Event\Http\Controllers\EventController;
 use Iquesters\Event\Http\Controllers\EventFeedbackController;
 use Iquesters\Event\Http\Controllers\EventFeedbackManageController;
@@ -10,7 +13,6 @@ use Iquesters\Event\Http\Controllers\EventCheckInController;
 use Iquesters\Event\Http\Controllers\EventCodeController;
 use Iquesters\Event\Http\Controllers\EventScheduleController;
 use Iquesters\Event\Http\Controllers\EventScreenController;
-use Iquesters\Event\Http\Controllers\EventSessionController;
 use Iquesters\Event\Http\Controllers\EventVenueController;
 use Iquesters\Event\Http\Controllers\ExploreEventController;
 use Iquesters\Event\Http\Controllers\PublicEventController;
@@ -29,6 +31,9 @@ Route::middleware('web')->group(function () use ($ulid) {
     // An event's screen for the hall (Screens): no sign-in, its address is its key.
     Route::get('screen/{key}', [EventScreenController::class, 'show'])->where('key', '[A-Za-z0-9]{32}')->name('events.screen');
     Route::get('screen/{key}/data', [EventScreenController::class, 'data'])->where('key', '[A-Za-z0-9]{32}')->middleware('throttle:30,1,event-screen')->name('events.screen.data');
+    // The agenda screen for the hall (Agenda): likewise. Every screen of a hall asks from the same internet address.
+    Route::get('agenda/{key}', [AgendaScreenController::class, 'show'])->where('key', '[A-Za-z0-9]{32}')->name('events.agenda.screen');
+    Route::get('agenda/{key}/data', [AgendaScreenController::class, 'data'])->where('key', '[A-Za-z0-9]{32}')->middleware('throttle:120,1,event-agenda-screen')->name('events.agenda.screen.data');
 
     Route::middleware('auth')->group(function () use ($ulid) {
         // Super-admins and organisation admins; the controller limits them to their organisations.
@@ -98,25 +103,22 @@ Route::middleware('web')->group(function () use ($ulid) {
             Route::get('/options/arrangements', [EventVenueController::class, 'arrangementOptions'])->name('options.arrangements');
             Route::get('/{uid}/seats', [EventVenueController::class, 'seats'])->where('uid', $ulid)->name('seats');
 
-            // Schedule: days, rooms and sessions (generic tables event-days, event-rooms, event-sessions; forms ScheduleForms).
+            // Run the agenda, on the day: the page and its data. Each press is saved through foundation's business entity API (event-agenda).
+            Route::get('/{uid}/agenda', [EventAgendaController::class, 'show'])->where('uid', $ulid)->name('agenda');
+            Route::get('/{uid}/agenda/data', [EventAgendaController::class, 'data'])->where('uid', $ulid)->middleware('throttle:120,1,event-agenda-data')->name('agenda.data');
+
+            // Agenda: days, rooms and sessions (generic tables event-days, event-rooms, event-agenda-sessions; forms ScheduleForms).
             Route::controller(EventScheduleController::class)->group(function () use ($ulid) {
                 Route::get('/{uid}/schedule', 'index')->where('uid', $ulid)->name('schedule');
-                Route::put('/{uid}/schedule', 'settings')->where('uid', $ulid)->name('schedule.settings');
                 Route::get('/{uid}/schedule/days', 'days')->where('uid', $ulid)->name('schedule.days');
                 Route::get('/{uid}/schedule/days/{day}', 'day')->where(['uid' => $ulid, 'day' => $ulid])->name('schedule.day');
-                Route::put('/days/{uid}', 'updateDay')->where('uid', $ulid)->name('days.update');
                 Route::get('/{uid}/schedule/rooms', 'rooms')->where('uid', $ulid)->name('schedule.rooms');
                 Route::get('/{uid}/schedule/rooms/{room}', 'room')->where(['uid' => $ulid, 'room' => $ulid])->name('schedule.room');
-                Route::post('/{uid}/rooms', 'storeRoom')->where('uid', $ulid)->name('rooms.store');
-                Route::put('/rooms/{uid}', 'updateRoom')->where('uid', $ulid)->name('rooms.update');
-                Route::delete('/rooms/{uid}', 'deleteRoom')->where('uid', $ulid)->name('rooms.delete');
                 // The session form's rooms ({uid}: the event, or the session).
                 Route::get('/schedule/rooms/{uid}', 'roomOptions')->where('uid', $ulid)->name('schedule.room-options');
                 Route::get('/{uid}/schedule/sessions', 'sessions')->where('uid', $ulid)->name('schedule.sessions');
                 Route::get('/{uid}/schedule/sessions/{session}', 'session')->where(['uid' => $ulid, 'session' => $ulid])->name('schedule.session');
-                Route::post('/{uid}/sessions', 'storeSession')->where('uid', $ulid)->name('sessions.store');
-                Route::put('/sessions/{uid}', 'updateSession')->where('uid', $ulid)->name('sessions.update');
-                Route::delete('/sessions/{uid}', 'deleteSession')->where('uid', $ulid)->name('sessions.delete');
+                Route::get('/sessions/{uid}', 'showSession')->where('uid', $ulid)->name('sessions.show');
             });
 
             // Screens: the screen's settings, the feedback wall (generic table event-wall; form event-wall-post).
@@ -149,10 +151,10 @@ Route::middleware('web')->group(function () use ($ulid) {
             // The registrant corrects their registration's details until registration closes.
             Route::put('/{uid}/registration', [EventController::class, 'updateRegistration'])->where('uid', $ulid)->name('registration.update');
             Route::delete('/{uid}/register', [EventController::class, 'cancel'])->where('uid', $ulid)->name('cancel');
-            // Schedule: reserve seats at a limited session ({uid} = the session), give them back; change the days they come.
-            Route::post('/sessions/{uid}/reserve', [EventSessionController::class, 'reserve'])->where('uid', $ulid)->middleware('throttle:30,1,event-session')->name('sessions.reserve');
-            Route::delete('/sessions/{uid}/reserve', [EventSessionController::class, 'unreserve'])->where('uid', $ulid)->name('sessions.unreserve');
-            Route::put('/{uid}/days', [EventSessionController::class, 'days'])->where('uid', $ulid)->name('days');
+            // Agenda: reserve seats at a limited session ({uid} = the session), give them back; change the days they come.
+            Route::post('/sessions/{uid}/reserve', [EventAgendaSessionController::class, 'reserve'])->where('uid', $ulid)->middleware('throttle:30,1,event-agenda-session')->name('sessions.reserve');
+            Route::delete('/sessions/{uid}/reserve', [EventAgendaSessionController::class, 'unreserve'])->where('uid', $ulid)->name('sessions.unreserve');
+            Route::put('/{uid}/days', [EventAgendaSessionController::class, 'days'])->where('uid', $ulid)->name('days');
             // Feedback (the QR poster links here).
             Route::get('/{uid}/feedback', [EventFeedbackController::class, 'show'])->where('uid', $ulid)->name('feedback.show');
             Route::post('/{uid}/feedback', [EventFeedbackController::class, 'store'])->where('uid', $ulid)->name('feedback.store');

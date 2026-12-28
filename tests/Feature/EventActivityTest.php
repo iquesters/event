@@ -7,6 +7,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Event as Events;
 use Iquesters\Commerce\Services\OrderService;
 use Iquesters\Event\Enums\Module;
+use Iquesters\Event\Database\Seeders\EventSeeder;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Services\EventCodes;
@@ -223,6 +224,8 @@ class EventActivityTest extends TestCase
 
     public function test_venues_rooms_sessions_and_codes(): void
     {
+        // Days and sessions saves through foundation: the entities must be there.
+        $this->seed(EventSeeder::class);
         $this->actingAs($this->admin)->postJson('/events/manage/venues', $venueForm = [
             'organisation_id' => $this->club->id, 'name' => 'Town Hall', 'city' => 'Kolkata', 'status' => 'active',
             'zones' => [['name' => 'Stalls', 'kind' => 'numbered', 'rows' => 'A-B: 4']],
@@ -241,17 +244,17 @@ class EventActivityTest extends TestCase
         $this->assertSame('A1', $this->entry('seat_blocked', $this->admin->id)['seat']);
 
         $event = $this->paidEvent(['features' => ['schedule']]);
-        $this->postJson("/events/manage/{$event->uid}/rooms", ['name' => 'Hall A', 'capacity' => 40])->assertCreated();
+        $this->postJson(self::FOUNDATION."/entity/store/event_rooms?event={$event->uid}", ['name' => 'Hall A', 'capacity' => 40])->assertCreated();
         $this->entry('room_created', $this->admin->id);
         $form = ['title' => 'Workshop', 'speakers' => 'Bina Sen', 'starts_at' => now()->addMonth()->setTime(18, 0)->format('Y-m-d\TH:i'), 'capacity' => 10];
-        $this->postJson("/events/manage/{$event->uid}/sessions", $form)->assertCreated();
-        $session = $event->sessions()->sole();
-        $this->entry('session_created', $this->admin->id);
-        $this->putJson("/events/manage/sessions/{$session->uid}", ['speakers' => 'Rahul Sen', 'capacity' => 20] + $form)->assertOk();
-        $details = $this->entry('session_changed', $this->admin->id);
+        $this->postJson(self::FOUNDATION."/entity/store/event_agenda_sessions?event={$event->uid}", $form)->assertCreated();
+        $session = $event->agendaSessions()->sole();
+        $this->entry('agenda_session_created', $this->admin->id);
+        $this->putJson(self::FOUNDATION."/business-entity/update/event-agenda-session/{$session->uid}", ['speakers' => 'Rahul Sen', 'capacity' => 20] + $form)->assertOk();
+        $details = $this->entry('agenda_session_changed', $this->admin->id);
         $this->assertSame(['10', '20', 'speakers'], [$details['old.capacity'], $details['new.capacity'], $details['also_changed']]);
-        $this->deleteJson("/events/manage/sessions/{$session->uid}")->assertOk();
-        $this->entry('session_deleted', $this->admin->id);
+        $this->deleteJson(self::FOUNDATION."/business-entity/delete/event-agenda-session/{$session->uid}")->assertOk();
+        $this->entry('agenda_session_deleted', $this->admin->id);
 
         // A code: what it gives, never the code.
         $codes = app(EventCodes::class);

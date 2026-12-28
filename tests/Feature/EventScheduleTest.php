@@ -3,10 +3,11 @@
 namespace Iquesters\Event\Tests\Feature;
 
 use Illuminate\Support\Carbon;
+use Iquesters\Event\Database\Seeders\EventSeeder;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventAgendaSession;
 use Iquesters\Event\Models\EventDay;
 use Iquesters\Event\Models\EventRegistration;
-use Iquesters\Event\Models\EventSession;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Tests\TestCase;
 use Iquesters\Organisation\Models\Organisation;
@@ -28,6 +29,7 @@ class EventScheduleTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->seed(EventSeeder::class);
         $this->club = $this->makeOrganisation('Alpha Club');
         $this->admin = $this->memberOf($this->club, 'admin');
         $this->first = now()->addWeek()->startOfDay();
@@ -58,12 +60,12 @@ class EventScheduleTest extends TestCase
         return $event->days()->get()->all();
     }
 
-    private function addSession(Event $event, array $values): EventSession
+    private function addSession(Event $event, array $values): EventAgendaSession
     {
-        $this->actingAs($this->admin)->postJson("/events/manage/{$event->uid}/sessions", $values)->assertCreated();
+        $this->actingAs($this->admin)->postJson(self::FOUNDATION."/entity/store/event_agenda_sessions?event={$event->uid}", $values)->assertCreated();
         auth()->forgetGuards();
 
-        return EventSession::query()->latest('id')->firstOrFail();
+        return EventAgendaSession::query()->latest('id')->firstOrFail();
     }
 
     private function pass(Event $event, int $guests = 0, ?array $days = null): EventRegistration
@@ -87,9 +89,9 @@ class EventScheduleTest extends TestCase
 
         // A day's own name, hours and limit.
         [$one] = $this->days($event);
-        $this->putJson("/events/manage/days/{$one->uid}", ['label' => 'Opening day', 'starts_at' => $this->at(1, 9), 'ends_at' => $this->at(1, 8)])
-            ->assertStatus(422)->assertJsonValidationErrors('ends_at');
-        $this->putJson("/events/manage/days/{$one->uid}", ['label' => 'Opening day', 'capacity' => 200])->assertOk();
+        $this->putJson(self::FOUNDATION."/entity/update/event_days/{$one->uid}", ['label' => 'Opening day', 'starts_at' => $this->at(1, 9), 'ends_at' => $this->at(1, 8)])
+            ->assertStatus(422)->assertJsonValidationErrors('ends_at', 'response_schema.errors');
+        $this->putJson(self::FOUNDATION."/entity/update/event_days/{$one->uid}", ['label' => 'Opening day', 'capacity' => 200])->assertOk();
 
         // Shorter: the last day goes (it had nothing on it); a named day keeps its name.
         $event->update(['ends_at' => $this->first->copy()->addDay()->setTime(18, 0)]);
@@ -106,12 +108,12 @@ class EventScheduleTest extends TestCase
         $event = $this->festival();
         [, $two] = $this->days($event);
 
-        $this->actingAs($this->admin)->postJson("/events/manage/{$event->uid}/rooms", ['name' => 'Hall B', 'capacity' => 40])->assertCreated();
+        $this->actingAs($this->admin)->postJson(self::FOUNDATION."/entity/store/event_rooms?event={$event->uid}", ['name' => 'Hall B', 'capacity' => 40])->assertCreated();
         $room = $event->rooms()->sole();
 
         // Outside the event's days: refused.
-        $this->postJson("/events/manage/{$event->uid}/sessions", ['title' => 'Too late', 'starts_at' => $this->at(5, 11)])
-            ->assertStatus(422)->assertJsonValidationErrors('starts_at');
+        $this->postJson(self::FOUNDATION."/entity/store/event_agenda_sessions?event={$event->uid}", ['title' => 'Too late', 'starts_at' => $this->at(5, 11)])
+            ->assertStatus(422)->assertJsonValidationErrors('starts_at', 'response_schema.errors');
         auth()->forgetGuards();
 
         $workshop = $this->addSession($event, [
@@ -140,7 +142,7 @@ class EventScheduleTest extends TestCase
 
         // The limit can't go below what is reserved.
         auth()->forgetGuards();
-        $this->actingAs($this->admin)->putJson("/events/manage/sessions/{$workshop->uid}", [
+        $this->actingAs($this->admin)->putJson(self::FOUNDATION."/business-entity/update/event-agenda-session/{$workshop->uid}", [
             'title' => 'Bookbinding workshop', 'starts_at' => $this->at(2, 11), 'capacity' => 0,
         ])->assertStatus(422);
 
@@ -168,8 +170,8 @@ class EventScheduleTest extends TestCase
     {
         $event = $this->festival();
         [$one, $two, $three] = $this->days($event);
-        $this->actingAs($this->admin)->putJson("/events/manage/{$event->uid}/schedule", ['ask_days' => true])->assertOk();
-        $this->putJson("/events/manage/days/{$one->uid}", ['label' => 'Day 1', 'capacity' => 2])->assertOk();
+        $this->actingAs($this->admin)->putJson(self::FOUNDATION."/entity/update/events/{$event->uid}", ['ask_days' => true])->assertOk();
+        $this->putJson(self::FOUNDATION."/entity/update/event_days/{$one->uid}", ['label' => 'Day 1', 'capacity' => 2])->assertOk();
         auth()->forgetGuards();
 
         // The form asks which days, with the places left.
@@ -217,6 +219,9 @@ class EventScheduleTest extends TestCase
             ->assertJsonPath('counts', ['checked_in' => 2, 'expected' => 3]);
         $this->postJson($url, ['code' => $ann->uid, 'at' => 'day:'.$one->uid])->assertOk()->assertJsonPath('result', 'already');
         $this->assertNotNull($ann->fresh()->checked_in_at);
+
+        // Saving the day keeps "Checked in" in its row.
+        $this->putJson(self::FOUNDATION."/entity/update/event_days/{$one->uid}", ['label' => $one->label])->assertOk()->assertJsonPath('response_schema.data.checked_in_label', '2');
 
         // The next day is a new check-in; Ann didn't choose it, so the door is told.
         $this->postJson($url, ['code' => $ann->uid, 'at' => 'day:'.$two->uid])->assertOk()

@@ -27,12 +27,12 @@ class EventTables
     /** An event's feedback for its screen's wall (Screens). */
     public const WALL = 'event-wall';
 
-    /** Schedule: an event's days, rooms and sessions. */
+    /** Agenda: an event's days, rooms and sessions. */
     public const DAYS = 'event-days';
 
     public const ROOMS = 'event-rooms';
 
-    public const SESSIONS = 'event-sessions';
+    public const SESSIONS = 'event-agenda-sessions';
 
     public static function attendees(): array
     {
@@ -131,12 +131,12 @@ class EventTables
         ];
     }
 
-    /** Schedule: an event's days (made from its dates; a row opens the form event-day). */
+    /** Agenda: an event's days (made from its dates; a row opens the form event-day). */
     public static function days(): array
     {
         return [
             'entity' => 'event_days',
-            // Replaced per event by the schedule page.
+            // Replaced per event by the Days and sessions page.
             'data_url' => '/events/manage/schedule/days',
             'dt-options' => [
                 'columns' => [
@@ -175,7 +175,7 @@ class EventTables
     public static function sessions(): array
     {
         return [
-            'entity' => 'event_sessions',
+            'entity' => 'event_agenda_sessions',
             'history' => true,
             'data_url' => '/events/manage/schedule/sessions',
             'dt-options' => [
@@ -183,6 +183,7 @@ class EventTables
                     ['data' => 'title', 'title' => 'Session', 'visible' => true, 'link' => true, 'form-schema-uid' => ScheduleForms::SESSION, 'orderable' => false],
                     ['data' => 'day_label', 'title' => 'Day', 'visible' => true, 'orderable' => false],
                     ['data' => 'time_label', 'title' => 'Time', 'visible' => true, 'orderable' => false],
+                    ['data' => 'status_label', 'title' => 'Status', 'visible' => true, 'orderable' => false],
                     ['data' => 'room_label', 'title' => 'Room', 'visible' => true, 'orderable' => false],
                     ['data' => 'speakers_label', 'title' => 'Speakers', 'visible' => true, 'orderable' => false],
                     ['data' => 'seats_label', 'title' => 'Seats', 'visible' => true, 'orderable' => false],
@@ -206,7 +207,7 @@ class EventTables
 
     public static function ensureSessions()
     {
-        return self::ensure(self::SESSIONS, 'Event sessions', 'Talks, workshops and more, by day', self::sessions());
+        return self::ensure(self::SESSIONS, 'Agenda sessions', 'Talks, workshops and more, by day', self::sessions());
     }
 
     public static function ensureVenues()

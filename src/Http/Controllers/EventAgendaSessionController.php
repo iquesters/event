@@ -6,17 +6,17 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventAgendaSession;
 use Iquesters\Event\Models\EventRegistration;
-use Iquesters\Event\Models\EventSession;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Support\EventAccess;
 
 /**
- * The event page's Schedule buttons (website): reserve seats at a limited
+ * The event page's Agenda buttons (website): reserve seats at a limited
  * session, give them back, and change the days one comes. The apps use the
  * same actions through the API (MyScheduleApiController).
  */
-class EventSessionController extends Controller
+class EventAgendaSessionController extends Controller
 {
     public function __construct(private EventSchedule $schedule) {}
 
@@ -67,10 +67,10 @@ class EventSessionController extends Controller
         return response()->json(['success' => true, 'message' => 'Days saved.', 'redirect_url' => route('events.show', $event->uid).'#schedule']);
     }
 
-    /** @return array{0: EventSession, 1: EventRegistration} the session and the signed-in person's registration for its event */
+    /** @return array{0: EventAgendaSession, 1: EventRegistration} the session and the signed-in person's registration for its event */
     private function find(Request $request, string $uid): array
     {
-        $session = EventSession::query()->with('event')->where('uid', $uid)->firstOrFail();
+        $session = EventAgendaSession::query()->with('event')->where('uid', $uid)->firstOrFail();
         abort_unless($session->event && EventAccess::canSee($request->user(), $session->event), 404);
         $registration = $this->registrationOf($request, $session->event);
         abort_unless($registration, 422, 'Register for the event first.');

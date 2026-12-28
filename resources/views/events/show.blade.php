@@ -16,9 +16,14 @@
 
     <div class="row g-3">
         <div class="col-12 col-lg-8">
-            @include('event::partials.details', ['event' => $event, 'showOnlineLink' => $showOnlineLink ?? true])
-            {{-- Schedule: the days and sessions; reserve a seat, change the days they come. --}}
+            {{-- With an agenda: it comes before the description. --}}
+            @php($agendaFirst = $event->description && ! empty($schedule['days']))
+            @include('event::partials.details', ['event' => $event, 'showOnlineLink' => $showOnlineLink ?? true, 'withDescription' => ! $agendaFirst])
+            {{-- Agenda: the days and sessions; reserve a seat, change the days they come. --}}
             @include('event::partials.schedule', ['event' => $event, 'schedule' => $schedule ?? null, 'interactive' => true])
+            @if ($agendaFirst)
+                <div class="card border-0 shadow-sm mt-3"><div class="card-body small" style="white-space: pre-line;">{{ $event->description }}</div></div>
+            @endif
         </div>
 
         {{-- Registration --}}
