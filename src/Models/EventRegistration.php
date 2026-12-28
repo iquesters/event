@@ -173,7 +173,7 @@ class EventRegistration extends Model
             if ($registration->wasChanged('status') && $registration->status === self::STATUS_CANCELLED) {
                 EventSeating::releaseAll([(int) $registration->id]);
                 // Schedule: the seats it reserved at sessions too.
-                EventSessionReservation::query()->where('registration_id', $registration->id)->delete();
+                EventAgendaSessionReservation::query()->where('registration_id', $registration->id)->delete();
             }
         });
     }

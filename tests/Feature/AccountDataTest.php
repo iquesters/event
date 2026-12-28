@@ -4,11 +4,11 @@ namespace Iquesters\Event\Tests\Feature;
 
 use Iquesters\Commerce\Models\Order;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventAgendaSession;
+use Iquesters\Event\Models\EventAgendaSessionReservation;
 use Iquesters\Event\Models\EventBookingVisit;
 use Iquesters\Event\Models\EventFeedbackResponse;
 use Iquesters\Event\Models\EventRegistration;
-use Iquesters\Event\Models\EventSession;
-use Iquesters\Event\Models\EventSessionReservation;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Tests\TestCase;
 use Iquesters\Foundation\Support\AccountLifecycle;
@@ -105,12 +105,12 @@ class AccountDataTest extends TestCase
     {
         $organisation = $this->makeOrganisation();
         $event = $this->makeEvent($organisation);
-        $session = EventSession::create(['event_id' => $event->id, 'title' => 'Workshop', 'starts_at' => $event->starts_at, 'capacity' => 20]);
+        $session = EventAgendaSession::create(['event_id' => $event->id, 'title' => 'Workshop', 'starts_at' => $event->starts_at, 'capacity' => 20]);
         $user = $this->makeUser();
         $mine = $this->registration($event, $user->id);
         $theirs = $this->registration($event, $this->makeUser()->id, ['name' => 'Mira Sen']);
-        EventSessionReservation::create(['session_id' => $session->id, 'registration_id' => $mine->id, 'seats' => 3]);
-        EventSessionReservation::create(['session_id' => $session->id, 'registration_id' => $theirs->id, 'seats' => 2]);
+        EventAgendaSessionReservation::create(['session_id' => $session->id, 'registration_id' => $mine->id, 'seats' => 3]);
+        EventAgendaSessionReservation::create(['session_id' => $session->id, 'registration_id' => $theirs->id, 'seats' => 2]);
         $this->assertSame(5, app(EventSchedule::class)->reservedSeats($session));
 
         AccountLifecycle::erase($user->id);

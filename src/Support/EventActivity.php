@@ -35,9 +35,10 @@ final class EventActivity
         'room_created' => 'Added a room to an event',
         'room_changed' => 'Changed a room of an event',
         'room_deleted' => 'Deleted a room of an event',
-        'session_created' => 'Added a session to an event',
-        'session_changed' => 'Changed a session of an event',
-        'session_deleted' => 'Deleted a session of an event',
+        'agenda_session_created' => 'Added a session to an event',
+        'agenda_session_changed' => 'Changed a session of an event',
+        'agenda_session_deleted' => 'Deleted a session of an event',
+        'agenda_changed' => 'Changed the agenda on the day',
         'venue_created' => 'Added a venue',
         'venue_changed' => 'Changed a venue',
         'layout_changed' => 'Changed the seating layout of a venue',
@@ -203,5 +204,23 @@ final class EventActivity
         } elseif ($anyway || ! empty($details['also_changed'])) {
             ActivityLog::record($action, $record, $details, $organisationId, $by);
         }
+    }
+
+    /**
+     * The same details for a save through foundation (RecordHistory::say()): its fields must hold
+     * nothing about a person. Nothing changed: [].
+     *
+     * @param  array<string, array{0: mixed, 1: mixed}>  $changes  field => [old, new]
+     * @param  list<string>  $others  fields that changed too, without their values
+     */
+    public static function changes(array $changes, array $others = []): array
+    {
+        $details = [];
+        foreach ($changes as $field => [$old, $new]) {
+            $details["old.{$field}"] = $old;
+            $details["new.{$field}"] = $new;
+        }
+
+        return $details + ($others !== [] ? ['also_changed' => $others] : []);
     }
 }

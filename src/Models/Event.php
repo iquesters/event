@@ -15,6 +15,7 @@ use Illuminate\Support\Str;
 use Iquesters\Event\Support\PageWarnings;
 use Iquesters\Foundation\Support\LocalTime;
 use Iquesters\Foundation\Support\Uid;
+use Iquesters\Foundation\System\Traits\HasMetas;
 use Iquesters\Organisation\Models\Organisation;
 
 /**
@@ -34,6 +35,8 @@ use Iquesters\Organisation\Models\Organisation;
  */
 class Event extends Model
 {
+    use HasMetas;
+
     public const STATUS_DRAFT = 'draft';
 
     public const STATUS_PUBLISHED = 'published';
@@ -45,6 +48,9 @@ class Event extends Model
     public const VISIBILITY_MEMBERS = 'members';
 
     public const VISIBILITY_PUBLIC = 'public';
+
+    /** Its meta: when its reminder went out (Console\SendReminders). */
+    public const META_REMINDED_AT = 'reminded_at';
 
     /** How people book: here, or on the organiser's own website. */
     public const BOOKING_OWN = 'own';
@@ -355,6 +361,11 @@ class Event extends Model
         return $this->hasMany(EventRegistration::class);
     }
 
+    public function metas(): HasMany
+    {
+        return $this->hasMany(EventMeta::class, 'ref_parent');
+    }
+
     /** A paid event's tickets, in their order (EventProducts). */
     public function tickets(): HasMany
     {
@@ -380,9 +391,9 @@ class Event extends Model
     }
 
     /** Schedule: its sessions, in time order. */
-    public function sessions(): HasMany
+    public function agendaSessions(): HasMany
     {
-        return $this->hasMany(EventSession::class)->orderBy('starts_at')->orderBy('id');
+        return $this->hasMany(EventAgendaSession::class)->orderBy('starts_at')->orderBy('id');
     }
 
     public function feedbackQuestions(): HasMany
@@ -399,6 +410,12 @@ class Event extends Model
     public function isOnline(): bool
     {
         return $this->location_type === self::LOCATION_ONLINE;
+    }
+
+    /** In one line: "Library, 5 Park Road", or "Online". */
+    public function place(): string
+    {
+        return $this->isOnline() ? 'Online' : trim(implode(', ', array_filter([$this->venue, $this->address])));
     }
 
     /** In person and online: each registration says how it attends. */

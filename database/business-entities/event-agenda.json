@@ -1,0 +1,51 @@
+{
+    "name": "Event agenda",
+    "slug": "event-agenda",
+    "desc": "The rooms and sessions of an event, saved together: the event form's Agenda step and running the agenda on the day",
+    "output": "api",
+    "definition": {
+        "version": 2,
+        "parts": [
+            {
+                "alias": "event",
+                "entity": "events",
+                "label": "Event",
+                "fields": [],
+                "meta_fields": []
+            },
+            {
+                "alias": "rooms",
+                "entity": "event_rooms",
+                "label": "Rooms",
+                "link": {"type": "has_many", "to": "event", "mode": "compose", "foreign_key": "event_id", "rows": "sent"},
+                "fields": [
+                    {"field": "name"},
+                    {"field": "sort"}
+                ],
+                "meta_fields": []
+            },
+            {
+                "alias": "sessions",
+                "entity": "event_agenda_sessions",
+                "label": "Sessions",
+                "link": {"type": "has_many", "to": "event", "mode": "compose", "foreign_key": "event_id", "rows": "sent"},
+                "fields": [
+                    {"field": "day_id"},
+                    {"field": "room_id"},
+                    {"field": "title"},
+                    {"field": "speakers"},
+                    {"field": "starts_at"},
+                    {"field": "ends_at"},
+                    {"field": "is_fixed"},
+                    {"field": "status"}
+                ],
+                "meta_fields": [
+                    {"meta_key": "planned_starts_at"},
+                    {"meta_key": "planned_ends_at"},
+                    {"meta_key": "started_at"},
+                    {"meta_key": "ended_at"}
+                ]
+            }
+        ]
+    }
+}

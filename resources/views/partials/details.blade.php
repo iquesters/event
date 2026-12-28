@@ -50,7 +50,7 @@
             @endif
         </dl>
 
-        @if ($event->description)
+        @if ($event->description && ($withDescription ?? true))
             <div class="small" style="white-space: pre-line;">{{ $event->description }}</div>
         @endif
     </div>

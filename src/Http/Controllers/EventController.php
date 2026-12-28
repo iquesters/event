@@ -100,7 +100,7 @@ class EventController extends Controller
             'registration' => $registration,
             // The free registration form (the event's own when it asks which days people come).
             'registrationFormId' => $event->is_paid ? null : EventForms::registrationFormFor($event),
-            // Schedule: the days and sessions, the seats they reserved, and changing their days.
+            // Agenda: the days and sessions, the seats they reserved, and changing their days.
             'schedule' => $schedule->payload($event, $active),
             'mySchedule' => $active ? $schedule->mySchedule($active) : [],
             'myDaysFormId' => $active && ! $event->isPast() ? EventForms::myDaysFormFor($event) : null,

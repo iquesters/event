@@ -27,6 +27,7 @@ final class EventFeatures
 {
     public const CORE = 'core';
 
+    /** People read "Agenda"; the key, tables and API keep the name "schedule". */
     public const SCHEDULE = 'schedule';
 
     public const VENUE = 'venue';
@@ -47,7 +48,7 @@ final class EventFeatures
 
     /** key => [label, what it holds, built yet] */
     public const PACKS = [
-        self::SCHEDULE => ['Schedule', 'Several days, rooms and sessions with speakers; seats reserved at limited sessions; My schedule; check-in per day', true],
+        self::SCHEDULE => ['Agenda', 'Several days, rooms and sessions with speakers; seats reserved at limited sessions; My agenda; check-in per day', true],
         self::VENUE => ['Venue and seating', 'Saved venues, gates, zones, numbered seats; people choose their seats', true],
         self::SPONSORS => ['Sponsors and stalls', 'Packages, applications and offers, sponsor display, free passes, stalls', false],
         self::ON_SITE => ['On-site tools', 'Phone scanner, goodies counter, event team roles, badge printing', false],

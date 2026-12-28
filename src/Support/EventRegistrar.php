@@ -6,10 +6,11 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventAgendaSessionReservation;
 use Iquesters\Event\Models\EventRegistration;
-use Iquesters\Event\Models\EventSessionReservation;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
+use Iquesters\Foundation\Support\Hook;
 use Iquesters\Foundation\System\Traits\Loggable;
 
 /**
@@ -95,14 +96,13 @@ class EventRegistrar
         $ids = $cancelled->pluck('id')->all();
         EventSeating::releaseAll($ids);
         // Schedule: the seats they reserved at sessions.
-        EventSessionReservation::query()->whereIn('registration_id', $ids)->delete();
+        EventAgendaSessionReservation::query()->whereIn('registration_id', $ids)->delete();
         $registrations->update(['status' => EventRegistration::STATUS_CANCELLED]);
         $by = (int) $user->getAuthIdentifier();
         foreach ($cancelled as $registration) {
             EventActivity::cancelled($registration, $event, EventActivity::BY_PERSON, $by);
             static::logInfo('Registration cancelled', ['event' => $event->uid, 'registration' => $registration->uid, 'by' => $by]);
-            // Their email (where the app turns it on).
-            EventNotifications::cancelled($registration->setRelation('event', $event));
+            Hook::fire('event.registration.cancelled', $registration->setRelation('event', $event), ['by' => 'person']);
         }
     }
 

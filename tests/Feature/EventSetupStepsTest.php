@@ -29,6 +29,11 @@ class EventSetupStepsTest extends TestCase
             $this->assertLessThan(array_search('venue', $ids, true), array_search('venue_id', $ids, true));
             $this->assertSame(['field' => 'location_type', 'equals' => ['in_person', 'hybrid']], collect($schema['fields'])->firstWhere('id', 'venue_id')['showWhen']);
         }
+        // The Agenda step comes with its pack, only when that is ticked.
+        if (in_array(EventFeatures::SCHEDULE, EventFeatures::available(), true)) {
+            $packs[] = 'agenda';
+            $this->assertContains(['field' => 'features', 'equals' => EventFeatures::SCHEDULE], collect($sections)->firstWhere('step', 'agenda')['showWhen']);
+        }
         $this->assertSame(['basics', 'when', 'look', ...$packs, 'registration', 'tickets', 'feedback', 'publish'], $steps);
 
         // The steps people may pass by say so.
@@ -48,7 +53,7 @@ class EventSetupStepsTest extends TestCase
 
     public function test_packs_not_built_yet_cannot_be_switched_on(): void
     {
-        // Built so far: Schedule, Venue and seating, Screens. The rest say "coming soon".
+        // Built so far: Agenda, Venue and seating, Screens. The rest say "coming soon".
         $this->assertSame([EventFeatures::SCHEDULE, EventFeatures::VENUE, EventFeatures::SCREENS], EventFeatures::available());
         foreach (EventFeatures::options() as $option) {
             $built = in_array($option['value'], EventFeatures::available(), true);

@@ -81,12 +81,14 @@ When an event has seating, `GET /public/events/{uid}` says `seating: true` and g
 - `quote` and `register` take `seats: [keys]`, one for each person coming in person, in order (the registrant, then the guests); each person's ticket comes from their seat: the ticket for its zone, else for its category. Without `seats`, the best seats left for each person's ticket are given. A seat taken meanwhile is refused with a message.
 - `GET /me/registrations/{uid}`: each person has `seat` ("Stalls A12") and `gate`.
 
-## Days and sessions (Schedule)
+## Agenda (days and sessions)
 
-When an event has the Schedule pack, `GET /public/events/{uid}` gives `schedule` (null otherwise):
+When an event has the *Agenda* feature (`schedule` in the API and the database), `GET /public/events/{uid}` gives `schedule` (null otherwise):
 
 - `days`: each with `uid`, `label`, `date`, `starts_at`, `ends_at` (UTC, ISO 8601), `coming` (signed in: whether the viewer comes that day) and `sessions`.
-- A session: `uid`, `title`, `description`, `speakers` (a list), `starts_at`, `ends_at`, `room` (`name`, `note`), `limited`, `capacity`, `seats_left`, `full`, `over`, `reserved` (seats the viewer holds), `max_seats` (how many they may reserve: them and their guests), `has_online`, and `online_url` only for confirmed pass holders.
+- A session: `uid`, `title`, `description`, `speakers` (a list), `starts_at`, `ends_at`, `room` (`name`, `note`), `limited`, `capacity`, `seats_left`, `full`, `status`, `over`, `planned_starts_at`, `planned_ends_at`, `reserved` (seats the viewer holds), `max_seats` (how many they may reserve: them and their guests), `has_online`, and `online_url` only for confirmed pass holders, not for a cancelled session.
+- `status` is what the session is right now: `planned`, `live`, `ended` or `cancelled`. Where nobody runs the agenda it goes by the clock; where an organiser does (*Run the agenda*), by what was pressed. `over` is true for `ended` and `cancelled`, for app versions that don't know `status`.
+- `starts_at` and `ends_at` are always the time expected now. `planned_starts_at` and `planned_ends_at` have the time from before it was changed on the day; null: that one didn't change.
 - `ask_days`, `may_change_days`, `may_reserve` say what the viewer can do.
 
 Signed in (`/me/events/{uid}/…`), each answering `{ schedule, my_schedule }`:
@@ -96,6 +98,43 @@ Signed in (`/me/events/{uid}/…`), each answering `{ schedule, my_schedule }`:
 - `PUT days` `{ days: [day uids] }`: change the days they come (when the event asks); a full day comes back under `days`.
 
 When the event asks, the registration form has a `days` checkbox field (`options`: one per day, `value` = the day's uid, `disabled` when full, `hint` with the places left); `register` takes `days: [uids]`. `GET /me/registrations/{uid}` adds `days` (the labels chosen, `[]` = every day) and `my_schedule` (the sessions reserved, each with its `day`).
+
+### Running the agenda (the organisers' page)
+
+Each press on *Run the agenda* is saved through foundation's business entity API, by the rules of `AgendaRun`: only who manages the event, else 404.
+
+`PUT /api/foundation/v1/business-entity/update/event-agenda/{event uid}`
+
+| `action` | Also sends |
+|---|---|
+| `start`, `cancel` | `session` (its uid) |
+| `end`, `start_next` | `session` (the one that is on), `later`: `move` brings the later ones forward when it ended early |
+| `time` | `session`, `minutes` (-15 to 15), `later`: `move` or `keep` the later ones, when it runs into the next one or when less time lets them start earlier. More time for one already past its end counts from now |
+| `reschedule` | `session`, `starts_at`, `ends_at` (as typed, in the organiser's zone), `room` (its uid, empty: none). A cancelled session is put back |
+| `undo` | `uid` of the press |
+
+- `token` is the room's code from the last answer. `start`, `end`, `start_next` and `time` need it; `reschedule` and `cancel` are checked only when they send one.
+- The answer, and that of the page's own data, is the agenda now (`AgendaBoard::run()`): `now`, `day`, `days`, `rooms` (each with `token`, `undo` and its `sessions` with `state` and `buttons`) and `warnings`.
+- **409** with `response_schema.errors.code`:
+  - `changed`: someone changed that room meanwhile; `agenda` is the agenda now.
+  - `choose`: `move` and `keep` show what each would do; `minutes` when a session ended early. Send it again with `later`.
+  - `wait`: the press to undo is still being written. Ask again after a second.
+
+### Days and sessions (the organisers' page)
+
+Its forms save through foundation too, with the module's own rules: only who manages the event, with *Agenda* on, else 404. Anything not listed stays closed.
+
+| Under `/api/foundation/v1` | Saves | Rules |
+|---|---|---|
+| `PUT entity/update/events/{event uid}` | `ask_days` | `AgendaLinkRules` |
+| `PUT entity/update/event_days/{uid}` | `label`, `starts_at`, `ends_at`, `capacity` | `AgendaDayRules` |
+| `POST entity/store/event_rooms?event={event uid}`, `PUT entity/update/event_rooms/{uid}` | `name`, `capacity`, `note` | `AgendaRoomRules` |
+| `DELETE entity/delete/event_rooms/{uid}` | Its sessions stay, without a room | `AgendaRoomRules` |
+| `POST entity/store/event_agenda_sessions?event={event uid}` | A new session | `AgendaSessionAddRules` |
+| `PUT business-entity/update/event-agenda-session/{uid}` | A session as its form has it, with the `agenda_token` it was opened with: 422 when the agenda changed since | `AgendaSessionRules` |
+| `DELETE business-entity/delete/event-agenda-session/{uid}` | **409** with the reason when it was started or has reserved seats | `AgendaSessionRules` |
+
+What the session's form opens with comes from the page: `GET /events/manage/sessions/{uid}`.
 
 ## Registering from the app (sign-in needed)
 

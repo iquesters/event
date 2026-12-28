@@ -3,6 +3,7 @@
 namespace Iquesters\Event\Tests\Feature;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Iquesters\Event\Tests\TestCase;
 use Iquesters\Foundation\Testing\StopsMigrations;
 
@@ -57,6 +58,18 @@ class StoppedMigrationsTest extends TestCase
         $venue = $this->oldRow('event_venues', ['plans' => json_encode(['Concert' => ['stage' => ['x' => 10, 'y' => 2]]])]);
         $this->stopAndRunAgain($stages, '/drop.*`plans`/');
         $this->assertSame(['Concert'], DB::table('event_venue_stages')->where('venue_id', $venue)->pluck('arrangement')->all());
+    }
+
+    public function test_running_the_agenda(): void
+    {
+        $agenda = $this->migration('2026_12_28_000002_add_agenda_to_event_agenda_sessions');
+        // Stopped between a column and its key.
+        foreach (['/add constraint `event_agenda_sessions_status_foreign`/', '/add unique `events_agenda_key_unique`/'] as $at) {
+            $agenda->down();
+            $this->stopAndRunAgain($agenda, $at);
+            $this->assertContains(['status'], array_column(Schema::getForeignKeys('event_agenda_sessions'), 'columns'));
+            $this->assertTrue(Schema::hasIndex('events', ['agenda_key'], 'unique'));
+        }
     }
 
     private function migration(string $name): object

@@ -102,7 +102,7 @@ class EventForms
         self::upsert(self::VENUE, 'Venue', self::venue());
         self::upsert(self::SCREEN, 'Event screen', EventScreens::form());
         self::upsert(self::WALL_POST, 'Feedback on the wall', EventScreens::postForm());
-        // Schedule: the organisers' Days and sessions page, and the attendees' seat buttons.
+        // Agenda: the organisers' Days and sessions and Run the agenda pages, and the attendees' seat buttons.
         foreach (ScheduleForms::all() as $slug => [$name, $schema]) {
             self::upsert($slug, $name, $schema);
         }
@@ -181,7 +181,7 @@ class EventForms
 
         // Event setup in steps, one node each down the left (create and edit; a record in
         // view mode reads as one page): Basics · When and where · Page look · Features (only
-        // once a pack is built, EventFeatures) · Seating (with Venue and seating ticked) ·
+        // once a pack is built, EventFeatures) · Agenda (with Agenda ticked) · Seating (with Venue and seating ticked) ·
         // Registration · Tickets · Feedback · Review and publish. The optional ones say so,
         // and editing, any node opens its part (Save is on every step).
         return [
@@ -229,6 +229,7 @@ class EventForms
                 ['id' => 'remove_cover', 'showWhen' => ['field' => 'has_cover', 'equals' => true], 'label' => 'Remove the current cover image', 'type' => 'checkbox'],
                 ['id' => 'theme', 'label' => 'Colour', 'type' => 'color', 'default' => Event::DEFAULT_COLOR, 'swatches' => self::THEME_SWATCHES, 'helperText' => 'Pick one, or any colour with the picker: the page, its cover and buttons use it.'],
                 ...self::featuresStep(),
+                ...self::agendaStep(),
                 ['id' => 'registration', 'type' => 'section', 'label' => 'Registration', 'description' => 'Who can come, and from when until when.', 'step' => 'registration'],
                 ['id' => 'registration_open', 'label' => 'Registration open', 'type' => 'checkbox', 'default' => true, 'helperText' => 'Untick to stop new registrations.'],
                 ['id' => 'limit_places', 'showWhen' => BookingLink::HERE, 'label' => 'Limit the number of places', 'type' => 'checkbox'],
@@ -296,6 +297,46 @@ class EventForms
         return [
             ['id' => 'features_section', 'showWhen' => BookingLink::HERE, 'type' => 'section', 'label' => 'Choose features', 'description' => 'Switch on what this event needs. Always included: tickets and early bird, registration, the pay page, passes with QR, check-in, emails, feedback and the event page.', 'step' => 'features', 'stepLabel' => 'Features', 'optional' => true],
             ['id' => 'features', 'showWhen' => BookingLink::HERE, 'label' => 'Feature packs', 'type' => 'checkbox', 'options' => EventFeatures::options(), 'helperText' => 'Packs marked "coming soon" are on their way. A saved venue chosen in When and where turns on Venue and seating.'],
+        ];
+    }
+
+    /**
+     * Agenda (with Agenda ticked): its items, saved as the event's sessions (EventSchedule::saveAgenda).
+     * What else a session has (description, seats, online link) is on its own form in Days and sessions.
+     */
+    private static function agendaStep(): array
+    {
+        if (! in_array(EventFeatures::SCHEDULE, EventFeatures::available(), true)) {
+            return [];
+        }
+        $on = [['field' => 'features', 'equals' => EventFeatures::SCHEDULE], BookingLink::HERE];
+        $items = [
+            'id' => 'agenda',
+            'showWhen' => $on,
+            'type' => 'repeater',
+            'rowLabel' => 'Item',
+            'addLabel' => 'Add agenda item',
+            'fields' => [
+                ['id' => 'uid', 'type' => 'hidden'],
+                ['id' => 'title', 'label' => 'Title', 'type' => 'text', 'required' => true, 'maxLength' => 255],
+                ['id' => 'starts_at', 'label' => 'Starts', 'type' => 'datetime-local', 'required' => true],
+                // A saved item that never had an end may stay without (EventSchedule::agendaProblems()).
+                ['id' => 'ends_at', 'label' => 'Ends', 'type' => 'datetime-local', 'requiredWhen' => ['field' => 'uid', 'equals' => '']],
+                ['id' => 'room', 'label' => 'Room', 'type' => 'text', 'maxLength' => 80, 'placeholder' => 'e.g. Main hall'],
+                ['id' => 'speakers', 'label' => 'Speakers', 'type' => 'text', 'maxLength' => 2000, 'placeholder' => 'Names, with a comma between them'],
+                ['id' => 'is_fixed', 'label' => 'Fixed time', 'type' => 'checkbox', 'helperText' => ScheduleForms::FIXED_HELP],
+            ],
+        ];
+        // The edit panel is half the window: two in a row there, so that the times can be read.
+        $sizes = ['title' => 12, 'starts_at' => 6, 'ends_at' => 6, 'room' => 6, 'speakers' => 6];
+        $inPanel = array_map(fn (array $field) => $field + (isset($sizes[$field['id']]) ? ['size' => $sizes[$field['id']]] : []), $items['fields']);
+
+        return [
+            ['id' => 'agenda_section', 'type' => 'section', 'label' => 'Agenda', 'step' => 'agenda', 'optional' => true, 'showWhen' => $on],
+            // The agenda as it was when the form was opened: changed meanwhile, the save is refused.
+            ['id' => 'agenda_token', 'type' => 'hidden'],
+            ['showIn' => ['create', 'view']] + $items,
+            ['showIn' => ['edit'], 'fields' => $inPanel] + $items,
         ];
     }
 

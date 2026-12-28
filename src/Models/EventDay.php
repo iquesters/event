@@ -29,9 +29,9 @@ class EventDay extends Model
         return $this->belongsTo(Event::class);
     }
 
-    public function sessions(): HasMany
+    public function agendaSessions(): HasMany
     {
-        return $this->hasMany(EventSession::class, 'day_id');
+        return $this->hasMany(EventAgendaSession::class, 'day_id');
     }
 
     public function checkIns(): HasMany

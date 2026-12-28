@@ -14,6 +14,7 @@ use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
 use Iquesters\Foundation\Rules\MobileNumber;
+use Iquesters\Foundation\Support\Hook;
 use Iquesters\Foundation\Support\Phone;
 use Iquesters\Foundation\System\Traits\Loggable;
 
@@ -388,9 +389,9 @@ class EventRegistrationEditor
         static::logInfo('Registration details corrected', ['event' => $event->uid, 'registration' => $registration->uid, 'fields' => $fields, 'admin' => $admin, 'by' => $byId]);
 
         $fresh = $registration->fresh();
-        // More of them joining online while confirmed: the link by email.
+        // More of them joining online while confirmed: the link.
         if ($fresh->status === EventRegistration::STATUS_REGISTERED && $fresh->setRelation('event', $event)->onlineCount() > $onlineBefore) {
-            EventNotifications::joinOnline($fresh);
+            Hook::fire('event.registration.online', $fresh);
         }
 
         return $fresh;

@@ -5,24 +5,17 @@ namespace Iquesters\Event\Tests\Feature;
 use Iquesters\Event\Enums\Module;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Tests\Fakes\FakeNotifications;
 use Iquesters\Event\Tests\TestCase;
 use Iquesters\Foundation\Support\ConfProvider;
-use Iquesters\Notifications\Notifications;
-use Iquesters\Notifications\Support\NotificationTypes;
+use Iquesters\Foundation\Support\Messages;
 use Iquesters\Organisation\Models\Organisation;
-use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * The emails of a booking: the please-pay email says until when the places are held (where
  * there's a time to book), "Time's up" when not paid in time, and "cancelled" when someone
- * cancels their own registration (only where the app turns it on: setting email_on_cancel).
- *
- * Each test in its own process: the stand-in notifications module (tests/Fakes) must not stay
- * loaded for the other tests, which run without one.
+ * cancels their own registration.
  */
-#[RunTestsInSeparateProcesses]
-#[PreserveGlobalState(false)]
 class EventEmailsTest extends TestCase
 {
     private Organisation $club;
@@ -31,9 +24,8 @@ class EventEmailsTest extends TestCase
 
     protected function setUp(): void
     {
-        require_once __DIR__.'/../Fakes/FakeNotifications.php';
         parent::setUp();
-        Notifications::$sent = [];
+        FakeNotifications::listen();
         $this->club = $this->makeOrganisation('Alpha Club');
         $this->admin = $this->memberOf($this->club, 'admin');
     }
@@ -65,12 +57,12 @@ class EventEmailsTest extends TestCase
     /** @return string[] the types sent so far */
     private function sent(): array
     {
-        return array_column(Notifications::$sent, 'type');
+        return array_column(FakeNotifications::$sent, 'type');
     }
 
     private function last(string $type): array
     {
-        return collect(Notifications::$sent)->where('type', $type)->last() ?? [];
+        return collect(FakeNotifications::$sent)->where('type', $type)->last() ?? [];
     }
 
     private function bookingMinutes(int $minutes): void
@@ -80,12 +72,12 @@ class EventEmailsTest extends TestCase
 
     public function test_the_new_emails_are_offered_to_the_organisers(): void
     {
-        $types = NotificationTypes::$types;
-        $this->assertArrayHasKey('event.registration.expired', $types);
-        $this->assertArrayHasKey('event.registration.cancelled', $types);
-        $this->assertStringContainsString("Time's up!", $types['event.registration.expired']['defaults']['email']['body']);
-        $this->assertStringContainsString('{{deadline}}', $types['event.registration.received']['defaults']['email']['body']);
-        $this->assertStringContainsString('{{deadline}}', $types['event.registration.updated']['defaults']['email']['body']);
+        $messages = Messages::all();
+        $this->assertArrayHasKey('event.registration.expired', $messages);
+        $this->assertArrayHasKey('event.registration.cancelled', $messages);
+        $this->assertStringContainsString("Time's up!", $messages['event.registration.expired']['email']['body']);
+        $this->assertStringContainsString('{{deadline}}', $messages['event.registration.received']['email']['body']);
+        $this->assertStringContainsString('{{deadline}}', $messages['event.registration.updated']['email']['body']);
     }
 
     public function test_the_please_pay_email_says_until_when_the_places_are_held_only_where_there_is_a_time_to_book(): void
@@ -120,17 +112,10 @@ class EventEmailsTest extends TestCase
         $this->assertNotContains('event.registration.cancelled', $this->sent());
     }
 
-    public function test_cancelling_your_own_registration_emails_you_only_where_the_app_turns_it_on(): void
+    public function test_cancelling_your_own_registration_emails_you(): void
     {
-        // Off (the default): nothing, as before.
+        // Paid (not yet paid) and free registrations.
         $event = $this->talk();
-        $rahul = $this->makeUser();
-        $this->register($rahul, $event);
-        $this->cancel($rahul, $event)->assertOk();
-        $this->assertNotContains('event.registration.cancelled', $this->sent());
-
-        // On: paid (not yet paid) and free registrations.
-        ConfProvider::from(Module::EVENT)->update(['email_on_cancel' => true]);
         $asha = $this->makeUser();
         $this->register($asha, $event);
         $this->cancel($asha, $event)->assertOk();
@@ -146,7 +131,7 @@ class EventEmailsTest extends TestCase
         $this->assertSame(['Free walk', '2 people', $bina->email], [$email['variables']['event'], $email['variables']['people'], $email['recipient']['email']]);
 
         // An admin cancelling isn't "as you asked".
-        Notifications::$sent = [];
+        FakeNotifications::$sent = [];
         $this->register($this->makeUser(), $event);
         $registration = EventRegistration::query()->where('status', EventRegistration::STATUS_AWAITING_PAYMENT)->sole();
         $this->actingAs($this->admin)->postJson('/events/manage/registrations/'.$registration->uid.'/cancel', ['reason' => 'Duplicate'])->assertOk();

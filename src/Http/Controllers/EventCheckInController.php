@@ -9,9 +9,9 @@ use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventAgendaSession;
 use Iquesters\Event\Models\EventDay;
 use Iquesters\Event\Models\EventRegistration;
-use Iquesters\Event\Models\EventSession;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Support\EventAccess;
@@ -68,7 +68,7 @@ class EventCheckInController extends Controller
         }
         $schedule = app(EventSchedule::class);
 
-        if ($place instanceof EventSession) {
+        if ($place instanceof EventAgendaSession) {
             $result = $schedule->checkInSession($registration, $place);
             if ($result === 'checked_in') {
                 $this->recorded('checked_in', $request, $event, $registration, $place);
@@ -109,7 +109,7 @@ class EventCheckInController extends Controller
         // Whether there was a check-in to undo (else nothing happened: no entry).
         $was = $registration->checked_in_at !== null;
         $undone = match (true) {
-            $place instanceof EventSession => $schedule->undoSession($registration, $place),
+            $place instanceof EventAgendaSession => $schedule->undoSession($registration, $place),
             $place instanceof EventDay => $schedule->undoDay($registration, $place),
             default => $registration->forceFill(['checked_in_at' => null])->save() && $was,
         };
@@ -121,10 +121,10 @@ class EventCheckInController extends Controller
     }
 
     /** One entry in the activity log and one line in the log, for each check-in or undo. */
-    private function recorded(string $what, Request $request, Event $event, EventRegistration $registration, EventDay|EventSession|null $place = null): void
+    private function recorded(string $what, Request $request, Event $event, EventRegistration $registration, EventDay|EventAgendaSession|null $place = null): void
     {
         $at = match (true) {
-            $place instanceof EventSession => ['session' => $place->uid],
+            $place instanceof EventAgendaSession => ['session' => $place->uid],
             $place instanceof EventDay => ['day' => $place->uid],
             default => [],
         };
@@ -137,7 +137,7 @@ class EventCheckInController extends Controller
      * False: a place this door was set to that is gone now (deleted, its limit removed):
      * never quietly a whole-event check-in.
      */
-    private function place(Event $event, string $at): EventDay|EventSession|null|false
+    private function place(Event $event, string $at): EventDay|EventAgendaSession|null|false
     {
         $schedule = app(EventSchedule::class);
         if ($at === '' || ! $schedule->isOn($event)) {
@@ -148,10 +148,10 @@ class EventCheckInController extends Controller
     }
 
     /** When the registration was checked in at the place. */
-    private function checkedInAt(EventRegistration $registration, EventDay|EventSession|null $place): mixed
+    private function checkedInAt(EventRegistration $registration, EventDay|EventAgendaSession|null $place): mixed
     {
         return match (true) {
-            $place instanceof EventSession => $place->reservations()->where('registration_id', $registration->id)->value('checked_in_at'),
+            $place instanceof EventAgendaSession => $place->reservations()->where('registration_id', $registration->id)->value('checked_in_at'),
             $place instanceof EventDay => app(EventSchedule::class)->checkedInOn($registration, $place),
             default => $registration->checked_in_at,
         };
@@ -174,10 +174,10 @@ class EventCheckInController extends Controller
         return (int) $registration->event_id === (int) $event->id ? $registration->setRelation('event', $event) : 'other_event';
     }
 
-    private function answer(Event $event, string $result, ?EventRegistration $registration, int $status = 200, EventDay|EventSession|null $place = null): JsonResponse
+    private function answer(Event $event, string $result, ?EventRegistration $registration, int $status = 200, EventDay|EventAgendaSession|null $place = null): JsonResponse
     {
         $where = match (true) {
-            $place instanceof EventSession => ' at '.$place->title,
+            $place instanceof EventAgendaSession => ' at '.$place->title,
             $place instanceof EventDay => ' on '.$place->label,
             default => '',
         };
@@ -186,7 +186,7 @@ class EventCheckInController extends Controller
             'checked_in' => 'Checked in'.$where.': '.$registration?->displayName().'.',
             'already' => 'Already checked in'.$where.' at '.LocalTime::at($at ? Carbon::parse($at) : null)?->format(LocalTime::clock() === '24' ? 'H:i' : 'g:i A').'.',
             'undone' => 'Check-in'.$where.' undone for '.$registration?->displayName().'.',
-            'no_seat' => $registration?->displayName().' has no seat at '.($place instanceof EventSession ? $place->title : 'this session').'.',
+            'no_seat' => $registration?->displayName().' has no seat at '.($place instanceof EventAgendaSession ? $place->title : 'this session').'.',
             'not_confirmed' => match ($registration?->status) {
                 EventRegistration::STATUS_AWAITING_PAYMENT => 'Not paid yet: '.$registration->displayName().' still has to pay.',
                 EventRegistration::STATUS_UNDER_REVIEW => 'Payment still being checked for '.$registration->displayName().'.',
@@ -218,7 +218,7 @@ class EventCheckInController extends Controller
         ], $status);
     }
 
-    private function note(EventRegistration $registration, string $result, EventDay|EventSession|null $place): ?string
+    private function note(EventRegistration $registration, string $result, EventDay|EventAgendaSession|null $place): ?string
     {
         if (! in_array($result, ['checked_in', 'already'], true)) {
             return null;
@@ -228,7 +228,7 @@ class EventCheckInController extends Controller
 
             return 'They did not choose '.$place->label.($chosen ? ' (they chose '.implode(', ', $chosen).')' : '').'.';
         }
-        if ($place instanceof EventSession) {
+        if ($place instanceof EventAgendaSession) {
             $seats = (int) $place->reservations()->where('registration_id', $registration->id)->value('seats');
 
             return $seats > 1 ? $seats.' seats at this session.' : null;
@@ -238,9 +238,9 @@ class EventCheckInController extends Controller
     }
 
     /** @return array{checked_in: int, expected: int} people, guests included, of confirmed registrations (at the place, if one) */
-    private function counts(Event $event, EventDay|EventSession|null $place = null): array
+    private function counts(Event $event, EventDay|EventAgendaSession|null $place = null): array
     {
-        if ($place instanceof EventSession) {
+        if ($place instanceof EventAgendaSession) {
             return app(EventSchedule::class)->doorCountsForSession($place);
         }
         if ($place instanceof EventDay) {

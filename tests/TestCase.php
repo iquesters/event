@@ -31,6 +31,12 @@ abstract class TestCase extends Orchestra
 {
     use RefreshDatabase;
 
+    /** Foundation's API: the forms of the agenda save there (entity API, business entities). */
+    protected const FOUNDATION = '/api/foundation/v1';
+
+    /** Migrating afresh: the old names of the agenda's tables too (AgendaSessionNamesTest). */
+    protected $dropViews = true;
+
     protected function setUp(): void
     {
         parent::setUp();

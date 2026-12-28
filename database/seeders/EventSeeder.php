@@ -4,11 +4,14 @@ namespace Iquesters\Event\Database\Seeders;
 
 use Illuminate\Support\Facades\DB;
 use Iquesters\Event\Http\Controllers\EventManageController;
+use Iquesters\Event\Models\EventAgendaChange;
+use Iquesters\Event\Models\EventAgendaSession;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventTables;
 use Iquesters\Foundation\Database\Seeders\BaseSeeder;
 use Iquesters\Foundation\Models\Module;
+use Iquesters\Foundation\Services\BusinessEntity\BusinessEntityService;
 use Iquesters\Foundation\Support\MasterList;
 use Spatie\Permission\Models\Role;
 
@@ -94,7 +97,9 @@ class EventSeeder extends BaseSeeder
      * module's own code: the generic entity API may only read them (platform admins).
      */
     protected array $entities = [
-        'events' => ['table_name' => 'events', 'fields' => [], 'parent' => ['organisations', 'organisation_id'], 'api_writes' => false],
+        'events' => ['table_name' => 'events', 'fields' => [], 'parent' => ['organisations', 'organisation_id'], 'api_writes' => false, 'meta_fields' => [
+            'reminded_at' => ['meta_key' => 'reminded_at', 'type' => 'datetime', 'label' => 'Reminder sent', 'required' => false, 'nullable' => true],
+        ]],
         'event_registrations' => ['table_name' => 'event_registrations', 'fields' => [], 'person' => 'user_id', 'personal' => ['name', 'email', 'phone', 'gender', 'note', 'cancel_reason'], 'parent' => ['events', 'event_id'], 'api_writes' => false],
         'event_registration_people' => ['table_name' => 'event_registration_people', 'fields' => [], 'personal' => ['name', 'email', 'phone', 'gender', 'age_group', 'relation'], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false],
         'event_registration_days' => ['table_name' => 'event_registration_days', 'fields' => [], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false],
@@ -106,8 +111,24 @@ class EventSeeder extends BaseSeeder
         'event_day_checkins' => ['table_name' => 'event_day_checkins', 'fields' => [], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false],
         'event_places' => ['table_name' => 'event_places', 'fields' => [], 'personal' => ['person'], 'parent' => ['events', 'event_id'], 'api_writes' => false],
         'event_rooms' => ['table_name' => 'event_rooms', 'fields' => [], 'parent' => ['events', 'event_id'], 'api_writes' => false],
-        'event_sessions' => ['table_name' => 'event_sessions', 'fields' => [], 'personal' => ['speakers'], 'parent' => ['events', 'event_id'], 'api_writes' => false],
-        'event_session_reservations' => ['table_name' => 'event_session_reservations', 'fields' => [], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false],
+        'event_agenda_sessions' => ['table_name' => 'event_agenda_sessions', 'fields' => [], 'personal' => ['title', 'speakers'], 'parent' => ['events', 'event_id'], 'api_writes' => false, 'lists' => ['status' => EventAgendaSession::STATUS_LIST], 'meta_fields' => [
+            'planned_starts_at' => ['meta_key' => 'planned_starts_at', 'type' => 'datetime', 'label' => 'Planned start', 'required' => false, 'nullable' => true],
+            'planned_ends_at' => ['meta_key' => 'planned_ends_at', 'type' => 'datetime', 'label' => 'Planned end', 'required' => false, 'nullable' => true],
+            'started_at' => ['meta_key' => 'started_at', 'type' => 'datetime', 'label' => 'Started', 'required' => false, 'nullable' => true],
+            'ended_at' => ['meta_key' => 'ended_at', 'type' => 'datetime', 'label' => 'Ended', 'required' => false, 'nullable' => true],
+        ]],
+        'event_agenda_changes' => ['table_name' => 'event_agenda_changes', 'fields' => [], 'parent' => ['event_days', 'day_id'], 'api_writes' => false, 'lists' => ['action' => EventAgendaChange::ACTION_LIST, 'status' => EventAgendaChange::STATUS_LIST], 'meta_fields' => [
+            'later' => ['meta_key' => 'later', 'type' => 'string', 'label' => 'The later sessions', 'required' => false, 'nullable' => true],
+        ]],
+        'event_agenda_change_sessions' => ['table_name' => 'event_agenda_change_sessions', 'fields' => [], 'parent' => ['event_agenda_changes', 'change_id'], 'api_writes' => false, 'lists' => ['before_status' => EventAgendaSession::STATUS_LIST, 'after_status' => EventAgendaSession::STATUS_LIST], 'meta_fields' => [
+            'before_room_id' => ['meta_key' => 'before_room_id', 'type' => 'integer', 'label' => 'Room before', 'required' => false, 'nullable' => true],
+            'after_room_id' => ['meta_key' => 'after_room_id', 'type' => 'integer', 'label' => 'Room after', 'required' => false, 'nullable' => true],
+            'before_planned_starts_at' => ['meta_key' => 'before_planned_starts_at', 'type' => 'datetime', 'label' => 'Planned start before', 'required' => false, 'nullable' => true],
+            'before_planned_ends_at' => ['meta_key' => 'before_planned_ends_at', 'type' => 'datetime', 'label' => 'Planned end before', 'required' => false, 'nullable' => true],
+            'before_started_at' => ['meta_key' => 'before_started_at', 'type' => 'datetime', 'label' => 'Started before', 'required' => false, 'nullable' => true],
+            'before_ended_at' => ['meta_key' => 'before_ended_at', 'type' => 'datetime', 'label' => 'Ended before', 'required' => false, 'nullable' => true],
+        ]],
+        'event_agenda_session_reservations' => ['table_name' => 'event_agenda_session_reservations', 'fields' => [], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false],
         'event_screen_slides' => ['table_name' => 'event_screen_slides', 'fields' => [], 'parent' => ['events', 'event_id'], 'api_writes' => false],
         'event_feedback_questions' => ['table_name' => 'event_feedback_questions', 'fields' => [], 'parent' => ['events', 'event_id'], 'api_writes' => false],
         'event_feedback_responses' => ['table_name' => 'event_feedback_responses', 'fields' => [], 'person' => 'user_id', 'parent' => ['events', 'event_id'], 'api_writes' => false],
@@ -135,6 +156,9 @@ class EventSeeder extends BaseSeeder
 
         // Master data: a guest's relation (what an admin changed stays).
         MasterList::seed(EventRegistration::RELATION_LIST, EventRegistration::MEAL_LIST);
+        // The agenda's statuses, and how it is saved.
+        MasterList::seed(EventAgendaSession::STATUS_LIST, EventAgendaChange::ACTION_LIST, EventAgendaChange::STATUS_LIST);
+        $this->syncBusinessEntities();
         // The module's form schemas (rebuilt on every seed).
         EventForms::syncAll();
         $this->updateManageTable();
@@ -147,6 +171,14 @@ class EventSeeder extends BaseSeeder
         EventTables::ensureDays();
         EventTables::ensureRooms();
         EventTables::ensureSessions();
+    }
+
+    /** The business entities the agenda is saved through (database/business-entities). */
+    private function syncBusinessEntities(): void
+    {
+        foreach (glob(__DIR__.'/../business-entities/*.json') as $file) {
+            app(BusinessEntityService::class)->upsertFromFile(json_decode((string) file_get_contents($file), true, 512, JSON_THROW_ON_ERROR));
+        }
     }
 
     /** The Manage events list of a database set up earlier: its record sections as they are now. */
