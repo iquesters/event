@@ -8,7 +8,11 @@
 <div class="d-grid gap-3" style="grid-template-columns: minmax(0, 1fr);">
     @if (session('success'))<div class="alert alert-success small mb-0">{{ session('success') }}</div>@endif
 
-    <a href="{{ route('events.manage.edit', $event->uid) }}" class="small text-decoration-none"><i class="fas fa-fw fa-arrow-left"></i> {{ $event->title }}</a>
+    @if ($manages)
+        <a href="{{ route('events.manage.edit', $event->uid) }}" class="small text-decoration-none"><i class="fas fa-fw fa-arrow-left"></i> {{ $event->title }}</a>
+    @else
+        <a href="{{ route('events.crew.show', $event->uid) }}" class="small text-decoration-none"><i class="fas fa-fw fa-arrow-left"></i> Crew</a>
+    @endif
 
     <div class="card border-0 shadow-sm">
         <div class="card-body">

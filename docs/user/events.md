@@ -24,7 +24,11 @@ Editing an event uses the same steps; every step is open, so click the one you w
 
 **Attendees** lists who registered, with their guests and notes. **Download CSV** gives the same list for Excel.
 
-**Check-in** (on the Attendees page) is for the entrance. Open it on a phone, press **Scan passes with the camera** and hold each pass's QR code in view; or type the code printed under the QR. Green means checked in, with the name and how many people the pass is for; scanning it again says when it was checked in. **Undo** puts back the last one. A pass that isn't paid yet, or is for another event, is turned away with the reason. The top shows how many people are in so far.
+**Check-in** (on the Attendees page) is for the entrance. Open it on a phone, press **Scan passes with the camera** and hold each pass's QR code in view; or type the 6-character code printed under the QR (small letters and spaces are fine). Green means checked in, with the name and how many people the pass is for; scanning it again says when it was checked in. **Undo** puts back the last one. A pass that isn't paid yet, or is for another event, is turned away with the reason. The top shows how many people are in so far.
+
+**Crew** (in the event's links) is for people who help at this event. Press **Add crew**, type their email or mobile number and name, and tick what they do: *See attendees*, *Check-in*, *Food*, *Run the agenda*, *Screen*. They get an invitation with a link; they sign in with that email or mobile and see a card for each of their duties. Someone who has no account gets one by signing in. For a mobile number the invitation goes by WhatsApp, only if your organisation has it on: otherwise send them **Their link** yourself. Open someone in the list to change their duties or remove them (**Delete**; their account stays). Crew see nothing else of your organisation, and no email, mobile or amount of an attendee. Their access ends 24 hours after the event.
+
+**Food**, on the crew's page, is for the counter. Scan a pass or type its code: you see the name and what is left, e.g. *Veg 2*. Hand out the food, change the numbers with − and + if someone comes later, and press **Food given**. **Undo** takes back the last one. A pass whose food was given is refused with the time. You can open it too: **Crew → Open**.
 
 You only see and edit the events of the organisations you manage. If you manage several, pick one in the header to see only its events.
 

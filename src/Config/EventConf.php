@@ -79,6 +79,12 @@ class EventConf extends BaseConf
     /** An agenda session nobody ended on the day counts as over this many hours after its expected end. */
     protected int $agenda_end_after_hours;
 
+    /** The most people in the crew of one event. */
+    protected int $crew_per_event_max;
+
+    /** How many hours after an event ends its crew can still open their pages. */
+    protected int $crew_access_hours_after;
+
     protected function prepareDefault(BaseConf $default_values)
     {
         $default_values->event_types = 'Meet-up,Reunion,Seminar,Workshop,Sports,Cultural,Fundraiser,Other';
@@ -97,6 +103,8 @@ class EventConf extends BaseConf
         $default_values->booking_views_per_hour = 60;
         $default_values->reminder_hours = 24;
         $default_values->agenda_end_after_hours = 3;
+        $default_values->crew_per_event_max = 20;
+        $default_values->crew_access_hours_after = 24;
     }
 
     protected function rules(): array
@@ -116,6 +124,8 @@ class EventConf extends BaseConf
             'booking_views_per_hour' => 'integer|min:1|max:100000',
             'reminder_hours' => 'integer|min:1|max:168',
             'agenda_end_after_hours' => 'integer|min:1|max:24',
+            'crew_per_event_max' => 'integer|min:1|max:1000',
+            'crew_access_hours_after' => 'integer|min:0|max:720',
         ];
     }
 

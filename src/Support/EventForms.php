@@ -66,6 +66,11 @@ class EventForms
     /** Admins: show or hide one feedback on the wall ({uid} = the feedback). */
     public const WALL_POST = 'event-wall-post';
 
+    /** Admins: add someone to an event's crew ({uid} = the event), and change what they do ({uid} = the crew member). */
+    public const CREW_ADD = 'event-crew-add';
+
+    public const CREW = 'event-crew-edit';
+
     /** The paid registration form of one event: event-paid-registration-{uid}. */
     public static function paidRegistrationSlug(Event $event): string
     {
@@ -102,6 +107,8 @@ class EventForms
         self::upsert(self::VENUE, 'Venue', self::venue());
         self::upsert(self::SCREEN, 'Event screen', EventScreens::form());
         self::upsert(self::WALL_POST, 'Feedback on the wall', EventScreens::postForm());
+        self::upsert(self::CREW_ADD, 'Add crew', self::crew(true));
+        self::upsert(self::CREW, 'Crew member', self::crew(false));
         // Agenda: the organisers' Days and sessions and Run the agenda pages, and the attendees' seat buttons.
         foreach (ScheduleForms::all() as $slug => [$name, $schema]) {
             self::upsert($slug, $name, $schema);
@@ -886,5 +893,29 @@ class EventForms
         $article = in_array(mb_substr($label, 0, 1), ['a', 'e', 'i', 'o', 'u'], true) ? 'an' : 'a';
 
         return "Click Yes if this guest is also {$article} {$label}.";
+    }
+
+    /** Crew ({uid} = the event, or the crew member): saved through the business entity event-crew (EventCrewRules). */
+    public static function crew(bool $new): array
+    {
+        return [
+            'submitButtonLabel' => $new ? 'Add' : 'Save',
+            ...($new
+                ? ['endpoint' => '/api/foundation/v1/business-entity/store/'.EventCrewRules::CREW.'?event={uid}', 'method' => 'POST', 'allowCancel' => false]
+                : ['entity' => 'business-entity/'.EventCrewRules::CREW]),
+            'modes' => $new
+                ? ['edit' => ['allowCancel' => false, 'allowDelete' => false]]
+                : ['edit' => ['method' => 'PUT'], 'view' => ['allowDelete' => true]],
+            'fields' => [
+                ...($new ? [
+                    ['id' => 'contact', 'label' => 'Email or mobile number', 'type' => 'text', 'required' => true, 'maxLength' => 255],
+                    ['id' => 'name', 'label' => 'Name', 'type' => 'text', 'required' => true, 'maxLength' => 120, 'helperText' => 'Someone who has an account keeps their own name.'],
+                ] : [
+                    ['id' => 'name', 'label' => 'Name', 'type' => 'text', 'readonly' => true],
+                    ['id' => 'address', 'label' => 'Email or mobile number', 'type' => 'text', 'readonly' => true],
+                ]),
+                ['id' => 'duties', 'label' => 'What can they do?', 'type' => 'checkbox', 'required' => true, 'optionsFrom' => ['url' => '/events/manage/crew/duties/{uid}']],
+            ],
+        ];
     }
 }

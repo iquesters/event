@@ -31,6 +31,7 @@ goes in a metas table (key and value).
 | Each person (registrant and guests) | `event_registration_people`: position, role, name, email, phone, gender, meal, how they attend, adult or child, relation, member, ticket, seat, gate… |
 | What another module adds to a person (e.g. community's school details) | `event_registration_person_metas`, keys with dots for nested values (`member_details.summary`) |
 | The days they come | `event_registration_days` (none: every day) |
+| Its 6-character code | `event_registrations.short_code`, unique within the event; `TicketCode` makes and finds it |
 | Changes after registering | `event_registration_edits`: who, when, by an admin or not, one change a line in `what_changed` |
 
 Read and write them through the registration, never the tables directly:
@@ -43,6 +44,19 @@ $registration->saveDays([3, 4]);
 $registration->recordEdit(['Guest 1 meal: Veg → Non-veg'], $userId, $name, admin: true);
 $registration->edits;                 // newest last; ->lines() gives the changes
 ```
+
+## Crew and food
+
+| What | Where |
+| --- | --- |
+| Someone in an event's crew | `event_crew_members`: the event and their account, no name or address of its own |
+| What they do there | `event_crew_duties`, one row for each duty |
+| A scan at the food counter, and what became of it | `event_meal_servings`: scanned, given (when, by whom) or undone |
+| What was handed out | `event_meal_serving_items`: the kind and how many |
+
+Each has its meta table (`…_metas`), empty for now. A removed crew member's row is really deleted, so they can be added again.
+Booked meals stay in `event_registration_meals`; `MealCounter` says what is left: booked less given, never more than the pass's
+meals in all, also when someone changed the kind after eating.
 
 ## Venues
 
@@ -90,7 +104,8 @@ counts are rows of `event_registration_meals` (`$registration->meals()`, `saveMe
 
 The agenda's statuses are master data too, and those columns hold the **id** of the row, not the word:
 `event_agenda_session_status` (planned, live, ended, cancelled), `event_agenda_action` and
-`event_agenda_change_status`. The models turn the id into the word and back (foundation `MasterStatus`); in a query
+`event_agenda_change_status`. So are the crew's: `event_crew_status` (only active), `event_crew_duty` and `event_meal_serving_status`
+(scanned, given, undone). The models turn the id into the word and back (foundation `MasterStatus`); in a query
 use `MasterList::id('event_agenda_session_status', 'live')`. The code works with the keys, so an admin can change only the names.
 
 ## Saving the agenda

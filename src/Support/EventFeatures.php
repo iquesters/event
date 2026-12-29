@@ -51,7 +51,7 @@ final class EventFeatures
         self::SCHEDULE => ['Agenda', 'Several days, rooms and sessions with speakers; seats reserved at limited sessions; My agenda; check-in per day', true],
         self::VENUE => ['Venue and seating', 'Saved venues, gates, zones, numbered seats; people choose their seats', true],
         self::SPONSORS => ['Sponsors and stalls', 'Packages, applications and offers, sponsor display, free passes, stalls', false],
-        self::ON_SITE => ['On-site tools', 'Phone scanner, goodies counter, event team roles, badge printing', false],
+        self::ON_SITE => ['On-site tools', 'Phone scanner, goodies counter, badge printing', false],
         self::SCREENS => ['Screens', 'A screen for the hall: slides, the live feedback wall, the rating and a QR to give feedback', true],
         self::ENGAGEMENT => ['Engagement', 'Reminders and WhatsApp, announcements, certificates, gallery, reports', false],
         self::ONLINE => ['Online', 'Stream links per session, online-only tier, recordings', false],

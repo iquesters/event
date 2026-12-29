@@ -34,6 +34,11 @@ class EventTables
 
     public const SESSIONS = 'event-agenda-sessions';
 
+    /** An event's crew, for its admins; and the crew's own small attendee list. */
+    public const CREW = 'event-crew';
+
+    public const CREW_ATTENDEES = 'event-crew-attendees';
+
     public static function attendees(): array
     {
         return [
@@ -193,6 +198,61 @@ class EventTables
             ],
             'default_view_mode' => 'table',
         ];
+    }
+
+    /** An event's crew (a row opens the form event-crew-edit). */
+    public static function crew(): array
+    {
+        return [
+            'entity' => 'event_crew_members',
+            'history' => true,
+            // Replaced per event by the crew page.
+            'data_url' => '/events/manage/crew/data',
+            'dt-options' => [
+                'columns' => [
+                    ['data' => 'name', 'title' => 'Name', 'visible' => true, 'link' => true, 'form-schema-uid' => EventForms::CREW, 'orderable' => false],
+                    ['data' => 'duties_label', 'title' => 'Duties', 'visible' => true, 'orderable' => false],
+                    ['data' => 'address', 'title' => 'Email or mobile', 'visible' => true, 'orderable' => false],
+                    ['data' => 'signed_in_label', 'title' => 'Signed in', 'visible' => true, 'orderable' => false],
+                ],
+                'options' => ['pageLength' => 50, 'order' => [], 'responsive' => true],
+            ],
+            'default_view_mode' => 'table',
+        ];
+    }
+
+    /** The attendees as crew see them (CrewPageController::row()): nothing to contact anyone, no amounts. */
+    public static function crewAttendees(): array
+    {
+        return [
+            'entity' => 'event_registrations',
+            // Replaced per event by the crew's attendees page.
+            'data_url' => '/events/crew/attendees/data',
+            'dt-options' => [
+                'columns' => [
+                    ['data' => 'name', 'title' => 'Name', 'visible' => true, 'orderable' => false],
+                    ['data' => 'people_label', 'title' => 'People', 'visible' => true, 'orderable' => false],
+                    ['data' => 'status_label', 'title' => 'Status', 'visible' => true, 'orderable' => false],
+                    ['data' => 'checked_in_label', 'title' => 'Checked in', 'visible' => true, 'orderable' => false],
+                    ['data' => 'tickets_label', 'title' => 'Ticket', 'visible' => true, 'orderable' => false],
+                    ['data' => 'seats_label', 'title' => 'Seat', 'visible' => true, 'orderable' => false],
+                    ['data' => 'meals_label', 'title' => 'Meals', 'visible' => true, 'orderable' => false],
+                    ['data' => 'days_label', 'title' => 'Day', 'visible' => true, 'orderable' => false],
+                ],
+                'options' => ['pageLength' => 25, 'order' => [], 'responsive' => true],
+            ],
+            'default_view_mode' => 'table',
+        ];
+    }
+
+    public static function ensureCrew()
+    {
+        return self::ensure(self::CREW, 'Crew', 'Who helps at an event, and with what', self::crew());
+    }
+
+    public static function ensureCrewAttendees()
+    {
+        return self::ensure(self::CREW_ATTENDEES, 'Attendees (crew)', 'Who comes to the event, as its crew see it', self::crewAttendees());
     }
 
     public static function ensureDays()

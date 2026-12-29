@@ -12,6 +12,7 @@ use Iquesters\Event\Models\EventDay;
 use Iquesters\Event\Models\EventRoom;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Support\EventAccess;
+use Iquesters\Event\Support\EventCrew;
 use Iquesters\Event\Support\EventTables;
 use Iquesters\Event\Support\ScheduleForms;
 use Iquesters\Foundation\System\Http\ApiResponse;
@@ -76,12 +77,12 @@ class EventScheduleController extends Controller
         return ApiResponse::success($this->schedule->roomRow($this->event($request, $uid)->rooms()->where('uid', $room)->firstOrFail()));
     }
 
-    /** The session form's rooms. {uid}: the event (a new session), or a session. */
+    /** The session form's rooms, and those of Reschedule on Run the agenda. {uid}: the event, or a session. */
     public function roomOptions(Request $request, string $uid): JsonResponse
     {
         $event = Event::query()->where('uid', $uid)->first()
             ?? EventAgendaSession::query()->where('uid', $uid)->firstOrFail()->event;
-        $event = $this->managed($request, $event);
+        abort_unless($event && EventAccess::may($request->user(), $event, EventCrew::AGENDA) && $this->schedule->isOn($event), 404);
 
         return response()->json(['success' => true, 'data' => [
             ['value' => '', 'label' => 'No room'],

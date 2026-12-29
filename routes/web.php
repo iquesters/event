@@ -3,6 +3,7 @@
 use Illuminate\Support\Facades\Route;
 use Iquesters\Event\Http\Controllers\AgendaScreenController;
 use Iquesters\Event\Http\Controllers\BookingLinkController;
+use Iquesters\Event\Http\Controllers\CrewPageController;
 use Iquesters\Event\Http\Controllers\EventAgendaController;
 use Iquesters\Event\Http\Controllers\EventAgendaSessionController;
 use Iquesters\Event\Http\Controllers\EventController;
@@ -11,11 +12,14 @@ use Iquesters\Event\Http\Controllers\EventFeedbackManageController;
 use Iquesters\Event\Http\Controllers\EventManageController;
 use Iquesters\Event\Http\Controllers\EventCheckInController;
 use Iquesters\Event\Http\Controllers\EventCodeController;
+use Iquesters\Event\Http\Controllers\EventCrewController;
+use Iquesters\Event\Http\Controllers\EventFoodController;
 use Iquesters\Event\Http\Controllers\EventScheduleController;
 use Iquesters\Event\Http\Controllers\EventScreenController;
 use Iquesters\Event\Http\Controllers\EventVenueController;
 use Iquesters\Event\Http\Controllers\ExploreEventController;
 use Iquesters\Event\Http\Controllers\PublicEventController;
+use Iquesters\Foundation\Http\Middleware\EnsureHostAccess;
 use Iquesters\Foundation\Support\Uid;
 
 $ulid = Uid::PATTERN;
@@ -36,6 +40,37 @@ Route::middleware('web')->group(function () use ($ulid) {
     Route::get('agenda/{key}/data', [AgendaScreenController::class, 'data'])->where('key', '[A-Za-z0-9]{32}')->middleware('throttle:120,1,event-agenda-screen')->name('events.agenda.screen.data');
 
     Route::middleware('auth')->group(function () use ($ulid) {
+        // An event's admins and its crew with that duty (EventAccess::may(), in the controllers). Crew administer
+        // no organisation, so these are open to them also when this site is for hosts only.
+        Route::withoutMiddleware(EnsureHostAccess::class)->prefix('events/manage')->name('events.manage.')->group(function () use ($ulid) {
+            // Check-in at the entrance: the scanner page (phone camera, or the code typed in), check in, undo.
+            Route::get('/{uid}/check-in', [EventCheckInController::class, 'show'])->where('uid', $ulid)->name('check-in');
+            Route::post('/{uid}/check-in', [EventCheckInController::class, 'checkIn'])->where('uid', $ulid)->middleware('throttle:120,1,event-check-in')->name('check-in.store');
+            Route::post('/{uid}/check-in/undo', [EventCheckInController::class, 'undo'])->where('uid', $ulid)->name('check-in.undo');
+
+            // Run the agenda, on the day: the page and its data. Each press is saved through foundation's business entity API (event-agenda).
+            Route::get('/{uid}/agenda', [EventAgendaController::class, 'show'])->where('uid', $ulid)->name('agenda');
+            Route::get('/{uid}/agenda/data', [EventAgendaController::class, 'data'])->where('uid', $ulid)->middleware('throttle:120,1,event-agenda-data')->name('agenda.data');
+
+            // The rooms to choose from, in the session form and in Reschedule ({uid}: the event, or the session).
+            Route::get('/schedule/rooms/{uid}', [EventScheduleController::class, 'roomOptions'])->where('uid', $ulid)->name('schedule.room-options');
+
+            // Screens: the screen's settings, the feedback wall (generic table event-wall; form event-wall-post).
+            Route::get('/{uid}/screen', [EventScreenController::class, 'manage'])->where('uid', $ulid)->name('screen');
+            Route::put('/{uid}/screen', [EventScreenController::class, 'save'])->where('uid', $ulid)->name('screen.save');
+            Route::get('/{uid}/screen/wall', [EventScreenController::class, 'wall'])->where('uid', $ulid)->name('screen.wall');
+            Route::get('/{uid}/screen/wall/{post}', [EventScreenController::class, 'wallRecord'])->where(['uid' => $ulid, 'post' => $ulid])->name('screen.wall.record');
+            Route::put('/screen/posts/{uid}', [EventScreenController::class, 'savePost'])->where('uid', $ulid)->name('screen.post');
+        });
+        // The crew: their dashboard (the invitation's link), the small attendee list, the food counter. Scans and food are saved through foundation's API.
+        Route::withoutMiddleware(EnsureHostAccess::class)->prefix('events/crew')->name('events.crew.')->group(function () use ($ulid) {
+            Route::get('/{uid}', [CrewPageController::class, 'show'])->where('uid', $ulid)->name('show');
+            Route::get('/{uid}/attendees', [CrewPageController::class, 'attendees'])->where('uid', $ulid)->name('attendees');
+            Route::get('/{uid}/attendees/data', [CrewPageController::class, 'attendeesData'])->where('uid', $ulid)->name('attendees.data');
+            Route::get('/{uid}/food', [EventFoodController::class, 'show'])->where('uid', $ulid)->name('food');
+            Route::get('/{uid}/food/data', [EventFoodController::class, 'data'])->where('uid', $ulid)->middleware('throttle:120,1,event-crew-food')->name('food.data');
+        });
+
         // Super-admins and organisation admins; the controller limits them to their organisations.
         Route::middleware('ensure.event.manager')->prefix('events/manage')->name('events.manage.')->group(function () use ($ulid) {
             Route::get('/', [EventManageController::class, 'index'])->name('index');
@@ -58,10 +93,11 @@ Route::middleware('web')->group(function () use ($ulid) {
             Route::get('/{uid}/attendees/data/{registration}', [EventManageController::class, 'attendeeRecord'])->where(['uid' => $ulid, 'registration' => $ulid])->name('attendees.record');
             Route::get('/registrations/{uid}/summary', [EventManageController::class, 'registrationSummary'])->where('uid', $ulid)->name('registrations.summary');
             Route::get('/{uid}/attendees.csv', [EventManageController::class, 'export'])->where('uid', $ulid)->name('export');
-            // Check-in at the entrance: the scanner page (phone camera, or the code typed in), check in, undo.
-            Route::get('/{uid}/check-in', [EventCheckInController::class, 'show'])->where('uid', $ulid)->name('check-in');
-            Route::post('/{uid}/check-in', [EventCheckInController::class, 'checkIn'])->where('uid', $ulid)->middleware('throttle:120,1,event-check-in')->name('check-in.store');
-            Route::post('/{uid}/check-in/undo', [EventCheckInController::class, 'undo'])->where('uid', $ulid)->name('check-in.undo');
+            // Crew: who helps at the event (generic table event-crew; forms event-crew-add, event-crew-edit).
+            Route::get('/{uid}/crew', [EventCrewController::class, 'index'])->where('uid', $ulid)->name('crew');
+            Route::get('/{uid}/crew/data', [EventCrewController::class, 'data'])->where('uid', $ulid)->name('crew.data');
+            Route::get('/{uid}/crew/data/{crew}', [EventCrewController::class, 'record'])->where(['uid' => $ulid, 'crew' => $ulid])->name('crew.record');
+            Route::get('/crew/duties/{uid}', [EventCrewController::class, 'duties'])->where('uid', $ulid)->name('crew.duties');
             // Paid events: admins add attendees (crew, invited guests, desk payments) and cancel unpaid ones.
             Route::post('/{uid}/attendees', [EventManageController::class, 'addAttendee'])->where('uid', $ulid)->name('attendees.add');
             Route::get('/registrations/{uid}', [EventManageController::class, 'registration'])->where('uid', $ulid)->name('registrations.show');
@@ -103,10 +139,6 @@ Route::middleware('web')->group(function () use ($ulid) {
             Route::get('/options/arrangements', [EventVenueController::class, 'arrangementOptions'])->name('options.arrangements');
             Route::get('/{uid}/seats', [EventVenueController::class, 'seats'])->where('uid', $ulid)->name('seats');
 
-            // Run the agenda, on the day: the page and its data. Each press is saved through foundation's business entity API (event-agenda).
-            Route::get('/{uid}/agenda', [EventAgendaController::class, 'show'])->where('uid', $ulid)->name('agenda');
-            Route::get('/{uid}/agenda/data', [EventAgendaController::class, 'data'])->where('uid', $ulid)->middleware('throttle:120,1,event-agenda-data')->name('agenda.data');
-
             // Agenda: days, rooms and sessions (generic tables event-days, event-rooms, event-agenda-sessions; forms ScheduleForms).
             Route::controller(EventScheduleController::class)->group(function () use ($ulid) {
                 Route::get('/{uid}/schedule', 'index')->where('uid', $ulid)->name('schedule');
@@ -114,19 +146,10 @@ Route::middleware('web')->group(function () use ($ulid) {
                 Route::get('/{uid}/schedule/days/{day}', 'day')->where(['uid' => $ulid, 'day' => $ulid])->name('schedule.day');
                 Route::get('/{uid}/schedule/rooms', 'rooms')->where('uid', $ulid)->name('schedule.rooms');
                 Route::get('/{uid}/schedule/rooms/{room}', 'room')->where(['uid' => $ulid, 'room' => $ulid])->name('schedule.room');
-                // The session form's rooms ({uid}: the event, or the session).
-                Route::get('/schedule/rooms/{uid}', 'roomOptions')->where('uid', $ulid)->name('schedule.room-options');
                 Route::get('/{uid}/schedule/sessions', 'sessions')->where('uid', $ulid)->name('schedule.sessions');
                 Route::get('/{uid}/schedule/sessions/{session}', 'session')->where(['uid' => $ulid, 'session' => $ulid])->name('schedule.session');
                 Route::get('/sessions/{uid}', 'showSession')->where('uid', $ulid)->name('sessions.show');
             });
-
-            // Screens: the screen's settings, the feedback wall (generic table event-wall; form event-wall-post).
-            Route::get('/{uid}/screen', [EventScreenController::class, 'manage'])->where('uid', $ulid)->name('screen');
-            Route::put('/{uid}/screen', [EventScreenController::class, 'save'])->where('uid', $ulid)->name('screen.save');
-            Route::get('/{uid}/screen/wall', [EventScreenController::class, 'wall'])->where('uid', $ulid)->name('screen.wall');
-            Route::get('/{uid}/screen/wall/{post}', [EventScreenController::class, 'wallRecord'])->where(['uid' => $ulid, 'post' => $ulid])->name('screen.wall.record');
-            Route::put('/screen/posts/{uid}', [EventScreenController::class, 'savePost'])->where('uid', $ulid)->name('screen.post');
 
             // Feedback: the questions, the results (and CSV), the QR poster.
             Route::get('/{uid}/feedback', [EventFeedbackManageController::class, 'results'])->where('uid', $ulid)->name('feedback.results');

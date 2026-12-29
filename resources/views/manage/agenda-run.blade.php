@@ -22,15 +22,21 @@
      data-clock="{{ $T::clock() }}">
 
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-        <a href="{{ route('events.manage.schedule', $event->uid) }}" class="small text-decoration-none"><i class="fas fa-fw fa-arrow-left"></i> Days and sessions</a>
+        @if ($manages)
+            <a href="{{ route('events.manage.schedule', $event->uid) }}" class="small text-decoration-none"><i class="fas fa-fw fa-arrow-left"></i> Days and sessions</a>
+        @else
+            <a href="{{ route('events.crew.show', $event->uid) }}" class="small text-decoration-none"><i class="fas fa-fw fa-arrow-left"></i> Crew</a>
+        @endif
         @if ($event->status !== 'draft')
             <div class="d-flex flex-wrap gap-2">
                 <a href="{{ \Iquesters\Event\Support\AgendaLinkRules::url($event) }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-tv"></i> Agenda screen</a>
-                <a href="#new-link" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" role="button" aria-expanded="false" aria-controls="new-link">New link</a>
+                @if ($manages)
+                    <a href="#new-link" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" role="button" aria-expanded="false" aria-controls="new-link">New link</a>
+                @endif
             </div>
         @endif
     </div>
-    @if ($event->status !== 'draft')
+    @if ($manages && $event->status !== 'draft')
         <div class="collapse" id="new-link">
             <div class="card border-0 shadow-sm"><div class="card-body d-grid gap-2">
                 <div class="small">The agenda screen gets a new link. The old one stops working.</div>

@@ -5,6 +5,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added (29 Dec): crew for an event
+- **Crew**, in the event's links: an admin adds people by email or mobile number and ticks what each one does: *See attendees*, *Check-in*, *Food*, *Run the agenda*, *Screen*. Only what the event has is offered. Someone without an account gets one that is not verified until they sign in (iquesters/user-management; without it there is no *Add crew*). A member of the organisation, or someone with a ticket, can be crew too, and crew buy tickets like anyone else.
+- **An invitation** (`event.crew.added`, by email on by default) to the address the admin typed, with the link to their crew dashboard: a card for each duty, with its numbers. Without signing in as that person the link opens nothing.
+- **Crew do only their duties, only at that event**, until 24 hours after it. The pages for check-in, the agenda and the screen are the admins' own; a new link for the agenda screen or a new address for the hall screen is only for admins. They see a small attendee list without email, mobile, amounts or notes. Their pages are open also on a site for hosts only (foundation `host_admins_only`).
+- **Food**: a pass is scanned, the page shows what is left of its meals, and *Food given* saves what was handed out; *Undo* takes it back. One meal for each that was booked, over the whole event, also with several counters at once. Both the scan and the handing-out are kept, with time and person.
+- **A 6-character code on every ticket** ("K7M 4QX"), for when a QR can't be scanned: typed in at check-in and at the food counter. **API:** `short_code` next to `pass_code`.
+- Two settings: `crew_per_event_max` (20) and `crew_access_hours_after` (24).
+- **Needs foundation 2.10.** Run `php artisan migrate` (new tables, and the code for the registrations there are) and the module's seeder (statuses, entities, two business entities, forms, tables).
+
 ### Added (28 Dec): the agenda, planned in the event form and run on the day
 - **Run the agenda**: start, end, start the next one, 5 to 15 minutes more or less, reschedule, cancel, and Undo. When a change runs into the next session the organiser chooses: move the later ones or keep their times. Free time is used first, a session with a **fixed time** never moves, and another room is never touched. Two organisers at once: the second press is refused and shows the agenda as it is.
 - **An item stays between the event's start and its end**, in the *Agenda* step and on *Days and sessions*: a new or changed time outside is refused. One nobody touched is left as it is, and on the day everything can move past the end.

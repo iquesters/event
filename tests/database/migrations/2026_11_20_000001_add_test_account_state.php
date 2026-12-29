@@ -12,11 +12,15 @@ return new class extends Migration
         Schema::table('users', function (Blueprint $t) {
             $t->string('status')->default('active');
             $t->uuid('uid')->nullable()->unique();
+            // An account by mobile number only (user-management).
+            $t->string('email')->nullable()->change();
+            $t->string('phone')->nullable()->unique();
+            $t->timestamp('phone_verified_at')->nullable();
         });
     }
 
     public function down(): void
     {
-        Schema::table('users', fn (Blueprint $t) => $t->dropColumn(['status', 'uid']));
+        Schema::table('users', fn (Blueprint $t) => $t->dropColumn(['status', 'uid', 'phone', 'phone_verified_at']));
     }
 };

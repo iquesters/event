@@ -12,6 +12,7 @@ use Iquesters\Organisation\Support\OrganisationAccess;
  * - manage (create, edit, attendees): super-admin, and the organisation's
  *   admins (OrganisationAccess: Track B assignments, or the interim
  *   "admin" + member rule);
+ * - do one duty at one event (check-in, food …): also its crew with that duty (EventCrew);
  * - see and register: members of the organisation (published and cancelled
  *   events); anyone signed in for a public event.
  */
@@ -31,6 +32,12 @@ class EventAccess
     public static function canManageEvent(?Authenticatable $user, Event $event): bool
     {
         return in_array((int) $event->organisation_id, self::manageableOrganisationIds($user), true);
+    }
+
+    /** May this person do this duty (EventCrew::DUTIES) at this event: its admins, and its crew with that duty. */
+    public static function may(?Authenticatable $user, Event $event, string $duty): bool
+    {
+        return $user !== null && (self::canManageEvent($user, $event) || EventCrew::may($user, $event, $duty));
     }
 
     public static function isMember(?Authenticatable $user, Event $event): bool

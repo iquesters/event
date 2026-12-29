@@ -1137,6 +1137,28 @@ class EventSchedule
     }
 
     /**
+     * The counts of the place the door is set to; null: the event as a whole (people of confirmed
+     * registrations, guests included).
+     *
+     * @return array{checked_in: int, expected: int}
+     */
+    public function doorCounts(Event $event, EventDay|EventAgendaSession|null $place = null): array
+    {
+        if ($place instanceof EventAgendaSession) {
+            return $this->doorCountsForSession($place);
+        }
+        if ($place instanceof EventDay) {
+            return $this->doorCountsForDay($event, $place);
+        }
+        $confirmed = $event->registrations()->where('status', EventRegistration::STATUS_REGISTERED);
+
+        return [
+            'checked_in' => (int) (clone $confirmed)->whereNotNull('checked_in_at')->sum(DB::raw('1 + guests')),
+            'expected' => (int) (clone $confirmed)->sum(DB::raw('1 + guests')),
+        ];
+    }
+
+    /**
      * Where the door can check people in: each day (its entrance) and each limited
      * session (its own door, for those with seats). value => label.
      *

@@ -1,0 +1,34 @@
+{
+    "name": "Event meal serving",
+    "slug": "event-meal-serving",
+    "desc": "Food given at an event after a pass was scanned: when, by whom, and how many of each kind",
+    "output": "api",
+    "definition": {
+        "version": 2,
+        "parts": [
+            {
+                "alias": "serving",
+                "entity": "event_meal_servings",
+                "label": "Serving",
+                "fields": [
+                    {"field": "registration_id"},
+                    {"field": "status"},
+                    {"field": "given_at"},
+                    {"field": "given_by"}
+                ],
+                "meta_fields": []
+            },
+            {
+                "alias": "items",
+                "entity": "event_meal_serving_items",
+                "label": "What was given",
+                "link": {"type": "has_many", "to": "serving", "mode": "compose", "foreign_key": "meal_serving_id"},
+                "fields": [
+                    {"field": "meal"},
+                    {"field": "quantity"}
+                ],
+                "meta_fields": []
+            }
+        ]
+    }
+}

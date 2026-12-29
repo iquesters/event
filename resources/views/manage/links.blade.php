@@ -1,6 +1,7 @@
 {{-- Record section (Manage events table), at the top: the event's other pages, each in a new tab. --}}
 <div class="d-flex flex-wrap gap-2">
     <a href="{{ route('events.manage.attendees', $event->uid) }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-users"></i> Attendees</a>
+    <a href="{{ route('events.manage.crew', $event->uid) }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-people-group"></i> Crew</a>
     @if ($event->is_paid)
         <a href="{{ route('events.manage.codes', $event->uid) }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-ticket"></i> Free passes and codes</a>
     @endif

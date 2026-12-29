@@ -16,6 +16,8 @@ use Iquesters\Event\Enums\Module;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventAgendaChange;
 use Iquesters\Event\Models\EventAgendaSession;
+use Iquesters\Event\Models\EventCrewMember;
+use Iquesters\Event\Models\EventMealServing;
 use Iquesters\Event\Models\EventPlace;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Reports\EventNumbers;
@@ -28,11 +30,15 @@ use Iquesters\Event\Support\AgendaRoomRules;
 use Iquesters\Event\Support\AgendaSessionAddRules;
 use Iquesters\Event\Support\AgendaSessionRules;
 use Iquesters\Event\Support\EventActivity;
+use Iquesters\Event\Support\EventCrew;
+use Iquesters\Event\Support\EventCrewRules;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventMoneyHold;
 use Iquesters\Event\Support\EventNotifications;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventTables;
+use Iquesters\Event\Support\MealScanRules;
+use Iquesters\Event\Support\MealServingRules;
 use Iquesters\Foundation\Reporting\DashboardNumbers;
 use Iquesters\Foundation\Reporting\Report;
 use Iquesters\Foundation\Services\Records\RecordRulesRegistry;
@@ -81,6 +87,11 @@ class EventServiceProvider extends BaseServiceProvider
         MasterList::define(EventAgendaChange::ACTION_LIST, 'Agenda action', EventAgendaChange::ACTIONS, locked: true);
         MasterList::define(EventAgendaChange::STATUS_LIST, 'Agenda change status', EventAgendaChange::STATUSES, locked: true);
 
+        // The crew's duties, and the food counter's statuses: likewise.
+        MasterList::define(EventCrew::DUTY_LIST, 'Event crew duty', EventCrew::DUTIES, locked: true);
+        MasterList::define(EventCrewMember::STATUS_LIST, 'Event crew status', EventCrewMember::STATUSES, locked: true);
+        MasterList::define(EventMealServing::STATUS_LIST, 'Event meal serving status', EventMealServing::STATUSES, locked: true);
+
         // Who may run an agenda, make a new screen link or change days, rooms and sessions, and what is saved then.
         $rules = $this->app->make(RecordRulesRegistry::class);
         $rules->forBusinessEntity(AgendaRun::AGENDA, AgendaRun::class);
@@ -89,6 +100,10 @@ class EventServiceProvider extends BaseServiceProvider
         $rules->forTable('event_rooms', AgendaRoomRules::class);
         $rules->forTable('event_agenda_sessions', AgendaSessionAddRules::class);
         $rules->forBusinessEntity(AgendaSessionRules::SESSION, AgendaSessionRules::class);
+        // The crew, and the food they hand out: a scan and Undo, then what was given.
+        $rules->forBusinessEntity(EventCrewRules::CREW, EventCrewRules::class);
+        $rules->forTable('event_meal_servings', MealScanRules::class);
+        $rules->forBusinessEntity(MealServingRules::SERVING, MealServingRules::class);
 
         // The forms of one event (registration, change, add attendee, days, feedback): built when opened.
         EventForms::registerLive();

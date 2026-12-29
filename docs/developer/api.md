@@ -50,6 +50,7 @@ A registration:
   "attend_label": "1 in person · 1 online",
   "checked_in_at": null,
   "pass_code": "01M9…",              // what the pass's QR holds; only once confirmed (null while waiting to pay, or cancelled)
+  "short_code": "K7M4QX",            // its 6-character code, with pass_code and like it; show it as "K7M 4QX"
   "order_uid": "01M9…",              // paid registrations: pay or see it, /api/payment/v1/me/payments/{order_uid}
   "to_pay": false,
   "pay_by": null,                    // waiting to pay: the time to book (UTC), a countdown; not paid by then, it's cancelled
@@ -61,6 +62,7 @@ A registration:
 - `join_url` (the online link) is given only once the registration is confirmed, and only to people joining online (an online event, or someone in the registration chose Online).
 - Someone else's registration answers 404.
 - `pass_code` is the registration's uid. The organisers scan it on the website's check-in page (*Attendees → Check-in*); then `checked_in_at` is set.
+- `short_code` is typed in there when the QR can't be scanned. It is unique within the event, not over all events. Letters and digits that look alike (0 and O, 1 and I, L) and vowels aren't used.
 
 ## How many tickets are left
 
@@ -135,6 +137,22 @@ Its forms save through foundation too, with the module's own rules: only who man
 | `DELETE business-entity/delete/event-agenda-session/{uid}` | **409** with the reason when it was started or has reserved seats | `AgendaSessionRules` |
 
 What the session's form opens with comes from the page: `GET /events/manage/sessions/{uid}`.
+
+### Crew and food (the organisers' and the crew's pages)
+
+Saved through foundation too, with the module's own rules. Who may not gets 404.
+
+| Under `/api/foundation/v1` | Who | Saves | Rules |
+|---|---|---|---|
+| `POST business-entity/store/event-crew?event={event uid}` | Admin | `contact` (email or mobile), `name`, `duties`: the account if there is none, the crew member and the duties. **409** `full`: the event has as many crew as allowed | `EventCrewRules` |
+| `PUT business-entity/update/event-crew/{uid}` | Admin | `duties` | `EventCrewRules` |
+| `DELETE business-entity/delete/event-crew/{uid}` | Admin | Removes them; the account stays | `EventCrewRules` |
+| `POST entity/store/event_meal_servings?event={event uid}` | Food | `code`: a scan. Answers `uid`, `name`, `people`, `kinds` (`meal`, `label`, `left`), `left`, `note`, `totals` | `MealScanRules` |
+| `PUT business-entity/update/event-meal-serving/{uid}` | Food | `meals`, e.g. `{"veg": 2}`: what was handed out for that scan. Answers `totals` | `MealServingRules` |
+| `PUT entity/update/event_meal_servings/{uid}` | Food | `undo: true` | `MealScanRules` |
+
+- **409** with `response_schema.errors.code` when no food is given: `not_found`, `other_event`, `not_confirmed`, `no_meal`, `already` (everything was given; with `name` and `people`), `too_many` (another counter was faster), `given`, `undone`.
+- The registration is locked while meals are counted, so two counters never give the same meal twice.
 
 ## Registering from the app (sign-in needed)
 
