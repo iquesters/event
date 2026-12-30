@@ -11,6 +11,7 @@ use Iquesters\Event\Models\EventMealServing;
 use Iquesters\Event\Models\EventPersonCheckIn;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Support\EventCrew;
+use Iquesters\Event\Support\EventCrewRules;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventTables;
 use Iquesters\Foundation\Database\Seeders\BaseSeeder;
@@ -135,7 +136,9 @@ class EventSeeder extends BaseSeeder
             'before_ended_at' => ['meta_key' => 'before_ended_at', 'type' => 'datetime', 'label' => 'Ended before', 'required' => false, 'nullable' => true],
         ]],
         'event_agenda_session_reservations' => ['table_name' => 'event_agenda_session_reservations', 'fields' => [], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false],
-        'event_crew_members' => ['table_name' => 'event_crew_members', 'fields' => [], 'person' => 'user_id', 'parent' => ['events', 'event_id'], 'api_writes' => false, 'lists' => ['status' => EventCrewMember::STATUS_LIST]],
+        'event_crew_members' => ['table_name' => 'event_crew_members', 'fields' => [], 'person' => 'user_id', 'parent' => ['events', 'event_id'], 'api_writes' => false, 'lists' => ['status' => EventCrewMember::STATUS_LIST], 'meta_fields' => [
+            EventCrewRules::BY_MOBILE => ['meta_key' => EventCrewRules::BY_MOBILE, 'type' => 'boolean', 'label' => 'Added by mobile', 'required' => false, 'nullable' => true],
+        ]],
         'event_crew_duties' => ['table_name' => 'event_crew_duties', 'fields' => [], 'parent' => ['event_crew_members', 'crew_member_id'], 'api_writes' => false, 'lists' => ['duty' => EventCrew::DUTY_LIST, 'status' => EventCrewMember::STATUS_LIST]],
         'event_meal_servings' => ['table_name' => 'event_meal_servings', 'fields' => [], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false, 'lists' => ['status' => EventMealServing::STATUS_LIST]],
         'event_meal_serving_items' => ['table_name' => 'event_meal_serving_items', 'fields' => [], 'parent' => ['event_meal_servings', 'meal_serving_id'], 'api_writes' => false, 'lists' => ['status' => EventMealServing::STATUS_LIST]],

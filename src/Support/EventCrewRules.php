@@ -32,6 +32,9 @@ class EventCrewRules implements RecordRules
     /** The business entity (database/business-entities). */
     public const CREW = 'event-crew';
 
+    /** Meta of a crew member: the admin typed their mobile, not their email. */
+    public const BY_MOBILE = 'added_by_mobile';
+
     private ?Event $event = null;
 
     private ?EventCrewMember $member = null;
@@ -94,9 +97,12 @@ class EventCrewRules implements RecordRules
         if ($action === 'delete') {
             return new RecordAnswer(['uid' => $record->uid], 'Removed from the crew.');
         }
-        $member = EventCrewMember::query()->with(['event', 'user', 'duties'])->where('uid', $record->uid)->firstOrFail();
+        $member = EventCrewMember::query()->with(['event', 'user', 'duties', 'metas'])->where('uid', $record->uid)->firstOrFail();
         if ($action === 'update') {
             return new RecordAnswer(self::row($member), 'Saved.');
+        }
+        if (! self::isEmail($this->contact)) {
+            $member->setMeta(self::BY_MOBILE, true);
         }
         Hook::fire('event.crew.added', $member, ['contact' => $this->contact]);
 
@@ -106,19 +112,20 @@ class EventCrewRules implements RecordRules
     }
 
     /**
-     * A row of the event's Crew list, also its form's values. The address is partly hidden: an
-     * account may have one the admin never typed.
+     * A row of the event's Crew list, also its form's values. The address is partly hidden, and of
+     * the kind the admin typed: the account may have an email they never knew.
      *
      * @return array<string, mixed>
      */
     public static function row(EventCrewMember $member): array
     {
         $duties = $member->duties->pluck('duty')->all();
+        $mobile = $member->getMeta(self::BY_MOBILE) ? $member->user?->phone : null;
 
         return [
             'uid' => $member->uid,
             'name' => $member->user?->name ?: 'Crew',
-            'address' => Accounts::maskedAddress($member->user),
+            'address' => Accounts::maskedAddress($mobile ? (object) ['email' => null, 'phone' => $mobile] : $member->user),
             'duties' => array_values(array_intersect(array_keys(EventCrew::offered($member->event)), $duties)),
             'duties_label' => EventCrew::inWords($duties),
             'signed_in_label' => Accounts::isVerified($member->user) ? null : 'Has not signed in yet',

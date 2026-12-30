@@ -31,7 +31,7 @@ class EventCrewController extends Controller
     /** One row (the table's record address: {data_url}/{crew}), also the form's values. */
     public function record(Request $request, string $crew): JsonResponse
     {
-        $member = EventCrewMember::query()->with(['event', 'user', 'duties'])->where('uid', $crew)->firstOrFail();
+        $member = EventCrewMember::query()->with(['event', 'user', 'duties', 'metas'])->where('uid', $crew)->firstOrFail();
         abort_unless($member->event && EventAccess::canManageEvent($request->user(), $member->event), 404);
 
         return ApiResponse::success(EventCrewRules::row($member));
@@ -50,7 +50,7 @@ class EventCrewController extends Controller
 
     private function crew(Event $event)
     {
-        return EventCrewMember::query()->with(['event', 'user', 'duties'])->where('event_id', $event->id);
+        return EventCrewMember::query()->with(['event', 'user', 'duties', 'metas'])->where('event_id', $event->id);
     }
 
     private function event(Request $request, string $uid): Event

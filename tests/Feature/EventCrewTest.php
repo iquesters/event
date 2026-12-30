@@ -84,6 +84,13 @@ class EventCrewTest extends TestCase
         $answer = $this->getJson("/events/manage/crew/data?event={$this->event->uid}")->assertOk();
         $this->assertSame([['Asha Rao', 'Check-in, Food', null], ['Meera Das', 'See attendees', 'Has not signed in yet']],
             array_map(fn ($row) => [$row['name'], $row['duties_label'], $row['signed_in_label']], $answer->json('response_schema.data')));
+        // The kind of address the admin typed, never the email of someone they know by mobile.
+        $this->assertSame(['******0001', '******0002'], array_column($answer->json('response_schema.data'), 'address'));
+        $this->assertStringNotContainsString('example.test', $answer->getContent());
+        // Someone added by email is shown by that, also when they have a mobile.
+        $ravi = $this->makeUser('user');
+        $ravi->forceFill(['email' => 'ravi@example.test', 'phone' => '+919800000003'])->save();
+        $this->add($this->event, ['contact' => 'ravi@example.test'])->assertCreated()->assertJsonPath('response_schema.data.address', 'ra**@example.test');
         foreach (['asha.rao@example.test', '9800000001', '9800000002'] as $whole) {
             $this->assertStringNotContainsString($whole, $answer->getContent());
         }

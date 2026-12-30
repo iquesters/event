@@ -55,7 +55,7 @@ $registration->edits;                 // newest last; ->lines() gives the change
 | A scan at the food counter | `event_meal_servings`: when, by whom |
 | The food given | `event_meal_serving_items`: a row for each person's meal, the kind, when, by whom, perhaps undone (`person` empty: a free registration doesn't say who eats what) |
 
-Each has its meta table (`…_metas`), empty for now. A removed crew member's row is really deleted, so they can be added again.
+Each has its meta table (`…_metas`). A crew member's has `added_by_mobile` when the admin typed a mobile number: the list then shows the mobile's last digits, not the account's email. The others are empty for now. A removed crew member's row is really deleted, so they can be added again.
 Booked meals stay in `event_registration_meals`; `MealCounter` says what is left: booked less given, never more than the pass's
 meals in all, also when someone changed the kind after eating.
 
