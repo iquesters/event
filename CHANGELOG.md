@@ -5,8 +5,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added (30 Dec): an organisation with a coming event stays active
+- **An organisation can't be made inactive while it has events that are published and not over yet** (`Support\OrganisationInUse`; needs organisation 2.10, with an older one nothing changes): its admins and crew would be out, and people could still register. The message names the events. Cancel them first, or wait until they are over. Drafts, cancelled and past events are not in the way.
+- **The other way round, an event can't be published while its organisation is inactive.** One that was already published there can still be changed and cancelled by a super-admin.
+
 ### Changed (30 Dec): venues are easier to read
-- **The Venues list** shows each venue with a coloured badge (in use or not), its address, how many people it holds and its zones (record component `venue.summary`).
+- **The Venues list** shows each venue with a coloured badge (in use or not), its address, how many people it holds and its zones (record component `venue.summary`). It opens in split view.
 - **An opened venue** (`venue.details`, the view mode of the form `event-venue`) shows every detail: the address with a link to the map, tiles, each arrangement with its zones (how many, category, floor, side, entrance) and behind *Seats* the rows, aisles, blocked seats and shape; the seat plan is in it.
 - **How many a venue holds** is that of its biggest arrangement ("Up to 546 people"). Before, all arrangements were added up, though it is set up in one at a time.
 - `/events/manage/venues/data/{uid}` has also what `Support\VenueCard::details()` gives.

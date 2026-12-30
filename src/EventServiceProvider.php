@@ -27,6 +27,7 @@ use Iquesters\Event\Reports\EventNumbers;
 use Iquesters\Event\Reports\RegistrationsReport;
 use Iquesters\Event\Services\AgendaRun;
 use Iquesters\Event\Support\AccountData;
+use Iquesters\Event\Support\OrganisationInUse;
 use Iquesters\Event\Support\AgendaDayRules;
 use Iquesters\Event\Support\AgendaLinkRules;
 use Iquesters\Event\Support\AgendaRoomRules;
@@ -135,6 +136,9 @@ class EventServiceProvider extends BaseServiceProvider
         // Deleting or merging accounts (foundation AccountLifecycle): paid upcoming registrations
         // wait, registrations kept as "Deleted user", or moved (both kept when in one event).
         AccountData::register();
+
+        // An organisation with an event that is not over yet can't be made inactive.
+        OrganisationInUse::register();
 
         // A new version went live: the time to pay stood still meanwhile (foundation Deploying).
         Deploying::whenOver('event', fn (int $seconds) => EventRegistration::query()

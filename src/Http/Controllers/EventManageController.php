@@ -38,6 +38,7 @@ use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventMeals;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventProducts;
+use Iquesters\Event\Support\OrganisationInUse;
 use Iquesters\Event\Support\EventRegistrationEditor;
 use Iquesters\Event\Support\EventTables;
 use Iquesters\Event\Support\EventWords;
@@ -153,6 +154,7 @@ class EventManageController extends Controller
         [$data, $paid] = $this->splitPaid($validated, null);
         $data['features'] = EventFeatures::fromInput($request->input('features', []));
         [$data['venue_id'], $data['venue_arrangement'], $validated['tickets']] = $this->seating($data, $validated['tickets'] ?? [], null);
+        OrganisationInUse::checkPublishing($this->columns($data) + $paid);
         $event = Event::create($this->columns($data) + $paid + ['created_by' => $request->user()->id, 'updated_by' => $request->user()->id]);
         $this->saveCover($event, $request);
         $this->saveAgenda($event, $validated['agenda'], (int) $request->user()->id);
@@ -174,6 +176,7 @@ class EventManageController extends Controller
         $old = clone $event;
         EventProducts::ticketRows($old);
         $columns = $this->columns($data) + $paid + ['updated_by' => $request->user()->id];
+        OrganisationInUse::checkPublishing($columns, $event);
         $moves = ($columns['booking_mode'] ?? null) === Event::BOOKING_EXTERNAL && ! $event->isBookedElsewhere();
         if ($moves) {
             // Bookings whose time ran out are cancelled first, on their own: they stay cancelled if the save is refused.

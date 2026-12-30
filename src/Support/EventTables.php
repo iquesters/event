@@ -125,7 +125,7 @@ class EventTables
                 ],
                 'options' => ['pageLength' => 25, 'order' => [], 'responsive' => true],
             ],
-            'default_view_mode' => 'table',
+            'default_view_mode' => 'inbox',
         ];
     }
 
