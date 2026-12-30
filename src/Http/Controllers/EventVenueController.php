@@ -100,7 +100,7 @@ class EventVenueController extends Controller
 
     public function record(Request $request, string $uid): JsonResponse
     {
-        return ApiResponse::success($this->venues->row($this->find($request, $uid)));
+        return ApiResponse::success($this->venues->record($this->find($request, $uid)));
     }
 
     public function store(Request $request): JsonResponse

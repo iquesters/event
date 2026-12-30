@@ -20,6 +20,16 @@ class EventTables
 
     public const ATTENDEE_ROW = 'event.attendee';
 
+    /** An event in Manage events: its row, and opened (the view mode of the form event-details). */
+    public const EVENT_ROW = 'event.summary';
+
+    public const EVENT_DETAILS = 'event.details';
+
+    /** A venue: its row, and opened (the view mode of the form event-venue). */
+    public const VENUE_ROW = 'venue.summary';
+
+    public const VENUE_DETAILS = 'venue.details';
+
     /** A paid event's codes (free passes, money off). */
     public const CODES = 'event-codes';
 
@@ -101,8 +111,9 @@ class EventTables
             'entity' => 'event_venues',
             'history' => true,
             'data_url' => '/events/manage/venues/data',
-            // The venue, then its seat plan: the zones, rows and seat numbers as people will see them.
-            'record' => [['form' => EventForms::VENUE, 'mode' => 'view'], ['html' => '/events/manage/venues/{uid}/plan', 'title' => 'Seat plan']],
+            'row_component' => self::VENUE_ROW,
+            // The form's view mode is the component venue.details, with the seat plan in it.
+            'record' => [['form' => EventForms::VENUE, 'mode' => 'view']],
             'dt-options' => [
                 'columns' => [
                     ['data' => 'name', 'title' => 'Venue', 'visible' => true, 'link' => true, 'form-schema-uid' => EventForms::VENUE],

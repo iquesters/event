@@ -200,7 +200,8 @@ class EventForms
                 'create' => ['endpoint' => '/events/manage', 'method' => 'POST'],
                 'edit' => ['endpoint' => '/events/manage/{uid}', 'method' => 'PUT', 'allowDelete' => false],
                 // Events are cancelled (status), not deleted: registrations point at them.
-                'view' => ['allowDelete' => false],
+                // Opened, it shows as the component; Edit shows these fields.
+                'view' => ['component' => EventTables::EVENT_DETAILS, 'allowDelete' => false],
             ],
             'fields' => [
                 ['id' => 'basics', 'type' => 'section', 'label' => 'Event', 'description' => 'The basics people see first.', 'step' => 'basics', 'stepLabel' => 'Basics'],
@@ -370,7 +371,7 @@ class EventForms
                 'create' => ['endpoint' => '/events/manage/venues', 'method' => 'POST'],
                 'edit' => ['endpoint' => '/events/manage/venues/{uid}', 'method' => 'PUT', 'allowDelete' => false],
                 // Edit: the venue's own page (its address), the live seat plan beside its zones.
-                'view' => ['allowDelete' => false, 'editUrl' => '/events/manage/venues/{uid}/edit'],
+                'view' => ['component' => EventTables::VENUE_DETAILS, 'allowDelete' => false, 'editUrl' => '/events/manage/venues/{uid}/edit'],
             ],
             'fields' => [
                 ['id' => 'place', 'type' => 'section', 'label' => 'Venue', 'description' => 'A place you hold events at. Draw its zones and seats once; each event then chooses it, and people choose their seats.'],

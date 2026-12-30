@@ -18,6 +18,7 @@ use Iquesters\Foundation\Models\Module;
 use Iquesters\Foundation\Services\BusinessEntity\BusinessEntityService;
 use Iquesters\Foundation\Support\MasterList;
 use Spatie\Permission\Models\Role;
+use Iquesters\UserInterface\Support\TableComponents;
 
 class EventSeeder extends BaseSeeder
 {
@@ -30,9 +31,8 @@ class EventSeeder extends BaseSeeder
     /** Who sees the Events module (organisation admins use the "admin" role). */
     public const MODULE_ROLES = ['super-admin', 'admin', 'user', 'member'];
 
-    /** An event opened in Manage events: its buttons, then its details. */
+    /** An event opened in Manage events: the form's view mode, which is the component event.details (its menus are a part of it). */
     private const EVENT_RECORD = [
-        ['html' => '/events/manage/{uid}/links'],
         ['form' => 'event-details', 'mode' => 'view'],
     ];
 
@@ -69,6 +69,7 @@ class EventSeeder extends BaseSeeder
                         'history' => true,
                         'data_url' => '/events/manage/data',
                         'create' => ['form' => 'event-details', 'label' => 'New event'],
+                        'row_component' => EventTables::EVENT_ROW,
                         'record' => self::EVENT_RECORD,
                         'dt-options' => [
                             'columns' => [
@@ -204,5 +205,7 @@ class EventSeeder extends BaseSeeder
             $schema['record'] = self::EVENT_RECORD;
             DB::table('table_schemas')->where('id', $row->id)->update(['schema' => json_encode($schema, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'updated_at' => now()]);
         }
+        // Its row component (an admin's own stays).
+        TableComponents::give(EventManageController::TABLE, EventTables::EVENT_ROW);
     }
 }

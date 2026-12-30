@@ -11,6 +11,7 @@ use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Support\EventRegistrar;
 use Iquesters\Event\Tests\TestCase;
 use Iquesters\Foundation\Models\Module;
+use Iquesters\UserInterface\Support\RecordComponents;
 
 class EventTest extends TestCase
 {
@@ -330,22 +331,32 @@ class EventTest extends TestCase
         $this->assertTrue($this->makeUser('admin')->can(EventSeeder::MANAGE_PERMISSION));
     }
 
-    public function test_the_seeder_moves_an_events_buttons_to_the_top_of_a_list_saved_earlier(): void
+    public function test_a_list_saved_earlier_shows_events_with_their_components(): void
     {
         $this->seed(EventSeeder::class);
         $table = fn () => DB::table('table_schemas')->where('slug', 'event-manage-table');
         $now = json_decode($table()->value('schema'), true);
-        $this->assertSame('/events/manage/{uid}/links', $now['record'][0]['html']);
+        $this->assertSame('event.summary', $now['row_component']);
+        $this->assertEquals([['form' => 'event-details', 'mode' => 'view']], $now['record']);
+        $form = json_decode(DB::table('form_schemas')->where('slug', 'event-details')->value('schema'), true);
+        $this->assertSame('event.details', $form['modes']['view']['component']);
+        foreach (['event.summary', 'event.details'] as $key) {
+            preg_match('/data-component-bindings>(.*?)<\/script>/s', app(RecordComponents::class)->template($key)['html'], $found);
+            $this->assertIsArray(json_decode($found[1], true), $key);
+            $this->assertStringContainsString('class="badge text-bg-__TONE__', json_decode($found[1], true)['__STATUS__']['template']);
+        }
 
-        // As it was: the details first. What an admin set stays.
-        $earlier = ['record' => array_reverse($now['record']), 'default_view_mode' => 'table'] + $now;
+        // As a live site has it: the buttons, then the form's fields. What an admin set stays.
+        $earlier = ['record' => [['html' => '/events/manage/{uid}/links'], ...$now['record']], 'default_view_mode' => 'table'] + $now;
+        unset($earlier['row_component']);
         $table()->update(['schema' => json_encode($earlier)]);
         $this->seed(EventSeeder::class);
-
         $after = json_decode($table()->value('schema'), true);
-        $this->assertSame('/events/manage/{uid}/links', $after['record'][0]['html']);
-        $this->assertSame('event-details', $after['record'][1]['form']);
-        $this->assertSame('table', $after['default_view_mode']);
+        $this->assertEquals(['default_view_mode' => 'table'] + $now, $after);
+
+        $table()->update(['schema' => json_encode(['row_component' => 'own.row'] + $after)]);
+        $this->seed(EventSeeder::class);
+        $this->assertSame('own.row', json_decode($table()->value('schema'), true)['row_component']);
     }
 
     private function expectExceptionMessageForRegistration(callable $register, string $message): void

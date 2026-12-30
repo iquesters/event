@@ -30,6 +30,7 @@ use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventVenues;
 use Iquesters\Event\Support\BookingLink;
 use Iquesters\Event\Support\EventAccess;
+use Iquesters\Event\Support\EventCard;
 use Iquesters\Event\Support\EventActivity;
 use Iquesters\Event\Support\EventBooking;
 use Iquesters\Event\Support\EventFeatures;
@@ -89,7 +90,7 @@ class EventManageController extends Controller
     public function data(Request $request): JsonResponse
     {
         $query = Event::query()
-            ->with('organisation:id,uid,name')
+            ->with(['organisation:id,uid,name', 'tickets'])
             ->withCount(['registrations as registered_count' => fn ($q) => $q->where('status', EventRegistration::STATUS_REGISTERED)])
             ->whereIn('organisation_id', $this->allowedIds($request))
             ->when(in_array($request->query('status'), Event::STATUSES, true), fn ($q) => $q->where('status', $request->query('status')));
@@ -132,12 +133,15 @@ class EventManageController extends Controller
 
     public function record(Request $request, string $uid): JsonResponse
     {
-        return ApiResponse::success($this->row($this->find($request, $uid)->loadCount([
+        $event = $this->find($request, $uid)->loadCount([
             'registrations as registered_count' => fn ($q) => $q->where('status', EventRegistration::STATUS_REGISTERED),
-        ])));
+        ]);
+        $row = $this->row($event);
+
+        return ApiResponse::success($row + EventCard::details($event, $row['agenda']));
     }
 
-    /** Record section: links to the event's attendees, feedback and pages. */
+    /** A part of the component event.details: the menus to the event's other pages. */
     public function links(Request $request, string $uid): View
     {
         return view('event::manage.links', ['event' => $this->find($request, $uid)]);
@@ -658,6 +662,7 @@ class EventManageController extends Controller
             'visibility' => $event->visibility,
             'status' => $event->status,
             'status_label' => $event->statusLabel(),
+            ...EventCard::row($event),
             'features' => EventFeatures::of($event),
             'venue_id' => $event->venue_id,
             'venue_arrangement' => $event->venue_arrangement,

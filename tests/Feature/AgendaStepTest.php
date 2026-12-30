@@ -101,6 +101,13 @@ class AgendaStepTest extends TestCase
         $this->assertSame('Main hall', $data['agenda'][0]['room']);
         $this->assertSame('Asha Rao, Dev Sen', $data['agenda'][0]['speakers']);
         $this->assertNotEmpty($data['agenda_token']);
+        // The opened event shows the same clock as the form, also to someone in another zone.
+        $this->withCredentials()->withUnencryptedCookie('iq_tz', 'Asia/Kolkata');
+        $record = $this->opened($event);
+        $local = $talk->starts_at->copy()->setTimezone('Asia/Kolkata');
+        $this->assertSame($local->format('Y-m-d\TH:i'), $record['agenda'][0]['starts_at']);
+        $this->assertStringContainsString($local->format('g:i A'), $record['agenda_list'][0]['when']);
+        $this->assertStringContainsString($talk->ends_at->copy()->setTimezone('Asia/Kolkata')->format('g:i A'), $record['agenda_list'][0]['when']);
         // The list doesn't read each event's agenda.
         $this->assertArrayNotHasKey('agenda', $this->getJson('/events/manage/data')->assertOk()->json('response_schema.data.0'));
     }

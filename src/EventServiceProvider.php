@@ -164,7 +164,12 @@ class EventServiceProvider extends BaseServiceProvider
         // iquesters/user-interface, which renders them.
         $registry = 'Iquesters\UserInterface\Support\RecordComponents';
         if (class_exists($registry)) {
-            $this->app->make($registry)->register(EventTables::ATTENDEE_ROW, 'event::records.attendee.summary', 'summary', 'Attendee (name, status badge, order, people)');
+            $components = $this->app->make($registry);
+            $components->register(EventTables::EVENT_ROW, 'event::records.event.summary', 'summary', 'Event (cover, status badge, when, where, registered)');
+            $components->register(EventTables::EVENT_DETAILS, 'event::records.event.details', 'details', 'Event with its menus, numbers, tickets and agenda');
+            $components->register(EventTables::VENUE_ROW, 'event::records.venue.summary', 'summary', 'Venue (status badge, address, how many it holds, zones)');
+            $components->register(EventTables::VENUE_DETAILS, 'event::records.venue.details', 'details', 'Venue with its zones and seat plan');
+            $components->register(EventTables::ATTENDEE_ROW, 'event::records.attendee.summary', 'summary', 'Attendee (name, status badge, order, people)');
         }
 
         // The pay page's "Change registration" (before going on to pay): back to the event page, the change form open.

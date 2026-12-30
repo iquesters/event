@@ -5,6 +5,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed (30 Dec): venues are easier to read
+- **The Venues list** shows each venue with a coloured badge (in use or not), its address, how many people it holds and its zones (record component `venue.summary`).
+- **An opened venue** (`venue.details`, the view mode of the form `event-venue`) shows every detail: the address with a link to the map, tiles, each arrangement with its zones (how many, category, floor, side, entrance) and behind *Seats* the rows, aisles, blocked seats and shape; the seat plan is in it.
+- **How many a venue holds** is that of its biggest arrangement ("Up to 546 people"). Before, all arrangements were added up, though it is set up in one at a time.
+- `/events/manage/venues/data/{uid}` has also what `Support\VenueCard::details()` gives.
+
+### Changed (30 Dec): Manage events is easier to read
+- **The list shows each event as a card**: its cover (or its initials in its colour), a coloured status badge, and with icons when, where and how many registered (record component `event.summary`).
+- **An opened event** (`event.details`, the view mode of the form `event-details`) shows when and where, its numbers as coloured tiles, then sections with an icon each: tickets (highlighted, with until when an early price lasts), agenda (from, to, fixed times), about, features, details: everything the form holds. *Edit* opens the form as before.
+- **Its many buttons are five menus**: *Attendees*, *Crew*, *Agenda*, *Feedback* and *View*. A menu shows only what the event has; nothing is removed.
+- `/events/manage/data` has `status_tone`, `cover_url`, `place_label` and `registered_label`; one event also what `Support\EventCard::details()` gives. The seeder gives a list made earlier its components; an admin's own `row_component` stays.
+
 ### Added (30 Dec): Show and Hide in the feedback wall's list
 - **Each comment has its *Show* and *Hide* button in the list**: one press, without opening it. The number still waiting goes down with each. Needs user-interface 2.16 and the module's seeder.
 

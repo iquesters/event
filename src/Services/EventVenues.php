@@ -16,6 +16,7 @@ use Iquesters\Event\Support\EventActivity;
 use Iquesters\Event\Support\PageWarnings;
 use Iquesters\Event\Support\Seat;
 use Iquesters\Event\Support\SeatLayout;
+use Iquesters\Event\Support\VenueCard;
 use Iquesters\Foundation\Activity\ActivityLog;
 use Iquesters\Foundation\System\Traits\Loggable;
 
@@ -449,19 +450,31 @@ class EventVenues
         return $venue->zones->map->arrangementName()->unique()->values()->all();
     }
 
+    /** The opened venue, for the component venue.details: its zones too, ready to read. */
+    public function record(EventVenue $venue): array
+    {
+        return $this->row($venue) + VenueCard::details($venue, fn (EventVenueZone $zone) => $this->zoneSize($zone));
+    }
+
+    /** How many people a zone holds; 0 when its rows can't be read. */
+    private function zoneSize(EventVenueZone $zone): int
+    {
+        try {
+            return $zone->capacity();
+        } catch (InvalidArgumentException $e) {
+            PageWarnings::once('zone-size', 'The seats of a venue\'s zone can\'t be read: shown as 0', $e, ['venue' => $zone->venue_id, 'zone' => $zone->uid]);
+
+            return 0;
+        }
+    }
+
     /** For the table and the form. */
     public function row(EventVenue $venue): array
     {
         $zones = $venue->zones;
-        $size = function (EventVenueZone $zone) use ($venue) {
-            try {
-                return $zone->capacity();
-            } catch (InvalidArgumentException $e) {
-                PageWarnings::once('zone-size', 'The seats of a venue\'s zone can\'t be read: shown as 0', $e, ['venue' => $venue->uid, 'zone' => $zone->uid]);
-
-                return 0;
-            }
-        };
+        $size = fn (EventVenueZone $zone) => $this->zoneSize($zone);
+        // Set up in one of several ways at a time: what the biggest of them holds.
+        $holds = $zones->groupBy(fn (EventVenueZone $z) => $z->arrangementName())->map(fn ($group) => $group->sum($size));
 
         return [
             'uid' => $venue->uid,
@@ -474,7 +487,8 @@ class EventVenues
             'status' => $venue->status,
             'status_label' => $venue->status === EventVenue::STATUS_ACTIVE ? 'In use' : 'Not in use',
             'zones_label' => $zones->map(fn (EventVenueZone $z) => $z->name.' '.number_format($size($z)))->implode(' · '),
-            'capacity_label' => number_format($zones->sum($size)).' people',
+            'capacity_label' => ($holds->count() > 1 ? 'Up to ' : '').number_format((int) $holds->max()).' people',
+            ...VenueCard::row($venue),
             'zones' => $zones->map(fn (EventVenueZone $z) => [
                 'uid' => $z->uid, 'arrangement' => $z->arrangement, 'name' => $z->name, 'gate' => $z->gate,
                 'floor' => $z->floor, 'side' => $z->side, 'category' => $z->category, 'kind' => $z->kind,
