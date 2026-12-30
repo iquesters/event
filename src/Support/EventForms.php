@@ -901,18 +901,18 @@ class EventForms
         return [
             'submitButtonLabel' => $new ? 'Add' : 'Save',
             ...($new
-                ? ['endpoint' => '/api/foundation/v1/business-entity/store/'.EventCrewRules::CREW.'?event={uid}', 'method' => 'POST', 'allowCancel' => false]
+                ? []
                 : ['entity' => 'business-entity/'.EventCrewRules::CREW]),
             'modes' => $new
-                ? ['edit' => ['allowCancel' => false, 'allowDelete' => false]]
+                ? ['create' => ['endpoint' => '/api/foundation/v1/business-entity/store/'.EventCrewRules::CREW.'?event={uid}', 'method' => 'POST']]
                 : ['edit' => ['method' => 'PUT'], 'view' => ['allowDelete' => true]],
             'fields' => [
                 ...($new ? [
-                    ['id' => 'contact', 'label' => 'Email or mobile number', 'type' => 'text', 'required' => true, 'maxLength' => 255],
+                    ['id' => 'contact', 'label' => 'Email or WhatsApp number', 'type' => 'text', 'required' => true, 'maxLength' => 255, 'helperText' => 'A WhatsApp number with its country code, e.g. +91 98765 43210.'],
                     ['id' => 'name', 'label' => 'Name', 'type' => 'text', 'required' => true, 'maxLength' => 120, 'helperText' => 'Someone who has an account keeps their own name.'],
                 ] : [
                     ['id' => 'name', 'label' => 'Name', 'type' => 'text', 'readonly' => true],
-                    ['id' => 'address', 'label' => 'Email or mobile number', 'type' => 'text', 'readonly' => true],
+                    ['id' => 'address', 'label' => 'Email or WhatsApp number', 'type' => 'text', 'readonly' => true],
                 ]),
                 ['id' => 'duties', 'label' => 'What can they do?', 'type' => 'checkbox', 'required' => true, 'optionsFrom' => ['url' => '/events/manage/crew/duties/{uid}']],
             ],

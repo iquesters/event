@@ -72,7 +72,7 @@ class EventCrewRules implements RecordRules
         ] + ($action === 'create' ? [
             'contact' => ['required', 'string', 'max:255'],
             'name' => ['required', 'string', 'max:120'],
-        ] : []), ['duties.required' => 'Tick at least one.'], ['contact' => 'email or mobile number']);
+        ] : []), ['duties.required' => 'Tick at least one.'], ['contact' => 'email or WhatsApp number']);
         $this->duties = array_values(array_intersect($offered, $data['duties']));
 
         return $action === 'create' ? $this->added($data) : $this->changed($offered);
@@ -100,7 +100,7 @@ class EventCrewRules implements RecordRules
         }
         Hook::fire('event.crew.added', $member, ['contact' => $this->contact]);
 
-        return new RecordAnswer(self::row($member) + ['redirect_url' => 'reload'], 'Added. '.(self::isEmail($this->contact)
+        return new RecordAnswer(self::row($member), 'Added. '.(self::isEmail($this->contact)
             ? "We're sending the invitation."
             : 'If your WhatsApp messages are off, send the link yourself.'));
     }

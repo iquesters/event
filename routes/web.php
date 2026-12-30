@@ -93,10 +93,9 @@ Route::middleware('web')->group(function () use ($ulid) {
             Route::get('/{uid}/attendees/data/{registration}', [EventManageController::class, 'attendeeRecord'])->where(['uid' => $ulid, 'registration' => $ulid])->name('attendees.record');
             Route::get('/registrations/{uid}/summary', [EventManageController::class, 'registrationSummary'])->where('uid', $ulid)->name('registrations.summary');
             Route::get('/{uid}/attendees.csv', [EventManageController::class, 'export'])->where('uid', $ulid)->name('export');
-            // Crew: who helps at the event (generic table event-crew; forms event-crew-add, event-crew-edit).
-            Route::get('/{uid}/crew', [EventCrewController::class, 'index'])->where('uid', $ulid)->name('crew');
-            Route::get('/{uid}/crew/data', [EventCrewController::class, 'data'])->where('uid', $ulid)->name('crew.data');
-            Route::get('/{uid}/crew/data/{crew}', [EventCrewController::class, 'record'])->where(['uid' => $ulid, 'crew' => $ulid])->name('crew.record');
+            // Crew: who helps at the event (/list/{table event-crew}?event={uid}; forms event-crew-add, event-crew-edit).
+            Route::get('/crew/data', [EventCrewController::class, 'data'])->name('crew.data');
+            Route::get('/crew/data/{crew}', [EventCrewController::class, 'record'])->where('crew', $ulid)->name('crew.record');
             Route::get('/crew/duties/{uid}', [EventCrewController::class, 'duties'])->where('uid', $ulid)->name('crew.duties');
             // Paid events: admins add attendees (crew, invited guests, desk payments) and cancel unpaid ones.
             Route::post('/{uid}/attendees', [EventManageController::class, 'addAttendee'])->where('uid', $ulid)->name('attendees.add');

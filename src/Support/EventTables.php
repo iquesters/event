@@ -2,6 +2,8 @@
 
 namespace Iquesters\Event\Support;
 
+use Iquesters\Event\Models\Event;
+use Iquesters\Foundation\Support\Accounts;
 use Iquesters\Foundation\Support\Author;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -118,10 +120,17 @@ class EventTables
 
     public static function wall(): array
     {
+        $press = ['method' => 'PUT', 'url' => '/events/manage/screen/posts/{uid}'];
+
         return [
             'entity' => 'event_feedback_responses',
             // Replaced per event by the screen page.
             'data_url' => '/events/manage/screen/wall',
+            // One press shows or hides a comment, without opening it.
+            'row_actions' => [
+                ['label' => 'Show', 'icon' => 'fas fa-eye', 'class' => 'btn-outline-success', 'data' => ['wall_status' => EventScreens::SHOWN], 'when' => ['wall_status' => [EventScreens::WAITING, EventScreens::HIDDEN]]] + $press,
+                ['label' => 'Hide', 'icon' => 'fas fa-eye-slash', 'class' => 'btn-outline-secondary', 'data' => ['wall_status' => EventScreens::HIDDEN], 'when' => ['wall_status' => [EventScreens::WAITING, EventScreens::SHOWN]]] + $press,
+            ],
             'dt-options' => [
                 'columns' => [
                     ['data' => 'text', 'title' => 'Feedback', 'visible' => true, 'link' => true, 'form-schema-uid' => EventForms::WALL_POST, 'orderable' => false],
@@ -206,13 +215,15 @@ class EventTables
         return [
             'entity' => 'event_crew_members',
             'history' => true,
-            // Replaced per event by the crew page.
+            // One event's: /list/{table}?event={uid} (crewUrl()), also for the form of Add crew.
             'data_url' => '/events/manage/crew/data',
+            // Without a module that makes accounts nobody can be added.
+            ...(Accounts::available() ? ['create' => ['form' => EventForms::CREW_ADD, 'label' => 'Add crew', 'uid_from' => 'event']] : []),
             'dt-options' => [
                 'columns' => [
                     ['data' => 'name', 'title' => 'Name', 'visible' => true, 'link' => true, 'form-schema-uid' => EventForms::CREW, 'orderable' => false],
                     ['data' => 'duties_label', 'title' => 'Duties', 'visible' => true, 'orderable' => false],
-                    ['data' => 'address', 'title' => 'Email or mobile', 'visible' => true, 'orderable' => false],
+                    ['data' => 'address', 'title' => 'Email or WhatsApp', 'visible' => true, 'orderable' => false],
                     ['data' => 'signed_in_label', 'title' => 'Signed in', 'visible' => true, 'orderable' => false],
                 ],
                 'options' => ['pageLength' => 50, 'order' => [], 'responsive' => true],
@@ -248,6 +259,14 @@ class EventTables
     public static function ensureCrew()
     {
         return self::ensure(self::CREW, 'Crew', 'Who helps at an event, and with what', self::crew());
+    }
+
+    /** The list page with the crew of one event; null without the screens module. */
+    public static function crewUrl(Event $event): ?string
+    {
+        $table = self::ensureCrew();
+
+        return $table ? url("/list/{$table->uid}").'?event='.$event->uid : null;
     }
 
     public static function ensureCrewAttendees()

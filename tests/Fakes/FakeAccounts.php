@@ -17,7 +17,7 @@ class FakeAccounts
         Accounts::using(function (string $identifier, string $name) {
             $email = str_contains($identifier, '@');
             if (! $email && ! preg_match('/^\+?\d{10,15}$/', $identifier)) {
-                throw new \InvalidArgumentException('Please enter an email address or a mobile number.');
+                throw new \InvalidArgumentException('Please enter an email address, or a WhatsApp number with its country code.');
             }
             $by = $email ? ['email' => strtolower($identifier)] : ['phone' => $identifier];
 

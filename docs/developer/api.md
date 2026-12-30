@@ -144,7 +144,7 @@ Saved through foundation too, with the module's own rules. Who may not gets 404.
 
 | Under `/api/foundation/v1` | Who | Saves | Rules |
 |---|---|---|---|
-| `POST business-entity/store/event-crew?event={event uid}` | Admin | `contact` (email or mobile), `name`, `duties`: the account if there is none, the crew member and the duties. **409** `full`: the event has as many crew as allowed | `EventCrewRules` |
+| `POST business-entity/store/event-crew?event={event uid}` | Admin | `contact` (email or WhatsApp number with its country code), `name`, `duties`: the account if there is none, the crew member and the duties. **409** `full`: the event has as many crew as allowed | `EventCrewRules` |
 | `PUT business-entity/update/event-crew/{uid}` | Admin | `duties` | `EventCrewRules` |
 | `DELETE business-entity/delete/event-crew/{uid}` | Admin | Removes them; the account stays | `EventCrewRules` |
 | `PUT business-entity/update/event-check-in/{registration uid}` | Check-in | `person` (their place on the pass, 0: who registered), `at` (`day:{uid}`, `session:{uid}`; none: the event) | `CheckInRules` |

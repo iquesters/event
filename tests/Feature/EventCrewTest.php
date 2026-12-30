@@ -8,6 +8,7 @@ use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventCrewDuty;
 use Iquesters\Event\Models\EventCrewMember;
 use Iquesters\Event\Support\EventCrewRules;
+use Iquesters\Event\Support\EventTables;
 use Iquesters\Event\Tests\Fakes\FakeAccounts;
 use Iquesters\Event\Tests\Fakes\FakeNotifications;
 use Iquesters\Event\Tests\Fakes\WithCrew;
@@ -43,7 +44,7 @@ class EventCrewTest extends TestCase
     {
         $this->add($this->event)->assertCreated()
             ->assertJsonPath('message', "Added. We're sending the invitation.")
-            ->assertJsonPath('response_schema.data.redirect_url', 'reload');
+            ->assertJsonMissingPath('response_schema.data.redirect_url');
 
         $ravi = User::query()->where('email', 'ravi@example.test')->firstOrFail();
         $this->assertSame('Ravi Kumar', $ravi->name);
@@ -80,7 +81,7 @@ class EventCrewTest extends TestCase
         $this->assertSame([null, '+919800000001', '+919800000001'], [$message['recipient']['email'], $message['recipient']['phone'], $message['variables']['address']]);
 
         $this->add($this->event, ['contact' => '+919800000002', 'name' => 'Meera Das', 'duties' => ['attendees']])->assertCreated();
-        $answer = $this->getJson("/events/manage/{$this->event->uid}/crew/data")->assertOk();
+        $answer = $this->getJson("/events/manage/crew/data?event={$this->event->uid}")->assertOk();
         $this->assertSame([['Asha Rao', 'Check-in, Food', null], ['Meera Das', 'See attendees', 'Has not signed in yet']],
             array_map(fn ($row) => [$row['name'], $row['duties_label'], $row['signed_in_label']], $answer->json('response_schema.data')));
         foreach (['asha.rao@example.test', '9800000001', '9800000002'] as $whole) {
@@ -110,7 +111,7 @@ class EventCrewTest extends TestCase
     public function test_what_is_wrong_is_said_at_its_field_and_saves_nothing_not_even_the_account(): void
     {
         $users = User::query()->count();
-        $this->add($this->event, ['contact' => 'nonsense'])->assertStatus(422)->assertJsonPath('response_schema.errors.contact.0', 'Please enter an email address or a mobile number.');
+        $this->add($this->event, ['contact' => 'nonsense'])->assertStatus(422)->assertJsonPath('response_schema.errors.contact.0', 'Please enter an email address, or a WhatsApp number with its country code.');
         $this->add($this->event, ['duties' => []])->assertStatus(422)->assertJsonPath('response_schema.errors.duties.0', 'Tick at least one.');
         $this->add($this->event, ['name' => ''])->assertStatus(422);
         $this->add($this->event, ['duties' => ['everything']])->assertStatus(422);
@@ -184,7 +185,7 @@ class EventCrewTest extends TestCase
 
         foreach ([$others, $crew, $this->memberOf($this->club)] as $user) {
             $this->actingAs($user);
-            foreach (["/events/manage/{$this->event->uid}/crew", "/events/manage/{$this->event->uid}/crew/data", "/events/manage/{$this->event->uid}/crew/data/{$member->uid}", "/events/manage/crew/duties/{$this->event->uid}"] as $url) {
+            foreach (["/events/manage/crew/data?event={$this->event->uid}", "/events/manage/crew/data/{$member->uid}", "/events/manage/crew/duties/{$this->event->uid}"] as $url) {
                 $this->assertContains($this->get($url)->getStatusCode(), [403, 404], $url);
             }
             $this->add($this->event, ['contact' => 'x@example.test'])->assertNotFound();
@@ -195,16 +196,30 @@ class EventCrewTest extends TestCase
         $this->assertSame(5, EventCrewDuty::query()->count());
     }
 
-    public function test_the_page_has_the_link_the_form_and_the_button(): void
+    public function test_the_crew_are_on_the_standard_list_page_with_its_own_add_button(): void
     {
-        $this->get("/events/manage/{$this->event->uid}/crew")->assertOk()
-            ->assertSee(route('events.crew.show', $this->event->uid), false)->assertSee('Add crew')->assertSee('Copy link');
-        $this->get("/events/manage/{$this->event->uid}/links")->assertOk()->assertSee(route('events.manage.crew', $this->event->uid), false);
-        $this->assertSame(['contact', 'name', 'duties'], array_column($this->openedForm('event-crew-add')['fields'], 'id'));
+        $list = EventTables::crewUrl($this->event);
+        $this->assertMatchesRegularExpression('#/list/[^/]+\?event='.$this->event->uid.'$#', $list);
+        $this->get("/events/manage/{$this->event->uid}/links")->assertOk()->assertSee($list, false)
+            ->assertSee(route('events.crew.show', $this->event->uid), false)->assertSee('Copy crew link');
+        $this->get($list)->assertOk()->assertSee('data-form="event-crew-add"', false)->assertSee('data-uid="'.$this->event->uid.'"', false)->assertSee('Add crew');
 
-        // Without a module that makes accounts: no form, and nothing breaks.
+        $form = $this->openedForm('event-crew-add');
+        $this->assertSame(['contact', 'name', 'duties'], array_column($form['fields'], 'id'));
+        $this->assertSame('Email or WhatsApp number', $form['fields'][0]['label']);
+        $this->assertStringContainsString('country code', $form['fields'][0]['helperText']);
+
+        // The rows of one event only; without an event there are none.
+        $this->add($this->event)->assertCreated()->assertJsonMissingPath('response_schema.data.redirect_url');
+        $member = EventCrewMember::query()->sole();
+        $this->getJson("/events/manage/crew/data/{$member->uid}")->assertOk()->assertJsonPath('response_schema.data.uid', $member->uid);
+        foreach (['', '?event=', '?event[]='.$this->event->uid] as $query) {
+            $this->getJson("/events/manage/crew/data{$query}")->assertNotFound();
+        }
+
+        // Without a module that makes accounts: no button, and nothing breaks.
         FakeAccounts::forget();
-        $this->get("/events/manage/{$this->event->uid}/crew")->assertOk()->assertDontSee('Add crew');
+        $this->get(EventTables::crewUrl($this->event))->assertOk()->assertDontSee('Add crew');
         $this->add($this->event)->assertNotFound();
     }
 }

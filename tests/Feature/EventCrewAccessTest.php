@@ -102,7 +102,7 @@ class EventCrewAccessTest extends TestCase
         // Their dashboard too, but no page of the admins; and nothing for someone not in the crew.
         $this->actingAs($this->crew($this->event, array_keys(EventCrew::DUTIES)));
         $this->get("/events/crew/{$this->event->uid}")->assertOk();
-        foreach (['/events/manage', "/events/manage/{$this->event->uid}/crew", "/events/manage/{$this->event->uid}/links"] as $page) {
+        foreach (['/events/manage', "/events/manage/crew/data?event={$this->event->uid}", "/events/manage/{$this->event->uid}/links"] as $page) {
             $this->get($page)->assertForbidden();
         }
         $this->actingAs($this->makeUser('user'))->get("/events/crew/{$this->event->uid}")->assertForbidden();
