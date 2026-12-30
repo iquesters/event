@@ -10,10 +10,9 @@ use Iquesters\Event\Services\MealCounter;
 use Iquesters\Foundation\Services\Records\RecordHistory;
 use Iquesters\Foundation\Services\Records\RecordRefused;
 use Iquesters\Foundation\Services\Records\RecordRules;
-use Iquesters\Foundation\Support\LocalTime;
 use Iquesters\Foundation\System\Traits\Loggable;
 
-/** What the food counter's saves share: the scan and Undo (MealScanRules), and Food given (MealServingRules). */
+/** What the food counter's saves share: the scan (MealScanRules), and each person's food given or undone (MealServingRules). */
 abstract class MealRules implements RecordRules
 {
     use Loggable;
@@ -34,51 +33,36 @@ abstract class MealRules implements RecordRules
         return $event && EventMeals::asked($event) && EventAccess::may($user, $event, EventCrew::FOOD);
     }
 
-    /** The scan's event (allows() of an update). */
-    protected function eventOf(?string $uid): ?Event
-    {
-        $this->serving = EventMealServing::query()->with('registration.event')->where('uid', (string) $uid)->first();
-
-        return $this->serving?->registration?->event;
-    }
-
-    /** One save for a pass at a time: its registration is locked, then the scan is read again. */
-    protected function hold(): void
-    {
-        $this->registration = EventRegistration::query()->whereKey($this->serving->registration_id)->lockForUpdate()->firstOrFail()->setRelation('event', $this->event);
-        $this->serving = EventMealServing::query()->with('items')->whereKey($this->serving->id)->firstOrFail();
-    }
-
-    /**
-     * What this pass may still get; refused when that is nothing.
-     *
-     * @return array{kinds: array<string, int>, total: int}
-     */
-    protected function leftOrRefuse(): array
+    /** Refused when the pass isn't confirmed. */
+    protected function confirmedOrRefuse(): void
     {
         if ($why = TicketCode::notConfirmed($this->registration)) {
             throw new RecordRefused($why, 'not_confirmed');
         }
-        if ($this->registration->meals() === []) {
-            throw new RecordRefused(EventWords::t('No meal on this pass.'), 'no_meal', $this->who());
-        }
-        $left = $this->meals->left($this->registration);
-        if ($left['total'] === 0) {
-            $at = LocalTime::at($this->meals->givenAt($this->registration));
-            throw new RecordRefused('Already given at '.$at?->format(LocalTime::style($at->isToday() ? 'time' : 'daytime')).'.', 'already', $this->who());
-        }
-
-        return $left;
     }
 
-    /** @return array{name: ?string, people: int} */
-    protected function who(): array
+    /**
+     * The pass as the page shows it: a row for each person, those without their food first.
+     *
+     * @return array<string, mixed>
+     */
+    protected function pass(?EventMealServing $scan = null): array
     {
-        return ['name' => $this->registration->displayName(), 'people' => 1 + (int) $this->registration->guests];
+        $people = PassPeople::count($this->registration);
+
+        return [
+            'uid' => $scan?->uid,
+            // Where the pass doesn't say who eats what, its rows are meals: here is whose pass it is.
+            'title' => $this->registration->hasPeople() ? $people : $this->registration->displayName().', '.$people,
+            'short_code' => $this->registration->shortCode(),
+            'note' => $this->registration->checked_in_at ? null : 'Not checked in yet.',
+            'people' => $this->meals->people($this->registration),
+            'totals' => $this->meals->totals($this->event),
+        ];
     }
 
-    protected function say(RecordHistory $history, string $action, object $record, array $details = []): void
+    protected function say(RecordHistory $history, string $action, string $table, object $record): void
     {
-        $history->say('event.'.$action, ['event_meal_servings', (string) $record->uid], ['event' => $this->event->uid] + $details, (int) $this->event->organisation_id);
+        $history->say('event.'.$action, [$table, (string) $record->uid], ['event' => $this->event->uid], (int) $this->event->organisation_id);
     }
 }

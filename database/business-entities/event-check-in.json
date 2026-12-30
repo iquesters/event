@@ -1,0 +1,35 @@
+{
+    "name": "Event check-in",
+    "slug": "event-check-in",
+    "desc": "The people of a pass who came: each person at a day's entrance, at a session's door or at the event, and on the pass the time its first person came",
+    "output": "api",
+    "definition": {
+        "version": 2,
+        "parts": [
+            {
+                "alias": "pass",
+                "entity": "event_registrations",
+                "label": "Pass",
+                "fields": [
+                    {"field": "checked_in_at"}
+                ],
+                "meta_fields": []
+            },
+            {
+                "alias": "people",
+                "entity": "event_person_checkins",
+                "label": "Who came",
+                "link": {"type": "has_many", "to": "pass", "mode": "compose", "foreign_key": "registration_id", "rows": "sent"},
+                "fields": [
+                    {"field": "person"},
+                    {"field": "day_id"},
+                    {"field": "agenda_session_id"},
+                    {"field": "status"},
+                    {"field": "checked_in_at"},
+                    {"field": "checked_in_by"}
+                ],
+                "meta_fields": []
+            }
+        ]
+    }
+}

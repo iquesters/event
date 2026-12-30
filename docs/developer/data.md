@@ -51,8 +51,9 @@ $registration->edits;                 // newest last; ->lines() gives the change
 | --- | --- |
 | Someone in an event's crew | `event_crew_members`: the event and their account, no name or address of its own |
 | What they do there | `event_crew_duties`, one row for each duty |
-| A scan at the food counter, and what became of it | `event_meal_servings`: scanned, given (when, by whom) or undone |
-| What was handed out | `event_meal_serving_items`: the kind and how many |
+| Who came | `event_person_checkins`: a row for each person of a pass (`person`: their `position` in `event_registration_people`) at a day's entrance, a session's door or the event; when, by whom, perhaps undone. `event_registrations.checked_in_at`: when the first of them came. Not used any more: `event_day_checkins`, `event_agenda_session_reservations.checked_in_at` |
+| A scan at the food counter | `event_meal_servings`: when, by whom |
+| The food given | `event_meal_serving_items`: a row for each person's meal, the kind, when, by whom, perhaps undone (`person` empty: a free registration doesn't say who eats what) |
 
 Each has its meta table (`…_metas`), empty for now. A removed crew member's row is really deleted, so they can be added again.
 Booked meals stay in `event_registration_meals`; `MealCounter` says what is left: booked less given, never more than the pass's
@@ -104,7 +105,7 @@ counts are rows of `event_registration_meals` (`$registration->meals()`, `saveMe
 
 The agenda's statuses are master data too, and those columns hold the **id** of the row, not the word:
 `event_agenda_session_status` (planned, live, ended, cancelled), `event_agenda_action` and
-`event_agenda_change_status`. So are the crew's: `event_crew_status` (only active), `event_crew_duty` and `event_meal_serving_status`
+`event_agenda_change_status`. So are the crew's: `event_crew_status` (only active), `event_crew_duty`, `event_checkin_status` and `event_meal_serving_status`
 (scanned, given, undone). The models turn the id into the word and back (foundation `MasterStatus`); in a query
 use `MasterList::id('event_agenda_session_status', 'live')`. The code works with the keys, so an admin can change only the names.
 

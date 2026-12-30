@@ -12,63 +12,47 @@ use Iquesters\Foundation\Services\Records\RecordHistory;
 use Iquesters\Foundation\Services\Records\RecordRefused;
 
 /**
- * A pass scanned (or its code typed) at the food counter, and Undo of food that was given: one row
- * of event_meal_servings, through the entity API:
+ * A pass scanned (or its code typed) at the food counter: one row of event_meal_servings, through
+ * the entity API. Nobody has food yet; each person's is saved by MealServingRules.
  *   POST entity/store/event_meal_servings?event={uid}  {code}
- *   PUT  entity/update/event_meal_servings/{uid}       {undo: true}
  */
 class MealScanRules extends MealRules
 {
     public function allows(?Authenticatable $user, string $action, ?string $uid, array $input): bool
     {
-        return match ($action) {
-            'create' => $this->serves($user, is_string($input['event'] ?? null) ? Event::query()->where('uid', $input['event'])->first() : null),
-            'update' => ! empty($input['undo']) && $this->serves($user, $this->eventOf($uid)),
-            default => false,
-        };
+        return $action === 'create' && $this->serves($user, is_string($input['event'] ?? null) ? Event::query()->where('uid', $input['event'])->first() : null);
     }
 
     public function prepare(string $action, ?string $uid, array $input): array
     {
-        if ($action === 'update') {
-            $this->hold();
-            if ($this->serving->status !== EventMealServing::GIVEN) {
-                throw new RecordRefused('This is undone already.', 'not_given');
-            }
-
-            return ['status' => EventMealServing::UNDONE];
-        }
-
-        $found = TicketCode::find($this->event, Validator::validate($input, ['code' => ['required', 'string', 'max:500']])['code']);
+        $code = Validator::validate($input, ['code' => ['required', 'string', 'max:500']])['code'];
+        $found = TicketCode::find($this->event, $code);
         if (! $found instanceof EventRegistration) {
-            throw new RecordRefused(TicketCode::why($found), $found);
+            throw new RecordRefused(TicketCode::why($found, $code), $found);
         }
         $this->registration = $found;
-        $this->leftOrRefuse();
+        $this->confirmedOrRefuse();
+        $people = $this->meals->people($found);
+        if (array_filter($people, fn (array $row) => ! $row['none']) === []) {
+            throw new RecordRefused(EventWords::t('No meal on this pass.'), 'no_meal');
+        }
+        // The page still shows who got it, and when.
+        if (array_filter($people, fn (array $row) => $row['send'] !== null) === []) {
+            throw new RecordRefused(EventWords::t('All the food on this pass is given.'), 'already', $this->pass());
+        }
 
         return ['registration_id' => $found->id, 'status' => EventMealServing::SCANNED];
     }
 
     public function history(string $action, object $record, RecordHistory $history): void
     {
-        $action === 'create'
-            ? $this->say($history, 'food_scanned', $record)
-            : $this->say($history, 'food_undone', $record, ['meals' => (int) $this->serving->items->sum('quantity')]);
+        $this->say($history, 'food_scanned', 'event_meal_servings', $record);
     }
 
     public function saved(string $action, object $record): mixed
     {
-        static::logInfo($action === 'create' ? 'Pass scanned for food' : 'Food undone', ['event' => $this->event->uid, 'registration' => $this->registration->uid, 'by' => auth()->id()]);
-        $answer = ['uid' => $record->uid] + $this->who() + ['totals' => $this->meals->totals($this->event)];
-        if ($action === 'update') {
-            return new RecordAnswer($answer, 'Undone for '.$this->registration->displayName().'.');
-        }
-        $left = $this->meals->left($this->registration);
+        static::logInfo('Pass scanned for food', ['event' => $this->event->uid, 'registration' => $this->registration->uid, 'by' => auth()->id()]);
 
-        return new RecordAnswer($answer + [
-            'left' => $left['total'],
-            'kinds' => array_map(fn (string $kind) => ['meal' => $kind, 'label' => EventRegistration::mealLabel($kind), 'left' => $left['kinds'][$kind]], array_map('strval', array_keys($left['kinds']))),
-            'note' => $this->registration->checked_in_at ? null : 'Not checked in yet.',
-        ], 'Scanned.');
+        return new RecordAnswer($this->pass(EventMealServing::query()->where('uid', $record->uid)->first()), 'Scanned.');
     }
 }

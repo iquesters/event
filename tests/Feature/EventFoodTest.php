@@ -6,9 +6,10 @@ use Illuminate\Support\Carbon;
 use Illuminate\Testing\TestResponse;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventMealServing;
+use Iquesters\Event\Models\EventMealServingItem;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Support\EventCrew;
-use Iquesters\Event\Support\MealServingRules;
+use Iquesters\Event\Support\EventMeals;
 use Iquesters\Event\Tests\Fakes\WithCrew;
 use Iquesters\Event\Tests\TestCase;
 use Iquesters\Foundation\Models\Activity;
@@ -43,14 +44,30 @@ class EventFoodTest extends TestCase
         return $this->postJson(self::FOUNDATION.'/entity/store/event_meal_servings?event='.($event ?? $this->event)->uid, ['code' => $code]);
     }
 
-    private function give(string $scan, array $meals): TestResponse
+    /** One person's food (their place on the pass), or, from a free pass, a meal of this kind. */
+    private function give(string $scan, int|string $who): TestResponse
     {
-        return $this->putJson(self::FOUNDATION.'/business-entity/update/'.MealServingRules::SERVING.'/'.$scan, ['meals' => $meals]);
+        return $this->postJson(self::FOUNDATION.'/entity/store/event_meal_serving_items?scan='.$scan, is_int($who) ? ['person' => $who] : ['meal' => $who]);
     }
 
-    private function undo(string $scan): TestResponse
+    private function undo(string $item): TestResponse
     {
-        return $this->putJson(self::FOUNDATION.'/entity/update/event_meal_servings/'.$scan, ['undo' => true]);
+        return $this->putJson(self::FOUNDATION.'/entity/update/event_meal_serving_items/'.$item, ['undo' => true]);
+    }
+
+    /** A paid pass: [name => meal or none]. */
+    private function named(array $people): EventRegistration
+    {
+        $pass = $this->registered($this->event, ['guests' => count($people) - 1, 'name' => array_key_first($people)], array_count_values(array_filter($people)));
+        $pass->savePeople(array_map(fn (string $name, ?string $meal) => ['name' => $name, 'meal' => $meal], array_keys($people), $people));
+
+        return $pass->fresh();
+    }
+
+    /** The rows as the page shows them: [name, meal, when, why nothing]. */
+    private function rows(TestResponse $answer, string $in = 'data'): array
+    {
+        return array_map(fn (array $row) => [$row['name'], $row['meal']['label'] ?? null, $row['done'], $row['none']], $answer->json("response_schema.{$in}.people"));
     }
 
     /** Scan a pass; the scan's uid. */
@@ -64,42 +81,57 @@ class EventFoodTest extends TestCase
         $answer->assertStatus(409)->assertJsonPath('message', $message)->assertJsonPath('response_schema.errors.code', $code);
     }
 
-    public function test_the_scan_and_the_food_given_are_saved_each_with_its_time_and_person(): void
+    public function test_each_person_gets_their_own_food_and_who_is_without_is_first(): void
     {
-        $pass = $this->registered($this->event, ['guests' => 2], ['veg' => 2, 'non_veg' => 1]);
-        $answer = $this->scan($pass->uid)->assertCreated();
-        $data = $answer->json('response_schema.data');
-        $this->assertSame(['Asha Rao', 3, 3, 'Not checked in yet.'], [$data['name'], $data['people'], $data['left'], $data['note']]);
-        $this->assertSame([['meal' => 'veg', 'label' => 'Veg', 'left' => 2], ['meal' => 'non_veg', 'label' => 'Non-veg', 'left' => 1]], $data['kinds']);
-        $row = EventMealServing::query()->sole();
-        $this->assertSame([$pass->id, 'scanned', '2027-01-03 13:04:00', $this->ravi->id, null, null], [$row->registration_id, $row->status, (string) $row->created_at, (int) $row->created_by, $row->given_at, $row->given_by]);
-        $this->assertSame(0, $row->items()->count());
+        $pass = $this->named(['Asha Rao' => 'veg', 'Ravi Rao' => 'non_veg', 'Mina Rao' => null, 'Tuli Rao' => 'veg']);
+        $answer = $this->scan($pass->uid)->assertCreated()->assertJsonPath('response_schema.data.title', '4 people')->assertJsonPath('response_schema.data.short_code', $pass->fresh()->short_code)
+            ->assertJsonPath('response_schema.data.note', 'Not checked in yet.')
+            ->assertJsonPath('response_schema.data.people.0.meal', ['label' => 'Veg', 'mark' => 'veg'])->assertJsonPath('response_schema.data.people.1.meal', ['label' => 'Non-veg', 'mark' => 'non_veg']);
+        $this->assertSame([['Asha Rao', 'Veg', null, null], ['Ravi Rao', 'Non-veg', null, null], ['Tuli Rao', 'Veg', null, null], ['Mina Rao', null, null, 'No meal']], $this->rows($answer));
+        // The scan is saved with its time and person; nobody has food yet.
+        $scan = EventMealServing::query()->sole();
+        $this->assertSame([$pass->id, 'scanned', '2027-01-03 13:04:00', $this->ravi->id, 0], [$scan->registration_id, $scan->status, (string) $scan->created_at, (int) $scan->created_by, $scan->items()->count()]);
 
         // The other counter's crew gives it, a minute later.
         Carbon::setTestNow('2027-01-03 13:05:00');
         $meera = $this->crew($this->event, [EventCrew::FOOD]);
         $this->actingAs($meera);
-        $this->give($row->uid, ['veg' => 2, 'non_veg' => 0])->assertOk()->assertJsonPath('message', 'Food given to Asha Rao: 2 Veg.')
-            ->assertJsonPath('response_schema.data.totals', [['meal' => 'veg', 'label' => 'Veg', 'given' => 2, 'booked' => 2], ['meal' => 'non_veg', 'label' => 'Non-veg', 'given' => 0, 'booked' => 1]]);
-        $row = $row->fresh();
-        $this->assertSame(['given', '2027-01-03 13:05:00', $meera->id, $this->ravi->id], [$row->status, (string) $row->given_at, $row->given_by, (int) $row->created_by]);
-        $this->assertSame([['veg', 2, 'active']], $row->items->map(fn ($i) => [$i->meal, $i->quantity, $i->status])->all());
+        $this->give($scan->uid, 1)->assertCreated()->assertJsonPath('message', 'Food given: Ravi Rao.')
+            ->assertJsonPath('response_schema.data.totals', [['meal' => 'veg', 'label' => 'Veg', 'given' => 0, 'booked' => 2], ['meal' => 'non_veg', 'label' => 'Non-veg', 'given' => 1, 'booked' => 1]]);
+        $item = EventMealServingItem::query()->sole();
+        $this->assertSame([1, 'non_veg', 'given', '2027-01-03 13:05:00', $meera->id], [$item->person, $item->meal, $item->status, (string) $item->given_at, $item->given_by]);
 
-        // The other guest comes later: only what is left; then nothing is.
+        // Later, the same pass: those still without food first, below them who has it and since when.
         Carbon::setTestNow('2027-01-03 13:20:00');
-        $second = $this->scan($pass->uid)->assertCreated()->assertJsonPath('response_schema.data.kinds', [['meal' => 'non_veg', 'label' => 'Non-veg', 'left' => 1]])->json('response_schema.data.uid');
-        $this->give($second, ['non_veg' => 1])->assertOk();
-        Carbon::setTestNow('2027-01-03 13:30:00');
-        $this->refused($this->scan($pass->uid), 'already', 'Already given at 1:20 PM.');
-        $this->assertSame(2, EventMealServing::query()->count());
-        // One for the whole event, also on its second day.
-        Carbon::setTestNow('2027-01-04 13:00:00');
-        $this->scan($pass->uid)->assertStatus(409)->assertJsonPath('response_schema.errors.name', 'Asha Rao')->assertJsonPath('response_schema.errors.people', 3);
+        $second = $this->scan($pass->uid)->assertCreated();
+        $this->assertSame([['Asha Rao', 'Veg', null, null], ['Tuli Rao', 'Veg', null, null], ['Ravi Rao', 'Non-veg', 'Given 3 Jan, 1:05 PM', null], ['Mina Rao', null, null, 'No meal']], $this->rows($second));
+        foreach ([0, 3] as $person) {
+            $this->give($second->json('response_schema.data.uid'), $person)->assertCreated();
+        }
 
-        // The log: counts, no name.
+        // All given: refused, no scan saved, and the page still shows who and when. Also on the event's second day.
+        Carbon::setTestNow('2027-01-04 13:00:00');
+        $this->refused($all = $this->scan($pass->uid), 'already', 'All the food on this pass is given.');
+        $this->assertSame(['Asha Rao', 'Veg', 'Given 3 Jan, 1:20 PM', null], $this->rows($all, 'errors')[0]);
+        $this->assertSame(2, EventMealServing::query()->count());
+
+        // The log: no name.
         $log = Activity::query()->with('metas')->where('action', 'like', 'event.food%')->orderBy('id')->get();
-        $this->assertSame(['event.food_scanned', 'event.food_given', 'event.food_scanned', 'event.food_given'], $log->pluck('action')->all());
-        $this->assertStringNotContainsString('Asha', $log->toJson());
+        $this->assertSame(['event.food_scanned', 'event.food_given', 'event.food_scanned', 'event.food_given', 'event.food_given'], $log->pluck('action')->all());
+        $this->assertStringNotContainsString('Rao', $log->toJson());
+    }
+
+    public function test_a_free_pass_does_not_say_who_eats_what_so_its_rows_are_meals(): void
+    {
+        $pass = $this->registered($this->event, ['guests' => 2], ['veg' => 2, 'non_veg' => 1]);
+        $answer = $this->scan($pass->uid)->assertCreated()->assertJsonPath('response_schema.data.title', 'Asha Rao, 3 people');
+        $this->assertSame([['', 'Veg', null, null], ['', 'Veg', null, null], ['', 'Non-veg', null, null]], $this->rows($answer));
+        $scan = $answer->json('response_schema.data.uid');
+        $this->assertSame([['', 'Veg', null, null], ['', 'Non-veg', null, null], ['', 'Veg', 'Given 3 Jan, 1:04 PM', null]], $this->rows($this->give($scan, 'veg')->assertCreated()->assertJsonPath('message', 'Food given: Veg.')));
+        $this->give($scan, 'veg')->assertCreated();
+        $this->refused($this->give($scan, 'veg'), 'already', 'No Veg left on this pass.');
+        $this->refused($this->give($scan, 'jain'), 'already', 'No jain left on this pass.');
+        $this->assertNull(EventMealServingItem::query()->first()->person);
     }
 
     public function test_scanned_and_never_given_counts_as_nothing(): void
@@ -107,58 +139,74 @@ class EventFoodTest extends TestCase
         $pass = $this->registered($this->event, [], ['veg' => 1]);
         $pass->update(['checked_in_at' => now()]);
         $this->scanned($pass);
-        $this->scan($pass->uid)->assertCreated()->assertJsonPath('response_schema.data.left', 1)->assertJsonPath('response_schema.data.note', null);
+        $this->scan($pass->uid)->assertCreated()->assertJsonPath('response_schema.data.people.0.done', null)->assertJsonPath('response_schema.data.note', null);
         $this->getJson("/events/crew/{$this->event->uid}/food/data")->assertOk()->assertJsonPath('response_schema.data.0', ['meal' => 'veg', 'label' => 'Veg', 'given' => 0, 'booked' => 1]);
         $this->assertSame(['scanned', 'scanned'], EventMealServing::query()->get()->pluck('status')->all());
     }
 
-    public function test_never_more_than_is_left_also_with_two_counters_and_a_double_tap(): void
+    public function test_never_twice_also_with_two_counters_and_a_double_slide(): void
     {
-        $pass = $this->registered($this->event, ['guests' => 2], ['veg' => 2, 'non_veg' => 1]);
+        $pass = $this->named(['Asha Rao' => 'veg', 'Ravi Rao' => null]);
         [$one, $two] = [$this->scanned($pass), $this->scanned($pass)];
-        $this->refused($this->give($one, ['veg' => 3]), 'too_many', 'Only 2 Veg left on this pass.');
-        $this->refused($this->give($one, ['jain' => 1]), 'too_many', 'Only 0 jain left on this pass.');
-        $this->give($one, ['veg' => 0])->assertStatus(422);
-        $this->give($one, [])->assertStatus(422);
-        $this->give($one, ['veg' => -1])->assertStatus(422);
-
-        $this->give($one, ['veg' => 2])->assertOk();
-        // The same tap again; and the other counter, which still shows 2 Veg.
-        $this->refused($this->give($one, ['veg' => 2]), 'given', 'This food is given already: scan the pass again for the rest.');
-        $this->refused($this->give($two, ['veg' => 2, 'non_veg' => 1]), 'too_many', 'Only 0 Veg left on this pass.');
-        $this->give($two, ['non_veg' => 1])->assertOk();
-        $this->refused($this->give($two, ['non_veg' => 1]), 'already', 'Already given at 1:04 PM.');
-        $this->getJson("/events/crew/{$this->event->uid}/food/data")->assertJsonPath('response_schema.data.0.given', 2)->assertJsonPath('response_schema.data.1.given', 1);
+        foreach ([2, -1] as $nobody) {
+            $this->give($one, $nobody)->assertStatus(422);
+        }
+        $this->give($one, 'veg')->assertStatus(422);
+        $this->refused($this->give($one, 1), 'no_meal', 'No meal for Ravi Rao.');
+        $this->give($one, 0)->assertCreated();
+        // The same slide again; and the other counter, which still shows it: it gets the pass as it is.
+        $this->refused($this->give($one, 0), 'already', 'Asha Rao has their food already.');
+        $this->refused($again = $this->give($two, 0), 'already', 'Asha Rao has their food already.');
+        $this->assertSame(['Asha Rao', 'Veg', 'Given 3 Jan, 1:04 PM', null], $this->rows($again, 'errors')[0]);
+        $this->assertSame(1, EventMealServingItem::query()->count());
     }
 
     public function test_another_kind_chosen_after_eating_is_no_second_meal(): void
     {
         $pass = $this->registered($this->event, ['guests' => 1], ['veg' => 2]);
-        $this->give($this->scanned($pass), ['veg' => 1])->assertOk();
-        // One of the two is non-veg now: one meal is left of either kind.
-        $pass->saveMeals(['veg' => 1, 'non_veg' => 1]);
-        $this->scan($pass->uid)->assertCreated()->assertJsonPath('response_schema.data.left', 1)->assertJsonPath('response_schema.data.kinds.0.meal', 'non_veg');
+        $scan = $this->scanned($pass);
+        $this->give($scan, 'veg')->assertCreated();
+        // Both are non-veg now: one meal is left.
         $pass->saveMeals(['non_veg' => 2]);
-        $scan = $this->scan($pass->uid)->assertJsonPath('response_schema.data.left', 1)->json('response_schema.data.uid');
-        $this->refused($this->give($scan, ['non_veg' => 2]), 'too_many', 'Only 1 left on this pass.');
-        $this->give($scan, ['non_veg' => 1])->assertOk();
-        $this->scan($pass->uid)->assertStatus(409);
+        $this->give($scan, 'non_veg')->assertCreated();
+        $this->refused($this->give($scan, 'non_veg'), 'already', 'No Non-veg left on this pass.');
+
+        $named = $this->named(['Asha Rao' => 'veg']);
+        $this->give($this->scanned($named), 0)->assertCreated();
+        $named->savePeople([['name' => 'Asha Rao', 'meal' => 'non_veg']]);
+        $this->refused($this->scan($named->uid), 'already', 'All the food on this pass is given.');
     }
 
-    public function test_undo_gives_it_back_once_and_the_row_stays(): void
+    public function test_an_admin_undoes_one_persons_food_and_the_row_stays_crew_cannot(): void
     {
-        $pass = $this->registered($this->event, [], ['veg' => 1]);
+        $pass = $this->named(['Asha Rao' => 'veg', 'Ravi Rao' => 'veg']);
         $scan = $this->scanned($pass);
-        $this->undo($scan)->assertStatus(409);
-        $this->give($scan, ['veg' => 1])->assertOk();
-        Carbon::setTestNow('2027-01-03 13:06:00');
-        $this->undo($scan)->assertOk()->assertJsonPath('message', 'Undone for Asha Rao.')->assertJsonPath('response_schema.data.totals.0.given', 0);
-        $this->undo($scan)->assertStatus(409);
-        $row = EventMealServing::query()->sole();
-        $this->assertSame(['undone', '2027-01-03 13:04:00', '2027-01-03 13:06:00', $this->ravi->id, 1], [$row->status, (string) $row->given_at, (string) $row->updated_at, (int) $row->updated_by, $row->items()->count()]);
-        // Given from an undone scan: no; scanned again: yes.
-        $this->refused($this->give($scan, ['veg' => 1]), 'undone', 'This was undone: scan the pass again.');
-        $this->give($this->scanned($pass), ['veg' => 1])->assertOk();
+        $this->give($scan, 0)->assertCreated();
+        $this->give($scan, 1)->assertCreated();
+        $item = EventMealServingItem::query()->where('person', 0)->sole();
+        $this->undo($item->uid)->assertNotFound();
+        $this->get("/events/crew/{$this->event->uid}/food")->assertOk()->assertSee('undo: false ?', false)->assertSeeInOrder(['class="breadcrumb"', route('events.crew.show', $this->event->uid), 'Crew', 'Food'], false)->assertDontSee('ui-page-tabs');
+        $this->assertSame('given', $item->fresh()->status);
+
+        $this->actingAs($this->admin);
+        $this->get("/events/crew/{$this->event->uid}/food")->assertOk()->assertSee('undo: true ?', false)->assertViewHas('totals', fn (array $kinds) => [$kinds[0]['label'], $kinds[0]['given'], $kinds[0]['booked']] === ['Veg', 2, 2])->assertSeeInOrder(['id="scan-numbers"', 'Scan Pass', 'start: { totals: ['], false);
+        // Also hours later, by scanning the pass: each row says which meal it is.
+        Carbon::setTestNow('2027-01-03 16:00:00');
+        $this->assertSame($item->uid, $this->scan($pass->uid)->assertStatus(409)->json('response_schema.errors.people.0.uid'));
+        $back = $this->undo($item->uid)->assertOk()->assertJsonPath('message', 'Undone: Asha Rao.')->assertJsonPath('response_schema.data.totals.0.given', 1)->assertJsonPath('response_schema.data.uid', $scan);
+        $this->assertSame([['Asha Rao', 'Veg', null, null], ['Ravi Rao', 'Veg', 'Given 3 Jan, 1:04 PM', null]], $this->rows($back));
+        $this->undo($item->uid)->assertStatus(409);
+        $row = $item->fresh();
+        $this->assertSame(['undone', '2027-01-03 13:04:00', '2027-01-03 16:00:00', $this->admin->id], [$row->status, (string) $row->given_at, (string) $row->updated_at, (int) $row->updated_by]);
+        // Given again.
+        $this->actingAs($this->ravi);
+        $this->give($scan, 0)->assertCreated();
+    }
+
+    public function test_the_mark_in_front_of_a_meal(): void
+    {
+        $marks = ['veg' => 'veg', 'jain' => 'veg', 'vegan' => 'veg', 'non_veg' => 'non_veg', 'Non-veg' => 'non_veg', 'nonveg' => 'non_veg', 'eggs' => null];
+        $this->assertSame($marks, array_combine(array_keys($marks), array_map(EventMeals::mark(...), array_keys($marks))));
     }
 
     public function test_no_food_without_a_confirmed_pass_of_this_event_with_a_meal(): void
@@ -173,7 +221,7 @@ class EventFoodTest extends TestCase
         $this->refused($this->scan($cancelled->uid), 'not_confirmed', 'This registration is cancelled.');
         $this->refused($this->scan($elsewhere->uid), 'other_event', 'This pass is for another event.');
         $this->refused($this->scan($none->uid), 'no_meal', 'No meal on this pass.');
-        $this->refused($this->scan('nonsense'), 'not_found', 'No ticket with this code at this event.');
+        $this->refused($this->scan('nonsense'), 'not_found', 'No ticket with the code nonsense at this event.');
         $this->scan('')->assertStatus(422);
         $this->assertSame(0, EventMealServing::query()->count());
 
@@ -181,29 +229,34 @@ class EventFoodTest extends TestCase
         $pass = $this->registered($this->event, [], ['veg' => 1]);
         $scan = $this->scanned($pass);
         $pass->update(['status' => EventRegistration::STATUS_CANCELLED]);
-        $this->refused($this->give($scan, ['veg' => 1]), 'not_confirmed', 'This registration is cancelled.');
+        $this->refused($this->give($scan, 'veg'), 'not_confirmed', 'This registration is cancelled.');
     }
 
     public function test_only_those_who_do_food_there_save_anything(): void
     {
         $pass = $this->registered($this->event, [], ['veg' => 1]);
         $scan = $this->scanned($pass);
+        $this->give($scan, 'veg')->assertCreated();
+        $item = EventMealServingItem::query()->sole()->uid;
         $other = $this->makeEvent($this->club, ['meal_mode' => 'included']);
         foreach ([$this->crew($this->event, [EventCrew::CHECK_IN]), $this->crew($other, [EventCrew::FOOD]), $this->memberOf($this->club), $this->memberOf($this->makeOrganisation('Others'), 'admin')] as $user) {
             $this->actingAs($user);
             $this->scan($pass->uid)->assertNotFound();
-            $this->give($scan, ['veg' => 1])->assertNotFound();
-            $this->undo($scan)->assertNotFound();
+            $this->give($scan, 'veg')->assertNotFound();
+            $this->undo($item)->assertNotFound();
         }
         // Nothing else of the rows can be written, and none deleted.
         $this->actingAs($this->ravi);
-        $this->putJson(self::FOUNDATION.'/entity/update/event_meal_servings/'.$scan, ['status' => 'given'])->assertNotFound();
-        $this->deleteJson(self::FOUNDATION.'/entity/delete/event_meal_servings/'.$scan)->assertNotFound();
-        $this->postJson(self::FOUNDATION.'/business-entity/store/'.MealServingRules::SERVING, ['meals' => ['veg' => 1]])->assertNotFound();
-        $this->assertSame('scanned', EventMealServing::query()->sole()->status);
+        foreach (['event_meal_servings/'.$scan, 'event_meal_serving_items/'.$item] as $row) {
+            $this->putJson(self::FOUNDATION.'/entity/update/'.$row, ['status' => 'given'])->assertNotFound();
+            $this->deleteJson(self::FOUNDATION.'/entity/delete/'.$row)->assertNotFound();
+        }
+        $this->postJson(self::FOUNDATION.'/entity/store/event_meal_serving_items', ['meal' => 'veg'])->assertNotFound();
+        $this->assertSame(['scanned', 'given'], [EventMealServing::query()->sole()->status, EventMealServingItem::query()->sole()->status]);
         // The admin does food too.
         $this->actingAs($this->admin);
-        $this->give($scan, ['veg' => 1])->assertOk();
-        $this->get("/events/crew/{$this->event->uid}/food")->assertOk()->assertSee('Food given');
+        $second = $this->registered($this->event, [], ['veg' => 1]);
+        $this->give($this->scanned($second), 'veg')->assertCreated();
+        $this->get("/events/crew/{$this->event->uid}/food")->assertOk()->assertSee('Give Food');
     }
 }

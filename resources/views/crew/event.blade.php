@@ -8,7 +8,7 @@
     <div>
         <div class="small text-muted">Crew</div>
         <h1 class="fs-5 mb-1">{{ $event->title }}</h1>
-        <div class="small text-muted">{{ \Iquesters\Foundation\Support\LocalTime::show($event->starts_at, 'daytime') }}</div>
+        <div class="small text-muted">{{ \Iquesters\Event\Support\PassPeople::time($event->starts_at, 'daytime') }}</div>
         @if ($event->place() !== '')
             <div class="small text-muted">{{ $event->place() }}</div>
         @endif

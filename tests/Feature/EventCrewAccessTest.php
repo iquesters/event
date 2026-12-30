@@ -2,6 +2,7 @@
 
 namespace Iquesters\Event\Tests\Feature;
 
+use Illuminate\Support\Facades\Route;
 use Iquesters\Event\Enums\Module;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventAgendaSession;
@@ -66,7 +67,7 @@ class EventCrewAccessTest extends TestCase
         $pass = $this->registered($this->event, [], ['veg' => 1]);
 
         return match ($duty) {
-            EventCrew::CHECK_IN => ['POST', "/events/manage/{$this->event->uid}/check-in", ['code' => $pass->uid, 'at' => 'day:'.$this->event->days()->first()->uid]],
+            EventCrew::CHECK_IN => ['PUT', self::FOUNDATION.'/business-entity/update/event-check-in/'.$pass->uid, ['person' => 0, 'at' => 'day:'.$this->event->days()->first()->uid]],
             EventCrew::FOOD => ['POST', self::FOUNDATION.'/entity/store/event_meal_servings?event='.$this->event->uid, ['code' => $pass->uid]],
             EventCrew::AGENDA => ['PUT', self::FOUNDATION.'/business-entity/update/event-agenda/'.$this->event->uid, ['action' => 'start', 'session' => $this->talk->uid, 'token' => AgendaRun::token(app(EventSchedule::class)->agenda($this->event))]],
             EventCrew::SCREEN => ['PUT', "/events/manage/screen/posts/{$this->comment->uid}", ['wall_status' => EventScreens::SHOWN]],
@@ -98,11 +99,11 @@ class EventCrewAccessTest extends TestCase
         }
         $this->assertSame([EventAgendaSession::STATUS_LIVE, EventScreens::SHOWN], [$this->talk->fresh()->status, $this->comment->fresh()->wall_status]);
 
-        // Their dashboard too, but no other page of such a site; and nothing for someone not in the crew.
+        // Their dashboard too, but no page of the admins; and nothing for someone not in the crew.
         $this->actingAs($this->crew($this->event, array_keys(EventCrew::DUTIES)));
         $this->get("/events/crew/{$this->event->uid}")->assertOk();
         foreach (['/events/manage', "/events/manage/{$this->event->uid}/crew", "/events/manage/{$this->event->uid}/links"] as $page) {
-            $this->get($page)->assertRedirect(route('host.start'));
+            $this->get($page)->assertForbidden();
         }
         $this->actingAs($this->makeUser('user'))->get("/events/crew/{$this->event->uid}")->assertForbidden();
     }
@@ -162,7 +163,8 @@ class EventCrewAccessTest extends TestCase
     {
         $this->registered($this->event, ['guests' => 2], ['veg' => 2, 'non_veg' => 1]);
         $day = $this->event->days()->first();
-        app(EventSchedule::class)->checkInDay($this->registered($this->event, ['name' => 'Bina']), $day);
+        $this->actingAs($this->admin);
+        $this->checkIn($this->registered($this->event, ['name' => 'Bina']), 0, ['at' => 'day:'.$day->uid])->assertOk();
 
         foreach ([$this->crew($this->event, array_keys(EventCrew::DUTIES)), $this->admin] as $user) {
             $this->actingAs($user)->get("/events/crew/{$this->event->uid}")->assertOk()
@@ -175,6 +177,40 @@ class EventCrewAccessTest extends TestCase
         $this->get("/events/crew/{$this->event->uid}")->assertOk()->assertDontSee('waiting')->assertDontSee('given');
         $this->get("/events/crew/{$this->event->uid}/food")->assertNotFound();
         $this->get("/events/manage/{$this->event->uid}/screen")->assertNotFound();
+    }
+
+    public function test_crew_land_on_their_dashboard_and_get_in_where_the_site_is_for_hosts_only(): void
+    {
+        ConfProvider::from(FoundationModule::FOUNDATION)->host_admins_only = true;
+        Route::middleware(['web', 'auth'])->get('/dashboard', fn () => 'the site\'s own')->name('dashboard');
+        Route::getRoutes()->refreshNameLookups();
+        $lands = fn ($user) => $this->actingAs($user)->get('/dashboard');
+
+        $crew = $this->crew($this->event, [EventCrew::FOOD]);
+        $lands($crew)->assertRedirect(route('events.crew.show', $this->event->uid));
+        // Their own pages of the site, like any member's; the admins' pages stay closed.
+        $this->get('/events')->assertOk();
+        $this->get("/events/manage/{$this->event->uid}/attendees")->assertForbidden();
+
+        // Of several events: the one that is on, then the next one, and a cancelled one last.
+        $next = $this->fullEvent(['starts_at' => now()->addDays(3), 'ends_at' => now()->addDays(3)->addHours(5)]);
+        $this->crew($next, [EventCrew::FOOD], $crew);
+        $lands($crew)->assertRedirect(route('events.crew.show', $this->event->uid));
+        $this->event->update(['status' => Event::STATUS_CANCELLED]);
+        $lands($crew)->assertRedirect(route('events.crew.show', $next->uid));
+
+        // Its time is over, or they are removed: out, like everyone who is no host.
+        $this->travelTo($next->ends_at->copy()->addHours(25));
+        $lands($crew)->assertRedirect(route('host.start'));
+        $this->get('/events')->assertRedirect(route('host.start'));
+        $this->travelBack();
+        EventCrewMember::query()->where('user_id', $crew->id)->delete();
+        $lands($crew)->assertRedirect(route('host.start'));
+
+        // The admin, also one who is crew somewhere, keeps the site's own dashboard.
+        $this->crew($next, [EventCrew::FOOD], $this->admin);
+        $lands($this->admin)->assertOk()->assertSee('own');
+        $lands($this->makeUser('user'))->assertRedirect(route('host.start'));
     }
 
     public function test_the_link_alone_opens_nothing(): void

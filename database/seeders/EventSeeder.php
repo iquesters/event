@@ -8,6 +8,7 @@ use Iquesters\Event\Models\EventAgendaChange;
 use Iquesters\Event\Models\EventAgendaSession;
 use Iquesters\Event\Models\EventCrewMember;
 use Iquesters\Event\Models\EventMealServing;
+use Iquesters\Event\Models\EventPersonCheckIn;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Support\EventCrew;
 use Iquesters\Event\Support\EventForms;
@@ -112,6 +113,7 @@ class EventSeeder extends BaseSeeder
         'event_tickets' => ['table_name' => 'event_tickets', 'fields' => [], 'parent' => ['events', 'event_id'], 'api_writes' => false],
         'event_days' => ['table_name' => 'event_days', 'fields' => [], 'parent' => ['events', 'event_id'], 'api_writes' => false],
         'event_day_checkins' => ['table_name' => 'event_day_checkins', 'fields' => [], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false],
+        'event_person_checkins' => ['table_name' => 'event_person_checkins', 'fields' => [], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false, 'lists' => ['status' => EventPersonCheckIn::STATUS_LIST]],
         'event_places' => ['table_name' => 'event_places', 'fields' => [], 'personal' => ['person'], 'parent' => ['events', 'event_id'], 'api_writes' => false],
         'event_rooms' => ['table_name' => 'event_rooms', 'fields' => [], 'parent' => ['events', 'event_id'], 'api_writes' => false],
         'event_agenda_sessions' => ['table_name' => 'event_agenda_sessions', 'fields' => [], 'personal' => ['title', 'speakers'], 'parent' => ['events', 'event_id'], 'api_writes' => false, 'lists' => ['status' => EventAgendaSession::STATUS_LIST], 'meta_fields' => [
@@ -135,7 +137,7 @@ class EventSeeder extends BaseSeeder
         'event_crew_members' => ['table_name' => 'event_crew_members', 'fields' => [], 'person' => 'user_id', 'parent' => ['events', 'event_id'], 'api_writes' => false, 'lists' => ['status' => EventCrewMember::STATUS_LIST]],
         'event_crew_duties' => ['table_name' => 'event_crew_duties', 'fields' => [], 'parent' => ['event_crew_members', 'crew_member_id'], 'api_writes' => false, 'lists' => ['duty' => EventCrew::DUTY_LIST, 'status' => EventCrewMember::STATUS_LIST]],
         'event_meal_servings' => ['table_name' => 'event_meal_servings', 'fields' => [], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false, 'lists' => ['status' => EventMealServing::STATUS_LIST]],
-        'event_meal_serving_items' => ['table_name' => 'event_meal_serving_items', 'fields' => [], 'parent' => ['event_meal_servings', 'meal_serving_id'], 'api_writes' => false],
+        'event_meal_serving_items' => ['table_name' => 'event_meal_serving_items', 'fields' => [], 'parent' => ['event_meal_servings', 'meal_serving_id'], 'api_writes' => false, 'lists' => ['status' => EventMealServing::STATUS_LIST]],
         'event_screen_slides' => ['table_name' => 'event_screen_slides', 'fields' => [], 'parent' => ['events', 'event_id'], 'api_writes' => false],
         'event_feedback_questions' => ['table_name' => 'event_feedback_questions', 'fields' => [], 'parent' => ['events', 'event_id'], 'api_writes' => false],
         'event_feedback_responses' => ['table_name' => 'event_feedback_responses', 'fields' => [], 'person' => 'user_id', 'parent' => ['events', 'event_id'], 'api_writes' => false],
@@ -165,8 +167,8 @@ class EventSeeder extends BaseSeeder
         MasterList::seed(EventRegistration::RELATION_LIST, EventRegistration::MEAL_LIST);
         // The agenda's statuses, and how it is saved.
         MasterList::seed(EventAgendaSession::STATUS_LIST, EventAgendaChange::ACTION_LIST, EventAgendaChange::STATUS_LIST);
-        // The crew's duties, and the food counter's statuses.
-        MasterList::seed(EventCrew::DUTY_LIST, EventCrewMember::STATUS_LIST, EventMealServing::STATUS_LIST);
+        // The crew's duties, and the statuses of check-ins and of the food counter.
+        MasterList::seed(EventCrew::DUTY_LIST, EventCrewMember::STATUS_LIST, EventPersonCheckIn::STATUS_LIST, EventMealServing::STATUS_LIST);
         $this->syncBusinessEntities();
         // The module's form schemas (rebuilt on every seed).
         EventForms::syncAll();
@@ -185,7 +187,7 @@ class EventSeeder extends BaseSeeder
         EventTables::ensureCrewAttendees();
     }
 
-    /** The business entities the agenda, the crew and the food given are saved through (database/business-entities). */
+    /** The business entities the agenda, the crew and check-ins are saved through (database/business-entities). */
     private function syncBusinessEntities(): void
     {
         foreach (glob(__DIR__.'/../business-entities/*.json') as $file) {

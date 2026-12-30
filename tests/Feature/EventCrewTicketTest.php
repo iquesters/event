@@ -68,14 +68,17 @@ class EventCrewTicketTest extends TestCase
         $own = $event->registrations()->where('user_id', $ravi->id)->sole();
 
         // Not paid: nothing, also for crew.
-        $this->postJson("/events/manage/{$event->uid}/check-in", ['code' => $own->short_code])->assertStatus(422)->assertJsonPath('result', 'not_confirmed');
+        $this->postJson("/events/manage/{$event->uid}/check-in", ['code' => $own->short_code])->assertStatus(422)->assertJsonPath('response_schema.errors.code', 'not_confirmed');
         app(OrderService::class)->markPaid($own->order);
         $this->assertSame(EventRegistration::STATUS_REGISTERED, $own->fresh()->status);
 
         $code = $this->getJson('/api/event/v1/me/registrations/'.$own->uid)->assertOk()->json('response_schema.data.short_code');
-        $this->postJson("/events/manage/{$event->uid}/check-in", ['code' => $code])->assertOk()->assertJsonPath('result', 'checked_in')->assertJsonPath('registration.people', 2);
-        $scan = $this->postJson(self::FOUNDATION.'/entity/store/event_meal_servings?event='.$event->uid, ['code' => $code])->assertCreated()->assertJsonPath('response_schema.data.left', 2)->json('response_schema.data.uid');
-        $this->putJson(self::FOUNDATION.'/business-entity/update/event-meal-serving/'.$scan, ['meals' => ['veg' => 1, 'non_veg' => 1]])->assertOk();
+        $this->postJson("/events/manage/{$event->uid}/check-in", ['code' => $code])->assertOk()->assertJsonPath('response_schema.data.title', '2 people');
+        $scan = $this->postJson(self::FOUNDATION.'/entity/store/event_meal_servings?event='.$event->uid, ['code' => $code])->assertCreated()->assertJsonCount(2, 'response_schema.data.people')->json('response_schema.data.uid');
+        foreach ([0, 1] as $person) {
+            $this->checkIn($own, $person)->assertOk();
+            $this->postJson(self::FOUNDATION.'/entity/store/event_meal_serving_items?scan='.$scan, ['person' => $person])->assertCreated();
+        }
         // Their ticket and their crew dashboard, side by side.
         $this->get("/events/crew/{$event->uid}")->assertOk()->assertSee('2 of 2 checked in')->assertSee('Veg 1 of 1 given');
     }

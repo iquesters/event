@@ -206,12 +206,13 @@ class AccountDataTest extends TestCase
         [$gone, $stays] = [$this->makeUser(), $this->makeUser()];
         $this->crew($event, $gone->id, ['food']);
         $this->crew($event, $stays->id, ['food']);
-        $serving = EventMealServing::create(['uid' => Uid::make(), 'registration_id' => $this->registration($event, $stays->id)->id, 'status' => EventMealServing::GIVEN, 'given_at' => now(), 'given_by' => $gone->id, 'created_by' => $gone->id]);
+        $serving = EventMealServing::create(['uid' => Uid::make(), 'registration_id' => $this->registration($event, $stays->id)->id, 'status' => EventMealServing::SCANNED, 'created_by' => $gone->id]);
+        $food = $serving->items()->create(['uid' => Uid::make(), 'person' => 0, 'meal' => 'veg', 'status' => EventMealServing::GIVEN, 'given_at' => now(), 'given_by' => $gone->id, 'created_by' => $gone->id]);
 
         AccountLifecycle::erase($gone->id);
         $this->assertSame([$stays->id], EventCrewMember::query()->pluck('user_id')->all());
         $this->assertSame(1, EventCrewDuty::query()->count());
-        $this->assertSame([$gone->id, $gone->id], [$serving->fresh()->given_by, (int) $serving->fresh()->created_by]);
+        $this->assertSame([$gone->id, $gone->id], [$food->fresh()->given_by, (int) $serving->fresh()->created_by]);
     }
 
     public function test_combined_accounts_keep_every_crew_place_with_the_duties_of_both(): void

@@ -2,52 +2,43 @@
     A pass read by the phone's camera (its QR), or its code typed in: check-in and the food counter.
     The page starts it after including this:
 
-        const scanner = passScanner(async (code) => { … });      // one code at a time
-        const scanner = passScanner(read, { oncePerPass: true });  // not again while the camera still sees it
-        scanner.forget();                                          // the same pass may be read again at once
+        passScanner(async (code) => { … });          // one code at a time; the camera closes when it has read one
+        passScanner(read, { wait: () => true });     // nothing is read while this says so
 --}}
+<style>#pass-code::placeholder { text-transform: none; }</style>
 <div class="card border-0 shadow-sm" id="pass-scanner">
     <div class="card-body d-grid gap-2">
-        {{-- The camera. Hidden until started; some browsers need a tap first. --}}
+        <button type="button" class="btn btn-primary" data-scan="start"><i class="fas fa-fw fa-camera"></i> Scan Pass</button>
+        <button type="button" class="btn btn-outline-secondary d-none" data-scan="stop"><i class="fas fa-fw fa-stop"></i> Close Camera</button>
+        {{-- The camera. Hidden until started; it opens under the button, which stays where it is, in place of the code box. --}}
         <div class="ratio ratio-1x1 bg-dark rounded overflow-hidden d-none" data-scan="frame">
             <video data-scan="video" playsinline muted class="w-100 h-100" style="object-fit: cover;"></video>
         </div>
-        <button type="button" class="btn btn-primary" data-scan="start"><i class="fas fa-fw fa-camera"></i> Scan passes with the camera</button>
-        <button type="button" class="btn btn-outline-secondary d-none" data-scan="stop"><i class="fas fa-fw fa-stop"></i> Stop the camera</button>
         <div class="small text-danger d-none" data-scan="error"></div>
 
-        <form class="d-grid gap-1" data-scan="form" autocomplete="off">
-            <label for="pass-code" class="form-label small mb-0">{{ \Iquesters\Event\Support\EventWords::t('Or type the 6-character code on the ticket') }}</label>
-            <div class="d-flex gap-2">
-                <input type="text" class="form-control text-uppercase" id="pass-code" name="code" placeholder="K7M 4QX" autocapitalize="characters" autocorrect="off" spellcheck="false" data-scan="code">
-                <button type="submit" class="btn btn-outline-primary text-nowrap">Check</button>
-            </div>
+        <form class="d-flex gap-2" data-scan="form" autocomplete="off">
+            <label for="pass-code" class="visually-hidden">{{ \Iquesters\Event\Support\EventWords::t('Or type the 6-character code on the ticket') }}</label>
+            <input type="text" class="form-control text-uppercase" id="pass-code" name="code" placeholder="Type code" autocapitalize="characters" autocorrect="off" spellcheck="false" data-scan="code">
+            <button type="submit" class="btn btn-outline-primary">Find</button>
         </form>
     </div>
 </div>
 
 <script>
-window.passScanner = (read, { oncePerPass = false } = {}) => {
+window.passScanner = (read, { wait = () => false } = {}) => {
     const root = document.getElementById('pass-scanner');
     const $ = (k) => root.querySelector('[data-scan="' + k + '"]');
-    let stream = null, detector = null, busy = false, last = { code: '', at: 0 }, jsQRLoaded = null;
+    let stream = null, detector = null, busy = false, jsQRLoaded = null;
 
     async function take(code) {
         code = (code || '').trim();
-        if (!code || busy) return;
-        // The camera sees the same pass many times a second: once per 4 seconds is enough.
-        if (code === last.code && Date.now() - last.at < 4000) {
-            if (oncePerPass) last.at = Date.now();
-            return;
-        }
-        last = { code, at: Date.now() };
+        if (!code || busy || wait()) return;
         busy = true;
-        try { await read(code); } finally { busy = false; last.at = Date.now(); }
+        try { await read(code); } finally { busy = false; }
     }
 
     $('form').addEventListener('submit', (e) => {
         e.preventDefault();
-        last = { code: '', at: 0 };
         take($('code').value);
         $('code').value = '';
     });
@@ -80,10 +71,12 @@ window.passScanner = (read, { oncePerPass = false } = {}) => {
 
     async function loop() {
         if (!stream) return;
-        try {
-            const code = await look($('video'));
-            if (code) await take(code);
-        } catch (e) {}
+        const code = await look($('video')).catch(() => null);
+        // One pass for each tap on the button: the names are seen, and the next pass isn't read by accident.
+        if (code && stream && !busy && !wait()) {
+            stop();
+            return take(code);
+        }
         setTimeout(loop, 250);
     }
 
@@ -103,12 +96,13 @@ window.passScanner = (read, { oncePerPass = false } = {}) => {
             $('frame').classList.remove('d-none');
             $('start').classList.add('d-none');
             $('stop').classList.remove('d-none');
+            $('form').classList.replace('d-flex', 'd-none');
             loop();
         } catch (e) {
             stop();
             err.textContent = e && e.name === 'NotAllowedError'
                 ? 'The camera is blocked. Allow it in the browser, or type the code.'
-                : (e && e.message) || 'The camera could not start. Type the code instead.';
+                : 'The camera could not start. Type the code instead.';
             err.classList.remove('d-none');
         }
     }
@@ -119,12 +113,11 @@ window.passScanner = (read, { oncePerPass = false } = {}) => {
         $('frame').classList.add('d-none');
         $('start').classList.remove('d-none');
         $('stop').classList.add('d-none');
+        $('form').classList.replace('d-none', 'd-flex');
     }
 
     $('start').addEventListener('click', start);
     $('stop').addEventListener('click', stop);
     window.addEventListener('pagehide', stop);
-
-    return { forget: () => { last = { code: '', at: 0 }; } };
 };
 </script>

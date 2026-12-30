@@ -8,8 +8,8 @@ return new class extends Migration
 {
     /**
      * Food handed out at an event, like a delivery: a row for each scan of a pass (created_at and
-     * created_by: when and by whom), and when the food was given. Under it what was given, a row
-     * for each kind of meal, made only then. What was booked is in event_registration_meals.
+     * created_by: when and by whom), and under it a row for each person's meal, made when it is
+     * given. What was booked is in event_registration_meals.
      */
     public function up(): void
     {
@@ -19,8 +19,6 @@ return new class extends Migration
                 $table->uuid('uid')->unique();
                 $table->foreignId('registration_id')->constrained('event_registrations')->cascadeOnDelete();
                 $table->foreignId('status')->constrained('master_data')->restrictOnDelete();
-                $table->dateTime('given_at')->nullable();
-                $table->unsignedBigInteger('given_by')->nullable();
                 $table->unsignedBigInteger('created_by')->nullable();
                 $table->unsignedBigInteger('updated_by')->nullable();
                 $table->timestamps();
@@ -31,15 +29,19 @@ return new class extends Migration
         if (! Schema::hasTable('event_meal_serving_items')) {
             Schema::create('event_meal_serving_items', function (Blueprint $table) {
                 $table->id();
+                $table->uuid('uid')->unique();
                 $table->foreignId('meal_serving_id')->constrained('event_meal_servings')->cascadeOnDelete();
+                // Whose it is, as in event_registration_people.position; null: the pass doesn't say who eats what.
+                $table->unsignedSmallInteger('person')->nullable();
                 // The kind's key, as in event_registration_meals.
                 $table->string('meal', 191);
-                $table->unsignedSmallInteger('quantity');
                 $table->foreignId('status')->constrained('master_data')->restrictOnDelete();
+                $table->dateTime('given_at');
+                $table->unsignedBigInteger('given_by')->nullable();
                 $table->unsignedBigInteger('created_by')->nullable();
                 $table->unsignedBigInteger('updated_by')->nullable();
                 $table->timestamps();
-                $table->unique(['meal_serving_id', 'meal']);
+                $table->index(['meal_serving_id', 'status']);
             });
         }
 

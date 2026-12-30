@@ -4,73 +4,97 @@ namespace Iquesters\Event\Support;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Validation\ValidationException;
 use Iquesters\Event\Models\EventMealServing;
+use Iquesters\Event\Models\EventMealServingItem;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Foundation\Services\Records\RecordAnswer;
 use Iquesters\Foundation\Services\Records\RecordHistory;
 use Iquesters\Foundation\Services\Records\RecordRefused;
 
 /**
- * "Food given" at the food counter, after the scan: the business entity event-meal-serving
- * (PUT business-entity/update/event-meal-serving/{scan}  {meals: {veg: 2, non_veg: 1}}). Counted
- * again under a lock, so two counters, or a double tap, never give one meal twice.
+ * One person's food given after the scan, or that undone (only the event's admins): one row of
+ * event_meal_serving_items, through the entity API:
+ *   POST entity/store/event_meal_serving_items?scan={scan}  {person: 1}, or {meal: "veg"} where the pass doesn't say who eats what
+ *   PUT  entity/update/event_meal_serving_items/{uid}       {undo: true}
+ * Counted again under a lock, so two counters, or a double slide, never give one meal twice.
  */
 class MealServingRules extends MealRules
 {
-    /** The business entity (database/business-entities). */
-    public const SERVING = 'event-meal-serving';
+    private ?EventMealServingItem $item = null;
 
-    /** @var array<string, int> */
-    private array $given = [];
+    /** Who got it, or what. */
+    private string $to = '';
 
     public function allows(?Authenticatable $user, string $action, ?string $uid, array $input): bool
     {
-        return $action === 'update' && $this->serves($user, $this->eventOf($uid));
+        if ($action === 'create') {
+            $this->serving = is_string($input['scan'] ?? null) ? EventMealServing::query()->where('uid', $input['scan'])->first() : null;
+        } elseif ($action === 'update' && ! empty($input['undo'])) {
+            $this->item = EventMealServingItem::query()->where('uid', (string) $uid)->first();
+            $this->serving = $this->item?->serving;
+        }
+
+        // Not crew: at the counter what was given stays given.
+        return $this->serving && $this->serves($user, $this->serving->registration?->event) && ($action === 'create' || EventAccess::canManageEvent($user, $this->event));
     }
 
     public function prepare(string $action, ?string $uid, array $input): array
     {
-        $meals = Validator::validate($input, ['meals' => ['required', 'array'], 'meals.*' => ['integer', 'min:0', 'max:1000']])['meals'];
-        $this->given = array_filter(array_map('intval', $meals));
-        $this->hold();
-        if ($this->serving->status === EventMealServing::UNDONE) {
-            throw new RecordRefused('This was undone: scan the pass again.', 'undone');
-        }
-        $left = $this->leftOrRefuse();
-        if ($this->serving->status === EventMealServing::GIVEN) {
-            throw new RecordRefused('This food is given already: scan the pass again for the rest.', 'given');
-        }
-        if ($this->given === []) {
-            throw ValidationException::withMessages(['meals' => 'Choose at least one meal.']);
-        }
-        foreach ($this->given as $kind => $quantity) {
-            if ($quantity > ($left['kinds'][$kind] ?? 0)) {
-                throw new RecordRefused('Only '.($left['kinds'][$kind] ?? 0).' '.EventRegistration::mealLabel((string) $kind).' left on this pass.', 'too_many');
+        // One save for a pass at a time.
+        $this->registration = EventRegistration::query()->whereKey($this->serving->registration_id)->lockForUpdate()->firstOrFail()->setRelation('event', $this->event);
+        if ($action === 'update') {
+            $this->item->refresh();
+            $this->to = $this->item->person === null ? EventRegistration::mealLabel($this->item->meal) : PassPeople::of($this->registration)[$this->item->person]['name'] ?? '';
+            if ($this->item->status !== EventMealServing::GIVEN) {
+                throw new RecordRefused('This is undone already.', 'not_given', $this->pass($this->serving));
             }
-        }
-        if (array_sum($this->given) > $left['total']) {
-            throw new RecordRefused("Only {$left['total']} left on this pass.", 'too_many');
+
+            return ['status' => EventMealServing::UNDONE];
         }
 
-        return [
-            'serving__status' => EventMealServing::GIVEN,
-            'serving__given_at' => now(),
-            'serving__given_by' => (int) auth()->id(),
-            'items' => array_map(fn (string $kind) => ['meal' => $kind, 'quantity' => $this->given[$kind]], array_map('strval', array_keys($this->given))),
-        ];
+        $this->confirmedOrRefuse();
+        [$person, $meal] = $this->registration->hasPeople() ? $this->forPerson($input) : $this->ofKind($input);
+
+        return ['meal_serving_id' => $this->serving->id, 'person' => $person, 'meal' => $meal, 'status' => EventMealServing::GIVEN, 'given_at' => now(), 'given_by' => (int) auth()->id()];
+    }
+
+    /** @return array{0: int, 1: string} */
+    private function forPerson(array $input): array
+    {
+        $i = (int) Validator::validate($input, ['person' => ['required', 'integer', 'min:0', 'max:'.(int) $this->registration->guests]])['person'];
+        $this->to = PassPeople::of($this->registration)[$i]['name'];
+        if ($this->meals->given($this->registration)->contains('person', $i)) {
+            // Another counter was quicker: the page shows it as it is now.
+            throw new RecordRefused($this->to.' has their food already.', 'already', $this->pass($this->serving));
+        }
+        if (! $meal = PassPeople::of($this->registration)[$i]['meal']) {
+            throw new RecordRefused('No meal for '.$this->to.'.', 'no_meal', $this->pass($this->serving));
+        }
+
+        return [$i, (string) $meal];
+    }
+
+    /** @return array{0: null, 1: string} */
+    private function ofKind(array $input): array
+    {
+        $meal = Validator::validate($input, ['meal' => ['required', 'string', 'max:191']])['meal'];
+        $this->to = EventRegistration::mealLabel($meal);
+        if (! isset($this->meals->left($this->registration)[$meal])) {
+            throw new RecordRefused(EventWords::t('No '.$this->to.' left on this pass.'), 'already', $this->pass($this->serving));
+        }
+
+        return [null, $meal];
     }
 
     public function history(string $action, object $record, RecordHistory $history): void
     {
-        $this->say($history, 'food_given', $record, ['meals' => array_sum($this->given)]);
+        $this->say($history, $action === 'create' ? 'food_given' : 'food_undone', 'event_meal_serving_items', $record);
     }
 
     public function saved(string $action, object $record): mixed
     {
-        static::logInfo('Food given', ['event' => $this->event->uid, 'registration' => $this->registration->uid, 'meals' => array_sum($this->given), 'by' => auth()->id()]);
+        static::logInfo($action === 'create' ? 'Food given' : 'Food undone', ['event' => $this->event->uid, 'registration' => $this->registration->uid, 'by' => auth()->id()]);
 
-        return new RecordAnswer(['uid' => $record->uid] + $this->who() + ['totals' => $this->meals->totals($this->event)],
-            'Food given to '.$this->registration->displayName().': '.EventMeals::countsInWords($this->given).'.');
+        return new RecordAnswer($this->pass($this->serving), ($action === 'create' ? 'Food given: ' : 'Undone: ').$this->to.'.');
     }
 }

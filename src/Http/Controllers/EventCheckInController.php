@@ -2,218 +2,78 @@
 
 namespace Iquesters\Event\Http\Controllers;
 
-use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\View\View;
 use Iquesters\Event\Models\Event;
-use Iquesters\Event\Models\EventAgendaSession;
-use Iquesters\Event\Models\EventDay;
 use Iquesters\Event\Models\EventRegistration;
+use Iquesters\Event\Services\EventDoor;
 use Iquesters\Event\Services\EventSchedule;
-use Iquesters\Event\Services\EventSeating;
 use Iquesters\Event\Support\EventAccess;
 use Iquesters\Event\Support\EventCrew;
 use Iquesters\Event\Support\TicketCode;
-use Iquesters\Foundation\Activity\ActivityLog;
-use Iquesters\Foundation\Support\LocalTime;
-use Iquesters\Foundation\System\Traits\Loggable;
+use Iquesters\Foundation\System\Http\ApiResponse;
 
 /**
  * Check-in at the entrance, for the organisers and the crew with that duty (website only; the
  * app is for attendees). The page opens the phone's camera and reads the pass's QR, or takes
- * the ticket's short code typed in (TicketCode). A confirmed registration
- * is checked in once; scanning it again says when it was. Undo puts it back.
+ * the ticket's short code typed in (TicketCode), and shows everyone on the pass. Each person
+ * is then checked in by themselves (CheckInRules); the event's admins can undo it.
  *
  * With days and sessions (the Schedule pack) the door says where it checks in: a day's
- * entrance (once per day; someone who didn't choose that day is let in with a note) or a
- * limited session's own door (only those with seats there). The counts are that place's.
+ * entrance (each person once per day; someone who didn't choose that day is let in with a note)
+ * or a limited session's own door (only those with seats there). The counts are that place's.
  */
 class EventCheckInController extends Controller
 {
-    use Loggable;
+    public function __construct(private readonly EventDoor $door, private readonly EventSchedule $schedule) {}
 
     public function show(Request $request, string $uid): View
     {
         $event = $this->find($request, $uid);
-        $schedule = app(EventSchedule::class);
-        $places = $schedule->isOn($event) ? $schedule->doorPlaces($event) : [];
+        $places = $this->schedule->isOn($event) ? $this->schedule->doorPlaces($event) : [];
         $at = (string) $request->query('at', '');
         if ($places !== [] && ! isset($places[$at])) {
-            $at = (string) $schedule->defaultDoorPlace($event);
+            $at = (string) $this->schedule->defaultDoorPlace($event);
         }
 
         return view('event::manage.check-in', [
             'event' => $event,
             'places' => $places,
             'at' => $places === [] ? '' : $at,
-            'counts' => $schedule->doorCounts($event, $this->place($event, $at) ?: null),
+            'counts' => $this->schedule->doorCounts($event, $this->door->place($event, $at) ?: null),
             'manages' => EventAccess::canManageEvent($request->user(), $event),
+            'tabs' => [], // not those of the event list
         ]);
     }
 
-    public function checkIn(Request $request, string $uid): JsonResponse
+    /** The people of a scanned pass (or a typed code), each in or still to come. It saves nothing. */
+    public function pass(Request $request, string $uid): JsonResponse
     {
         $event = $this->find($request, $uid);
-        $place = $this->place($event, (string) $request->input('at'));
+        $place = $this->door->place($event, (string) $request->input('at'));
         if ($place === false) {
-            return $this->answer($event, 'stale_place', null, 422);
+            return $this->refused(TicketCode::STALE_PLACE, 'stale_place');
         }
-        $registration = TicketCode::find($event, (string) $request->input('code'));
+        $code = (string) $request->input('code');
+        $registration = TicketCode::find($event, $code);
         if (! $registration instanceof EventRegistration) {
-            return $this->answer($event, $registration, null, 422, $place);
+            return $this->refused(TicketCode::why($registration, $code), $registration);
         }
-        if ($registration->status !== EventRegistration::STATUS_REGISTERED) {
-            return $this->answer($event, 'not_confirmed', $registration, 422, $place);
+        if ($why = TicketCode::notConfirmed($registration)) {
+            return $this->refused($why, 'not_confirmed');
         }
-        $schedule = app(EventSchedule::class);
-
-        if ($place instanceof EventAgendaSession) {
-            $result = $schedule->checkInSession($registration, $place);
-            if ($result === 'checked_in') {
-                $this->recorded('checked_in', $request, $event, $registration, $place);
-            }
-
-            return $this->answer($event, $result, $registration, $result === 'no_seat' ? 422 : 200, $place);
-        }
-        if ($place instanceof EventDay) {
-            $result = $schedule->checkInDay($registration, $place, $request->user()?->id) ? 'checked_in' : 'already';
-            if ($result === 'checked_in') {
-                $this->recorded('checked_in', $request, $event, $registration, $place);
-            }
-
-            return $this->answer($event, $result, $registration, 200, $place);
+        if ($this->door->seats($registration, $place) === 0) {
+            return $this->refused($registration->displayName().' has no seat at '.$place->title.'.', 'no_seat');
         }
 
-        if ($registration->checked_in_at) {
-            return $this->answer($event, 'already', $registration);
-        }
-        $registration->forceFill(['checked_in_at' => now()])->save();
-        $this->recorded('checked_in', $request, $event, $registration);
-
-        return $this->answer($event, 'checked_in', $registration);
+        return ApiResponse::success($this->door->pass($registration, $place))->header('Cache-Control', 'no-store');
     }
 
-    public function undo(Request $request, string $uid): JsonResponse
+    private function refused(string $message, string $code): JsonResponse
     {
-        $event = $this->find($request, $uid);
-        $place = $this->place($event, (string) $request->input('at'));
-        if ($place === false) {
-            return $this->answer($event, 'stale_place', null, 422);
-        }
-        $registration = TicketCode::find($event, (string) $request->input('code'));
-        if (! $registration instanceof EventRegistration) {
-            return $this->answer($event, $registration, null, 422, $place);
-        }
-        $schedule = app(EventSchedule::class);
-        // Whether there was a check-in to undo (else nothing happened: no entry).
-        $was = $registration->checked_in_at !== null;
-        $undone = match (true) {
-            $place instanceof EventAgendaSession => $schedule->undoSession($registration, $place),
-            $place instanceof EventDay => $schedule->undoDay($registration, $place),
-            default => $registration->forceFill(['checked_in_at' => null])->save() && $was,
-        };
-        if ($undone) {
-            $this->recorded('check_in_undone', $request, $event, $registration, $place);
-        }
-
-        return $this->answer($event, 'undone', $registration, 200, $place);
-    }
-
-    /** One entry in the activity log and one line in the log, for each check-in or undo. */
-    private function recorded(string $what, Request $request, Event $event, EventRegistration $registration, EventDay|EventAgendaSession|null $place = null): void
-    {
-        $at = match (true) {
-            $place instanceof EventAgendaSession => ['session' => $place->uid],
-            $place instanceof EventDay => ['day' => $place->uid],
-            default => [],
-        };
-        ActivityLog::record("event.{$what}", $registration, ['event' => $event->uid, 'people' => 1 + (int) $registration->guests] + $at, (int) $event->organisation_id);
-        static::logInfo($what === 'checked_in' ? 'Checked in' : 'Check-in undone', ['event' => $event->uid, 'registration' => $registration->uid, 'by' => $request->user()?->id] + $at);
-    }
-
-    /**
-     * Where the door checks in ("day:{uid}" or "session:{uid}"); null: the event as a whole.
-     * False: a place this door was set to that is gone now (deleted, its limit removed):
-     * never quietly a whole-event check-in.
-     */
-    private function place(Event $event, string $at): EventDay|EventAgendaSession|null|false
-    {
-        $schedule = app(EventSchedule::class);
-        if ($at === '' || ! $schedule->isOn($event)) {
-            return null;
-        }
-
-        return $schedule->doorPlace($event, $at) ?? false;
-    }
-
-    /** When the registration was checked in at the place. */
-    private function checkedInAt(EventRegistration $registration, EventDay|EventAgendaSession|null $place): mixed
-    {
-        return match (true) {
-            $place instanceof EventAgendaSession => $place->reservations()->where('registration_id', $registration->id)->value('checked_in_at'),
-            $place instanceof EventDay => app(EventSchedule::class)->checkedInOn($registration, $place),
-            default => $registration->checked_in_at,
-        };
-    }
-
-    private function answer(Event $event, string $result, ?EventRegistration $registration, int $status = 200, EventDay|EventAgendaSession|null $place = null): JsonResponse
-    {
-        $where = match (true) {
-            $place instanceof EventAgendaSession => ' at '.$place->title,
-            $place instanceof EventDay => ' on '.$place->label,
-            default => '',
-        };
-        $at = $registration ? $this->checkedInAt($registration, $place) : null;
-        $message = match ($result) {
-            'checked_in' => 'Checked in'.$where.': '.$registration?->displayName().'.',
-            'already' => 'Already checked in'.$where.' at '.LocalTime::at($at ? Carbon::parse($at) : null)?->format(LocalTime::clock() === '24' ? 'H:i' : 'g:i A').'.',
-            'undone' => 'Check-in'.$where.' undone for '.$registration?->displayName().'.',
-            'no_seat' => $registration?->displayName().' has no seat at '.($place instanceof EventAgendaSession ? $place->title : 'this session').'.',
-            'not_confirmed' => (string) TicketCode::notConfirmed($registration),
-            'stale_place' => 'This door\'s place has changed or gone: reload the page and choose where you check people in.',
-            default => TicketCode::why($result),
-        };
-
-        return response()->json([
-            'success' => $status === 200,
-            'result' => $result,
-            'message' => $message,
-            'registration' => $registration ? [
-                'uid' => $registration->uid,
-                'name' => $registration->displayName(),
-                'people' => 1 + (int) $registration->guests,
-                // Everyone on the pass (a paid registration lists them; a free one counts guests).
-                'names' => array_values(array_filter(array_map(fn ($p) => $p['name'] ?? null, $registration->peopleList()))),
-                'status_label' => $registration->statusLabel(),
-                // Venue and seating: where they sit, and their entrance ("Stalls A12 (Gate 2)").
-                'seats' => app(EventSeating::class)->labels($registration),
-                'checked_in_at' => $at ? Carbon::parse($at)->utc()->format('Y-m-d\TH:i:s\Z') : null,
-            ] : null,
-            // A word for the door: a day they didn't choose, or how many seats they hold at a session.
-            'note' => $registration ? $this->note($registration, $result, $place) : null,
-            'counts' => app(EventSchedule::class)->doorCounts($event, $place),
-        ], $status);
-    }
-
-    private function note(EventRegistration $registration, string $result, EventDay|EventAgendaSession|null $place): ?string
-    {
-        if (! in_array($result, ['checked_in', 'already'], true)) {
-            return null;
-        }
-        if ($place instanceof EventDay && ! app(EventSchedule::class)->comesOn($registration, $place)) {
-            $chosen = app(EventSchedule::class)->chosenLabels($registration);
-
-            return 'They did not choose '.$place->label.($chosen ? ' (they chose '.implode(', ', $chosen).')' : '').'.';
-        }
-        if ($place instanceof EventAgendaSession) {
-            $seats = (int) $place->reservations()->where('registration_id', $registration->id)->value('seats');
-
-            return $seats > 1 ? $seats.' seats at this session.' : null;
-        }
-
-        return null;
+        return ApiResponse::error($message, 422, ['code' => $code]);
     }
 
     /** Another organisation's event looks like a missing one. */

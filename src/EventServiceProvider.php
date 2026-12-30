@@ -2,6 +2,8 @@
 
 namespace Iquesters\Event;
 
+use Diglactic\Breadcrumbs\Breadcrumbs;
+use Diglactic\Breadcrumbs\Generator;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Http\Request;
@@ -18,6 +20,7 @@ use Iquesters\Event\Models\EventAgendaChange;
 use Iquesters\Event\Models\EventAgendaSession;
 use Iquesters\Event\Models\EventCrewMember;
 use Iquesters\Event\Models\EventMealServing;
+use Iquesters\Event\Models\EventPersonCheckIn;
 use Iquesters\Event\Models\EventPlace;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Reports\EventNumbers;
@@ -29,6 +32,8 @@ use Iquesters\Event\Support\AgendaLinkRules;
 use Iquesters\Event\Support\AgendaRoomRules;
 use Iquesters\Event\Support\AgendaSessionAddRules;
 use Iquesters\Event\Support\AgendaSessionRules;
+use Iquesters\Event\Support\CheckInRules;
+use Iquesters\Event\Support\EventAccess;
 use Iquesters\Event\Support\EventActivity;
 use Iquesters\Event\Support\EventCrew;
 use Iquesters\Event\Support\EventCrewRules;
@@ -41,6 +46,7 @@ use Iquesters\Event\Support\MealScanRules;
 use Iquesters\Event\Support\MealServingRules;
 use Iquesters\Foundation\Reporting\DashboardNumbers;
 use Iquesters\Foundation\Reporting\Report;
+use Iquesters\Foundation\Security\HostAccess;
 use Iquesters\Foundation\Services\Records\RecordRulesRegistry;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\Support\Deploying;
@@ -87,9 +93,10 @@ class EventServiceProvider extends BaseServiceProvider
         MasterList::define(EventAgendaChange::ACTION_LIST, 'Agenda action', EventAgendaChange::ACTIONS, locked: true);
         MasterList::define(EventAgendaChange::STATUS_LIST, 'Agenda change status', EventAgendaChange::STATUSES, locked: true);
 
-        // The crew's duties, and the food counter's statuses: likewise.
+        // The crew's duties, and the statuses of check-ins and of the food counter: likewise.
         MasterList::define(EventCrew::DUTY_LIST, 'Event crew duty', EventCrew::DUTIES, locked: true);
         MasterList::define(EventCrewMember::STATUS_LIST, 'Event crew status', EventCrewMember::STATUSES, locked: true);
+        MasterList::define(EventPersonCheckIn::STATUS_LIST, 'Event check-in status', EventPersonCheckIn::STATUSES, locked: true);
         MasterList::define(EventMealServing::STATUS_LIST, 'Event meal serving status', EventMealServing::STATUSES, locked: true);
 
         // Who may run an agenda, make a new screen link or change days, rooms and sessions, and what is saved then.
@@ -103,7 +110,21 @@ class EventServiceProvider extends BaseServiceProvider
         // The crew, and the food they hand out: a scan and Undo, then what was given.
         $rules->forBusinessEntity(EventCrewRules::CREW, EventCrewRules::class);
         $rules->forTable('event_meal_servings', MealScanRules::class);
-        $rules->forBusinessEntity(MealServingRules::SERVING, MealServingRules::class);
+        $rules->forTable('event_meal_serving_items', MealServingRules::class);
+        $rules->forBusinessEntity(CheckInRules::CHECK_IN, CheckInRules::class);
+
+        // Check-in and food: "Crew / Food", the way back for someone who came from there.
+        Breadcrumbs::for('events.crew.food', fn (Generator $trail, string $uid) => $trail->push('Crew', route('events.crew.show', $uid))->push('Food'));
+        Breadcrumbs::for('events.manage.check-in', function (Generator $trail, string $uid) {
+            $event = Event::query()->where('uid', $uid)->first();
+            $event && EventAccess::canManageEvent(auth()->user(), $event)
+                ? $trail->push('Attendees', route('events.manage.attendees', $uid))
+                : $trail->push('Crew', route('events.crew.show', $uid));
+            $trail->push('Check-in');
+        });
+
+        // Crew land on their crew dashboard, and get in where the site is for hosts only.
+        HostAccess::resolveWorkPageUsing(EventCrew::workPage(...));
 
         // The forms of one event (registration, change, add attendee, days, feedback): built when opened.
         EventForms::registerLive();

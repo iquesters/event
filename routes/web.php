@@ -45,8 +45,8 @@ Route::middleware('web')->group(function () use ($ulid) {
         Route::withoutMiddleware(EnsureHostAccess::class)->prefix('events/manage')->name('events.manage.')->group(function () use ($ulid) {
             // Check-in at the entrance: the scanner page (phone camera, or the code typed in), check in, undo.
             Route::get('/{uid}/check-in', [EventCheckInController::class, 'show'])->where('uid', $ulid)->name('check-in');
-            Route::post('/{uid}/check-in', [EventCheckInController::class, 'checkIn'])->where('uid', $ulid)->middleware('throttle:120,1,event-check-in')->name('check-in.store');
-            Route::post('/{uid}/check-in/undo', [EventCheckInController::class, 'undo'])->where('uid', $ulid)->name('check-in.undo');
+            // Who is on a pass (the code isn't put in an address); each person is checked in through foundation's API.
+            Route::post('/{uid}/check-in', [EventCheckInController::class, 'pass'])->where('uid', $ulid)->middleware('throttle:120,1,event-check-in')->name('check-in.pass');
 
             // Run the agenda, on the day: the page and its data. Each press is saved through foundation's business entity API (event-agenda).
             Route::get('/{uid}/agenda', [EventAgendaController::class, 'show'])->where('uid', $ulid)->name('agenda');

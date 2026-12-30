@@ -15,9 +15,9 @@ use Iquesters\Foundation\System\Http\ApiResponse;
 
 /**
  * The food counter (duty "Food"), made for a phone:
- *   GET /events/crew/{uid}/food        scan a pass, give the food
+ *   GET /events/crew/{uid}/food        scan a pass, give each person their food
  *   GET /events/crew/{uid}/food/data   given and booked now, by kind
- * It only reads. A scan and Undo are saved by MealScanRules, Food given by MealServingRules.
+ * It only reads. A scan is saved by MealScanRules, each person's food and Undo by MealServingRules.
  */
 class EventFoodController extends Controller
 {
@@ -27,7 +27,7 @@ class EventFoodController extends Controller
     {
         $event = $this->event($request, $uid);
 
-        return view('event::crew.food', ['event' => $event, 'totals' => $this->meals->totals($event)]);
+        return view('event::crew.food', ['event' => $event, 'totals' => $this->meals->totals($event), 'mayUndo' => EventAccess::canManageEvent($request->user(), $event), 'tabs' => []]);
     }
 
     public function data(Request $request, string $uid): JsonResponse

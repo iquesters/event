@@ -81,6 +81,18 @@ final class EventCrew
     }
 
     /**
+     * Where crew land after signing in, and their dashboard on the site (foundation HostAccess):
+     * of the event that is on or comes first (a cancelled one last). Null: in no crew now.
+     */
+    public static function workPage(Authenticatable $user): ?string
+    {
+        $event = self::active($user)->with('event')->get()->pluck('event')
+            ->reject(fn (Event $event) => self::isOver($event))->sortBy(fn (Event $event) => [$event->status === Event::STATUS_CANCELLED, $event->starts_at])->first();
+
+        return $event ? route('events.crew.show', $event->uid) : null;
+    }
+
+    /**
      * Duties in words, in their order: "Check-in, Food".
      *
      * @param  iterable<string>  $duties
@@ -95,8 +107,13 @@ final class EventCrew
 
     private static function of(Authenticatable $user, Event $event): Builder
     {
+        return self::active($user)->where('event_id', $event->id);
+    }
+
+    /** The crews this person is in, of organisations that are on. */
+    private static function active(Authenticatable $user): Builder
+    {
         return EventCrewMember::query()
-            ->where('event_id', $event->id)
             ->where('user_id', $user->getAuthIdentifier())
             ->where('status', MasterList::id(EventCrewMember::STATUS_LIST, EventCrewMember::ACTIVE))
             ->whereHas('event.organisation', fn (Builder $q) => $q->where('status', 'active'));

@@ -2,6 +2,7 @@
 
 namespace Iquesters\Event\Support;
 
+use Illuminate\Support\Str;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Foundation\Support\Uid;
@@ -21,6 +22,9 @@ final class TicketCode
     public const NOT_FOUND = 'not_found';
 
     public const OTHER_EVENT = 'other_event';
+
+    /** The door's place was deleted, or lost its limit, while the page was open. */
+    public const STALE_PLACE = 'This door\'s place has changed or gone: reload the page and choose where you check people in.';
 
     /** A new code, by chance, that no other ticket of the event has. */
     public static function make(int $eventId): string
@@ -57,10 +61,17 @@ final class TicketCode
         return (int) $registration->event_id === (int) $event->id ? $registration->setRelation('event', $event) : self::OTHER_EVENT;
     }
 
-    /** What the page says when find() has none. */
-    public static function why(string $result): string
+    /** What the page says when find() has none, with the code, so that a typing mistake is seen. */
+    public static function why(string $result, string $code): string
     {
-        return $result === self::OTHER_EVENT ? 'This pass is for another event.' : EventWords::t('No ticket with this code at this event.');
+        if ($result === self::OTHER_EVENT) {
+            return 'This pass is for another event.';
+        }
+        $short = strtoupper((string) preg_replace('/[\s-]+/', '', $code));
+        // Another QR can hold a long text.
+        $shown = strlen($short) === self::LENGTH ? substr($short, 0, 3).' '.substr($short, 3) : Str::limit(trim($code), 40);
+
+        return EventWords::t('No ticket with ').($shown === '' ? 'this code' : 'the code '.$shown).' at this event.';
     }
 
     /** Why someone whose registration isn't confirmed gets nothing yet; null: it is confirmed. */

@@ -24,7 +24,7 @@ class TicketCodeTest extends TestCase
         $this->event = $this->makeEvent($this->club, ['meal_mode' => 'included']);
     }
 
-    private function checkIn(string $code, ?Event $event = null)
+    private function look(string $code, ?Event $event = null)
     {
         return $this->postJson('/events/manage/'.($event ?? $this->event)->uid.'/check-in', ['code' => $code]);
     }
@@ -85,20 +85,21 @@ class TicketCodeTest extends TestCase
         $pass = $this->registered($this->event, [], ['veg' => 1]);
         $short = $pass->fresh()->short_code;
         $ways = [$short, strtolower($short), substr($short, 0, 3).' '.substr($short, 3), ' '.substr($short, 0, 3).'-'.substr($short, 3).' ', $pass->uid, strtoupper($pass->uid)];
-        foreach ($ways as $i => $code) {
-            $this->checkIn($code)->assertOk()->assertJsonPath('result', $i === 0 ? 'checked_in' : 'already')->assertJsonPath('registration.name', 'Asha Rao');
-            $this->food($code)->assertCreated()->assertJsonPath('response_schema.data.name', 'Asha Rao');
+        foreach ($ways as $code) {
+            $this->look($code)->assertOk()->assertJsonPath('response_schema.data.uid', $pass->uid)->assertJsonPath('response_schema.data.people.0.name', 'Asha Rao');
+            $this->food($code)->assertCreated()->assertJsonPath('response_schema.data.title', 'Asha Rao, 1 person');
         }
-        $this->postJson("/events/manage/{$this->event->uid}/check-in/undo", ['code' => $short])->assertOk()->assertJsonPath('result', 'undone');
     }
 
     public function test_a_code_counts_only_at_its_own_event(): void
     {
         $this->actingAs($this->admin);
         $foreign = $this->registered($this->makeEvent($this->club), [], ['veg' => 1])->fresh();
-        foreach ([$foreign->short_code, '000000', 'ABCDEF'] as $code) {
-            $this->checkIn($code)->assertStatus(422)->assertJsonPath('result', 'not_found')->assertJsonPath('message', 'No ticket with this code at this event.');
-            $this->food($code)->assertStatus(409)->assertJsonPath('message', 'No ticket with this code at this event.');
+        $short = $foreign->short_code;
+        $shown = [$short => substr($short, 0, 3).' '.substr($short, 3), ' abc-def ' => 'ABC DEF', 'https://example.test/'.str_repeat('x', 60) => 'https://example.test/'.str_repeat('x', 19).'...'];
+        foreach ($shown as $code => $words) {
+            $this->look($code)->assertStatus(422)->assertJsonPath('response_schema.errors.code', 'not_found')->assertJsonPath('message', "No ticket with the code {$words} at this event.");
+            $this->food($code)->assertStatus(409)->assertJsonPath('message', "No ticket with the code {$words} at this event.");
         }
         $this->assertNull($foreign->fresh()->checked_in_at);
     }

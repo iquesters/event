@@ -210,40 +210,61 @@ class EventScheduleTest extends TestCase
 
         $this->travelTo($this->first->copy()->setTime(9, 30));
         $this->actingAs($this->admin);
-        $this->get("/events/manage/{$event->uid}/check-in")->assertOk()->assertSee('Checking in at')
-            ->assertSee('value="day:'.$one->uid.'" selected', false)->assertSee('Session · Workshop', false);
+        $this->get("/events/manage/{$event->uid}/check-in")->assertOk()
+            ->assertSeeInOrder(['id="scan-place"', 'Entrance', 'Today', 'Change', '?at=day:'.$one->uid.'"', 'aria-current="true"', 'Today', '?at=day:'.$two->uid.'"', 'Day 2 · ', '?at=session:'.$workshop->uid.'"', 'Workshop'], false)
+            ->assertSee('const at = "day:'.$one->uid.'"', false);
+        // At the workshop's own door, on its day.
+        $this->travelTo($this->first->copy()->addDay()->setTime(10, 30));
+        $this->get("/events/manage/{$event->uid}/check-in?at=session:{$workshop->uid}")->assertOk()
+            ->assertSeeInOrder(['id="scan-place"', 'Workshop', 'Today, 11:00 AM', 'Change'], false)->assertSee('const at = "session:'.$workshop->uid.'"', false);
+        $this->travelTo($this->first->copy()->setTime(9, 30));
 
         $url = "/events/manage/{$event->uid}/check-in";
-        $this->postJson($url, ['code' => $ann->uid, 'at' => 'day:'.$one->uid])->assertOk()
-            ->assertJsonPath('result', 'checked_in')->assertJsonPath('note', null)
-            ->assertJsonPath('counts', ['checked_in' => 2, 'expected' => 3]);
-        $this->postJson($url, ['code' => $ann->uid, 'at' => 'day:'.$one->uid])->assertOk()->assertJsonPath('result', 'already');
+        $look = fn (EventRegistration $pass, string $at) => $this->postJson($url, ['code' => $pass->uid, 'at' => $at]);
+        [$dayOne, $dayTwo, $door] = ['day:'.$one->uid, 'day:'.$two->uid, 'session:'.$workshop->uid];
+        $look($ann, $dayOne)->assertOk()->assertJsonPath('response_schema.data.note', null)->assertJsonPath('response_schema.data.counts', ['checked_in' => 0, 'expected' => 3]);
+        $this->checkIn($ann, 0, ['at' => $dayOne])->assertOk();
+        $this->checkIn($ann, 1, ['at' => $dayOne])->assertOk()->assertJsonPath('response_schema.data.counts', ['checked_in' => 2, 'expected' => 3]);
+        $this->checkIn($ann, 1, ['at' => $dayOne])->assertStatus(409)->assertJsonPath('response_schema.errors.code', 'already');
         $this->assertNotNull($ann->fresh()->checked_in_at);
 
         // Saving the day keeps "Checked in" in its row.
         $this->putJson(self::FOUNDATION."/entity/update/event_days/{$one->uid}", ['label' => $one->label])->assertOk()->assertJsonPath('response_schema.data.checked_in_label', '2');
 
         // The next day is a new check-in; Ann didn't choose it, so the door is told.
-        $this->postJson($url, ['code' => $ann->uid, 'at' => 'day:'.$two->uid])->assertOk()
-            ->assertJsonPath('result', 'checked_in')->assertJsonPath('note', 'They did not choose Day 2 (they chose Day 1).');
+        $look($ann, $dayTwo)->assertOk()->assertJsonPath('response_schema.data.people.0.done', null)->assertJsonPath('response_schema.data.note', 'They did not choose Day 2 (they chose Day 1).');
+        $this->checkIn($ann, 0, ['at' => $dayTwo])->assertOk();
+        // At the event as a whole, someone who came on two days is one.
+        $this->assertSame(['checked_in' => 2, 'expected' => 3], app(EventSchedule::class)->doorCounts($event));
 
-        // The session's door: only those with seats.
-        $this->postJson($url, ['code' => $ben->uid, 'at' => 'session:'.$workshop->uid])->assertStatus(422)->assertJsonPath('result', 'no_seat');
-        $this->postJson($url, ['code' => $ann->uid, 'at' => 'session:'.$workshop->uid])->assertOk()
-            ->assertJsonPath('result', 'checked_in')->assertJsonPath('counts', ['checked_in' => 2, 'expected' => 2]);
+        // The session's door: only those with seats, and as many as they have.
+        $look($ben, $door)->assertStatus(422)->assertJsonPath('response_schema.errors.code', 'no_seat');
+        $this->checkIn($ben, 0, ['at' => $door])->assertStatus(409)->assertJsonPath('response_schema.errors.code', 'no_seat');
+        $look($ann, $door)->assertOk()->assertJsonPath('response_schema.data.note', '2 seats at this session.');
+        $this->checkIn($ann, 0, ['at' => $door])->assertOk()->assertJsonPath('response_schema.data.counts', ['checked_in' => 1, 'expected' => 2]);
+        $workshop->reservations()->where('registration_id', $ann->id)->update(['seats' => 1]);
+        $look($ann, $door)->assertJsonPath('response_schema.data.people.1.none', 'No seat here');
+        $this->checkIn($ann, 1, ['at' => $door])->assertStatus(409)->assertJsonPath('response_schema.errors.code', 'no_seat');
+        $this->checkIn($ann, 0, ['at' => $door, 'undo' => true])->assertOk()->assertJsonPath('response_schema.data.counts.checked_in', 0);
 
         // Undo is per place.
-        $this->postJson($url.'/undo', ['code' => $ann->uid, 'at' => 'day:'.$one->uid])->assertOk()->assertJsonPath('counts.checked_in', 0);
-        $this->assertSame(1, \Iquesters\Event\Models\EventDayCheckIn::query()->where('registration_id', $ann->id)->count());
+        $this->checkIn($ann, 0, ['at' => $dayOne, 'undo' => true])->assertOk()->assertJsonPath('response_schema.data.counts.checked_in', 1);
+        $this->checkIn($ann, 1, ['at' => $dayOne, 'undo' => true])->assertOk()->assertJsonPath('response_schema.data.counts.checked_in', 0);
         $this->assertNotNull($ann->fresh()->checked_in_at); // still in on Day 2
-        $this->postJson($url.'/undo', ['code' => $ann->uid, 'at' => 'day:'.$two->uid])->assertOk();
+        $this->checkIn($ann, 0, ['at' => $dayTwo, 'undo' => true])->assertOk();
         $this->assertNull($ann->fresh()->checked_in_at);
 
         // A door still set to a session that is gone: refused, never a check-in for the whole event.
         $workshop->delete();
-        $this->postJson($url, ['code' => $ben->uid, 'at' => 'session:'.$workshop->uid])->assertStatus(422)
-            ->assertJsonPath('result', 'stale_place')->assertJsonPath('message', 'This door\'s place has changed or gone: reload the page and choose where you check people in.');
+        $gone = 'This door\'s place has changed or gone: reload the page and choose where you check people in.';
+        $look($ben, $door)->assertStatus(422)->assertJsonPath('response_schema.errors.code', 'stale_place')->assertJsonPath('message', $gone);
+        $this->checkIn($ben, 0, ['at' => $door])->assertStatus(409)->assertJsonPath('response_schema.errors.code', 'stale_place')->assertJsonPath('message', $gone);
         $this->assertNull($ben->fresh()->checked_in_at);
+        // One day and no such session: nothing to choose, and the page still checks in on that day.
+        $single = $this->festival(['title' => 'One day', 'ends_at' => $this->first->copy()->setTime(18, 0)->format('Y-m-d\TH:i')]);
+        $this->actingAs($this->admin)->get("/events/manage/{$single->uid}/check-in")->assertOk()
+            ->assertDontSee('scan-place', false)->assertSee('const at = "day:'.$this->days($single)[0]->uid.'"', false);
+
         // The page itself picks a place that is there.
         $this->get($url.'?at=session:'.$workshop->uid)->assertOk();
     }

@@ -560,7 +560,7 @@ class AgendaRunTest extends TestCase
         $this->assertSame(1, $schedule->reservedSeats($quiz));
         $mine = collect($schedule->mySchedule($registration))->firstWhere('title', 'Quiz');
         $this->assertSame(['cancelled', 1, 'Day 1'], [$mine['status'], $mine['reserved'], $mine['day']]);
-        $this->assertStringNotContainsString('Quiz', implode(' ', $schedule->doorPlaces($this->event)));
+        $this->assertStringNotContainsString('Quiz', json_encode($schedule->doorPlaces($this->event)));
         $this->expectExceptionMessage('This session is cancelled.');
         $schedule->reserve($registration, $quiz->fresh());
     }

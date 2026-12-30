@@ -2,46 +2,93 @@
 
 namespace Iquesters\Event\Services;
 
-use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventMealServing;
 use Iquesters\Event\Models\EventMealServingItem;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Models\EventRegistrationMeal;
 use Iquesters\Event\Support\EventMeals;
+use Iquesters\Event\Support\PassPeople;
 use Iquesters\Foundation\Support\MasterList;
 
 /**
- * Food at an event: how many meals were booked, given and are left, by kind. One meal for each
- * person who booked one, for the whole event, also one of several days.
+ * Food at an event: who on a pass got their meal, and how many meals were booked and given, by
+ * kind. One meal for each person who booked one, for the whole event, also one of several days.
  */
 class MealCounter
 {
+    /** The meals this registration got, the first one first. @return Collection<int, EventMealServingItem> */
+    public function given(EventRegistration $registration): Collection
+    {
+        return $this->items(fn (Builder $scan) => $scan->where('registration_id', $registration->id))->orderBy('given_at')->orderBy('id')->get();
+    }
+
     /**
-     * What this registration may still get. The total is a limit too: someone who ate a veg meal
-     * and then changed to non-veg gets no second one.
+     * The kinds a free registration may still get: it keeps how many of each, not who eats what.
+     * The total is a limit too: someone who ate a veg meal and then changed to non-veg gets no second one.
      *
-     * @return array{kinds: array<string, int>, total: int} kind => how many, those left only
+     * @return array<string, int> kind => how many, those left only
      */
     public function left(EventRegistration $registration): array
     {
         $booked = $registration->meals();
-        $given = $this->given(fn (Builder $q) => $q->where('registration_id', $registration->id));
+        $given = $this->given($registration)->countBy('meal');
+        if ($given->sum() >= array_sum($booked)) {
+            return [];
+        }
         $kinds = [];
         foreach ($booked as $kind => $quantity) {
             $kinds[$kind] = max(0, $quantity - ($given[$kind] ?? 0));
         }
 
-        return ['kinds' => array_filter($kinds), 'total' => min(array_sum($kinds), max(0, array_sum($booked) - array_sum($given)))];
+        return array_filter($kinds);
     }
 
-    /** When it last got food. */
-    public function givenAt(EventRegistration $registration): ?Carbon
+    /**
+     * The pass's rows, those without their food first: a person with their meal, or, where the
+     * pass doesn't say who eats what, a meal.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function people(EventRegistration $registration): array
     {
-        $at = EventMealServing::query()->where('registration_id', $registration->id)->where('status', self::givenId())->max('given_at');
+        $given = $this->given($registration);
+        $rows = [];
+        if ($registration->hasPeople()) {
+            foreach (PassPeople::of($registration) as $i => $person) {
+                $rows[] = $this->row(['person' => $i], $person['name'], $person['detail'], $person['meal'], $given->firstWhere('person', $i));
+            }
 
-        return $at ? Carbon::parse($at) : null;
+            return PassPeople::sorted($rows);
+        }
+        foreach ($given as $item) {
+            $rows[] = $this->row([], '', '', null, $item);
+        }
+        foreach ($this->left($registration) as $kind => $n) {
+            array_push($rows, ...array_fill(0, $n, $this->row(['meal' => (string) $kind], '', '', (string) $kind, null)));
+        }
+
+        return PassPeople::sorted($rows);
+    }
+
+    /** @return array<string, mixed> */
+    private function row(array $send, string $name, string $detail, ?string $meal, ?EventMealServingItem $item): array
+    {
+        $meal = $item?->meal ?? $meal;
+
+        return [
+            // What the slide sends; null: nothing to give.
+            'send' => $item || ! $meal ? null : $send,
+            'name' => $name,
+            'detail' => $detail,
+            'meal' => $meal ? ['label' => EventRegistration::mealLabel($meal), 'mark' => EventMeals::mark($meal)] : null,
+            'done' => $item ? PassPeople::done('Given', $item->given_at) : null,
+            // For Undo.
+            'uid' => $item?->uid,
+            'none' => $meal ? null : 'No meal',
+        ];
     }
 
     /**
@@ -54,7 +101,8 @@ class MealCounter
         $booked = EventRegistrationMeal::query()
             ->whereHas('registration', fn (Builder $q) => $q->where('event_id', $event->id)->where('status', EventRegistration::STATUS_REGISTERED))
             ->groupBy('meal')->selectRaw('meal, sum(quantity) as total')->pluck('total', 'meal')->map(fn ($n) => (int) $n)->all();
-        $given = $this->given(fn (Builder $q) => $q->whereHas('registration', fn (Builder $r) => $r->where('event_id', $event->id)));
+        $given = $this->items(fn (Builder $scan) => $scan->whereHas('registration', fn (Builder $q) => $q->where('event_id', $event->id)))
+            ->groupBy('meal')->selectRaw('meal, count(*) as total')->pluck('total', 'meal')->map(fn ($n) => (int) $n)->all();
 
         return array_map(fn (string $kind) => [
             'meal' => $kind,
@@ -64,22 +112,11 @@ class MealCounter
         ], array_map('strval', array_keys(EventMeals::kinds() + $booked + $given)));
     }
 
-    /**
-     * @param  callable(Builder): mixed  $of  which scans
-     * @return array<string, int> kind => how many were given
-     */
-    private function given(callable $of): array
+    /** Meals given and not undone. @param callable(Builder): mixed $of which scans */
+    private function items(callable $of): Builder
     {
         return EventMealServingItem::query()
-            ->whereHas('serving', function (Builder $q) use ($of) {
-                $q->where('status', self::givenId());
-                $of($q);
-            })
-            ->groupBy('meal')->selectRaw('meal, sum(quantity) as total')->pluck('total', 'meal')->map(fn ($n) => (int) $n)->all();
-    }
-
-    private static function givenId(): int
-    {
-        return MasterList::id(EventMealServing::STATUS_LIST, EventMealServing::GIVEN);
+            ->where('status', MasterList::id(EventMealServing::STATUS_LIST, EventMealServing::GIVEN))
+            ->whereHas('serving', fn (Builder $scan) => $of($scan));
     }
 }
