@@ -7,11 +7,15 @@ use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventAgendaSession;
 use Iquesters\Event\Models\EventAgendaSessionReservation;
 use Iquesters\Event\Models\EventBookingVisit;
+use Iquesters\Event\Models\EventCrewDuty;
+use Iquesters\Event\Models\EventCrewMember;
 use Iquesters\Event\Models\EventFeedbackResponse;
+use Iquesters\Event\Models\EventMealServing;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Tests\TestCase;
 use Iquesters\Foundation\Support\AccountLifecycle;
+use Iquesters\Foundation\Support\Uid;
 
 /** Events' part in deleting an account and merging two (foundation AccountLifecycle). */
 class AccountDataTest extends TestCase
@@ -183,5 +187,46 @@ class AccountDataTest extends TestCase
         $this->assertArrayNotHasKey('person', $entities['event_registration_edits']);
         $this->assertSame('event_registrations', $entities['event_registration_edits']['parent'][0]);
         $this->assertSame('user_id', $entities['event_registrations']['person'] ?? 'user_id');
+    }
+
+    /** Someone in the crew of an event, with these duties. */
+    private function crew(Event $event, int $userId, array $duties): EventCrewMember
+    {
+        $member = EventCrewMember::create(['uid' => Uid::make(), 'event_id' => $event->id, 'user_id' => $userId, 'status' => EventCrewMember::ACTIVE]);
+        foreach ($duties as $duty) {
+            $member->duties()->create(['duty' => $duty, 'status' => EventCrewMember::ACTIVE]);
+        }
+
+        return $member;
+    }
+
+    public function test_a_deleted_account_is_in_no_crew_any_more_and_what_it_did_stays(): void
+    {
+        $event = $this->makeEvent($this->makeOrganisation());
+        [$gone, $stays] = [$this->makeUser(), $this->makeUser()];
+        $this->crew($event, $gone->id, ['food']);
+        $this->crew($event, $stays->id, ['food']);
+        $serving = EventMealServing::create(['uid' => Uid::make(), 'registration_id' => $this->registration($event, $stays->id)->id, 'status' => EventMealServing::SCANNED, 'created_by' => $gone->id]);
+        $food = $serving->items()->create(['uid' => Uid::make(), 'person' => 0, 'meal' => 'veg', 'status' => EventMealServing::GIVEN, 'given_at' => now(), 'given_by' => $gone->id, 'created_by' => $gone->id]);
+
+        AccountLifecycle::erase($gone->id);
+        $this->assertSame([$stays->id], EventCrewMember::query()->pluck('user_id')->all());
+        $this->assertSame(1, EventCrewDuty::query()->count());
+        $this->assertSame([$gone->id, $gone->id], [$food->fresh()->given_by, (int) $serving->fresh()->created_by]);
+    }
+
+    public function test_combined_accounts_keep_every_crew_place_with_the_duties_of_both(): void
+    {
+        $organisation = $this->makeOrganisation();
+        [$both, $one] = [$this->makeEvent($organisation), $this->makeEvent($organisation)];
+        [$from, $to] = [$this->makeUser(), $this->makeUser()];
+        $kept = $this->crew($both, $to->id, ['check_in', 'food']);
+        $this->crew($both, $from->id, ['food', 'attendees']);
+        $moved = $this->crew($one, $from->id, ['agenda']);
+
+        AccountLifecycle::move($from->id, $to->id);
+        $this->assertSame([[$kept->id, $to->id], [$moved->id, $to->id]], EventCrewMember::query()->orderBy('id')->get()->map(fn ($m) => [$m->id, $m->user_id])->all());
+        $this->assertEqualsCanonicalizing(['check_in', 'food', 'attendees'], $kept->duties()->pluck('duty')->all());
+        $this->assertSame(['agenda'], $moved->duties()->pluck('duty')->all());
     }
 }

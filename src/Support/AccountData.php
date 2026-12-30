@@ -6,6 +6,8 @@ use Illuminate\Support\Facades\Schema;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventAgendaSessionReservation;
 use Iquesters\Event\Models\EventBookingVisit;
+use Iquesters\Event\Models\EventCrewDuty;
+use Iquesters\Event\Models\EventCrewMember;
 use Iquesters\Event\Models\EventFeedbackResponse;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Models\EventRegistrationEdit;
@@ -23,9 +25,10 @@ use Iquesters\Foundation\System\Traits\Loggable;
  *   - eraser:  their registrations stay as "Deleted user" (no email, mobile, note or
  *     history; their guests' names blanked, counts and tickets kept); one for an event
  *     still to come is cancelled, so the organiser's numbers are right; their feedback
- *     becomes anonymous;
+ *     becomes anonymous; they are in no crew any more;
  *   - mover:   registrations and feedback move to the kept account. Both registered for
- *     the same event: both are kept and marked for the organiser as one person.
+ *     the same event: both are kept and marked for the organiser as one person. So do their
+ *     places in a crew; both in the same one: one place with the duties of both.
  */
 final class AccountData
 {
@@ -118,6 +121,8 @@ final class AccountData
         }
 
         EventFeedbackResponse::query()->where('user_id', $userId)->update(['anonymous' => true]);
+        // With their duties; who checked someone in or gave food stays as a number.
+        EventCrewMember::query()->where('user_id', $userId)->delete();
     }
 
     /** @return array<int, string> */
@@ -159,7 +164,25 @@ final class AccountData
         $keptFeedback = EventFeedbackResponse::query()->where('user_id', $to)->pluck('event_id')->all();
         EventFeedbackResponse::query()->where('user_id', $from)->whereNotIn('event_id', $keptFeedback)->update(['user_id' => $to]);
 
+        self::moveCrew($from, $to);
+
         return $notes;
+    }
+
+    private static function moveCrew(int $from, int $to): void
+    {
+        $kept = EventCrewMember::query()->with('duties')->where('user_id', $to)->get()->keyBy('event_id');
+        foreach (EventCrewMember::query()->with('duties')->where('user_id', $from)->get() as $member) {
+            $same = $kept->get($member->event_id);
+            if (! $same) {
+                $member->forceFill(['user_id' => $to])->saveQuietly();
+
+                continue;
+            }
+            $member->duties->whereNotIn('duty', $same->duties->pluck('duty')->all())
+                ->each(fn (EventCrewDuty $duty) => $duty->forceFill(['crew_member_id' => $same->id])->saveQuietly());
+            $member->delete();
+        }
     }
 
     /** Their registrations for events not over yet. */

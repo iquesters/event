@@ -187,6 +187,16 @@ final class EventMeals
         return MasterList::choices(EventRegistration::MEAL_LIST, [self::NONE]) ?: EventRegistration::MEALS;
     }
 
+    /** The mark in front of a meal, as on food packets: green ("veg", also Jain), red ("non_veg"); null: the kind's key doesn't say. */
+    public static function mark(string $kind): ?string
+    {
+        return match (true) {
+            (bool) preg_match('/non[^a-z]*veg/i', $kind) => 'non_veg',
+            (bool) preg_match('/veg|jain/i', $kind) => 'veg',
+            default => null,
+        };
+    }
+
     /** "Veg or Non-veg", "Veg, Non-veg or Jain". */
     public static function kindsInWords(): string
     {

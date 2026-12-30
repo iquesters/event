@@ -2,6 +2,8 @@
 
 namespace Iquesters\Event\Support;
 
+use Iquesters\Event\Models\Event;
+use Iquesters\Foundation\Support\Accounts;
 use Iquesters\Foundation\Support\Author;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -18,6 +20,16 @@ class EventTables
 
     public const ATTENDEE_ROW = 'event.attendee';
 
+    /** An event in Manage events: its row, and opened (the view mode of the form event-details). */
+    public const EVENT_ROW = 'event.summary';
+
+    public const EVENT_DETAILS = 'event.details';
+
+    /** A venue: its row, and opened (the view mode of the form event-venue). */
+    public const VENUE_ROW = 'venue.summary';
+
+    public const VENUE_DETAILS = 'venue.details';
+
     /** A paid event's codes (free passes, money off). */
     public const CODES = 'event-codes';
 
@@ -33,6 +45,11 @@ class EventTables
     public const ROOMS = 'event-rooms';
 
     public const SESSIONS = 'event-agenda-sessions';
+
+    /** An event's crew, for its admins; and the crew's own small attendee list. */
+    public const CREW = 'event-crew';
+
+    public const CREW_ATTENDEES = 'event-crew-attendees';
 
     public static function attendees(): array
     {
@@ -94,8 +111,9 @@ class EventTables
             'entity' => 'event_venues',
             'history' => true,
             'data_url' => '/events/manage/venues/data',
-            // The venue, then its seat plan: the zones, rows and seat numbers as people will see them.
-            'record' => [['form' => EventForms::VENUE, 'mode' => 'view'], ['html' => '/events/manage/venues/{uid}/plan', 'title' => 'Seat plan']],
+            'row_component' => self::VENUE_ROW,
+            // The form's view mode is the component venue.details, with the seat plan in it.
+            'record' => [['form' => EventForms::VENUE, 'mode' => 'view']],
             'dt-options' => [
                 'columns' => [
                     ['data' => 'name', 'title' => 'Venue', 'visible' => true, 'link' => true, 'form-schema-uid' => EventForms::VENUE],
@@ -107,16 +125,23 @@ class EventTables
                 ],
                 'options' => ['pageLength' => 25, 'order' => [], 'responsive' => true],
             ],
-            'default_view_mode' => 'table',
+            'default_view_mode' => 'inbox',
         ];
     }
 
     public static function wall(): array
     {
+        $press = ['method' => 'PUT', 'url' => '/events/manage/screen/posts/{uid}'];
+
         return [
             'entity' => 'event_feedback_responses',
             // Replaced per event by the screen page.
             'data_url' => '/events/manage/screen/wall',
+            // One press shows or hides a comment, without opening it.
+            'row_actions' => [
+                ['label' => 'Show', 'icon' => 'fas fa-eye', 'class' => 'btn-outline-success', 'data' => ['wall_status' => EventScreens::SHOWN], 'when' => ['wall_status' => [EventScreens::WAITING, EventScreens::HIDDEN]]] + $press,
+                ['label' => 'Hide', 'icon' => 'fas fa-eye-slash', 'class' => 'btn-outline-secondary', 'data' => ['wall_status' => EventScreens::HIDDEN], 'when' => ['wall_status' => [EventScreens::WAITING, EventScreens::SHOWN]]] + $press,
+            ],
             'dt-options' => [
                 'columns' => [
                     ['data' => 'text', 'title' => 'Feedback', 'visible' => true, 'link' => true, 'form-schema-uid' => EventForms::WALL_POST, 'orderable' => false],
@@ -193,6 +218,71 @@ class EventTables
             ],
             'default_view_mode' => 'table',
         ];
+    }
+
+    /** An event's crew (a row opens the form event-crew-edit). */
+    public static function crew(): array
+    {
+        return [
+            'entity' => 'event_crew_members',
+            'history' => true,
+            // One event's: /list/{table}?event={uid} (crewUrl()), also for the form of Add crew.
+            'data_url' => '/events/manage/crew/data',
+            // Without a module that makes accounts nobody can be added.
+            ...(Accounts::available() ? ['create' => ['form' => EventForms::CREW_ADD, 'label' => 'Add crew', 'uid_from' => 'event']] : []),
+            'dt-options' => [
+                'columns' => [
+                    ['data' => 'name', 'title' => 'Name', 'visible' => true, 'link' => true, 'form-schema-uid' => EventForms::CREW, 'orderable' => false],
+                    ['data' => 'duties_label', 'title' => 'Duties', 'visible' => true, 'orderable' => false],
+                    ['data' => 'address', 'title' => 'Email or WhatsApp', 'visible' => true, 'orderable' => false],
+                    ['data' => 'signed_in_label', 'title' => 'Signed in', 'visible' => true, 'orderable' => false],
+                ],
+                'options' => ['pageLength' => 50, 'order' => [], 'responsive' => true],
+            ],
+            'default_view_mode' => 'table',
+        ];
+    }
+
+    /** The attendees as crew see them (CrewPageController::row()): nothing to contact anyone, no amounts. */
+    public static function crewAttendees(): array
+    {
+        return [
+            'entity' => 'event_registrations',
+            // Replaced per event by the crew's attendees page.
+            'data_url' => '/events/crew/attendees/data',
+            'dt-options' => [
+                'columns' => [
+                    ['data' => 'name', 'title' => 'Name', 'visible' => true, 'orderable' => false],
+                    ['data' => 'people_label', 'title' => 'People', 'visible' => true, 'orderable' => false],
+                    ['data' => 'status_label', 'title' => 'Status', 'visible' => true, 'orderable' => false],
+                    ['data' => 'checked_in_label', 'title' => 'Checked in', 'visible' => true, 'orderable' => false],
+                    ['data' => 'tickets_label', 'title' => 'Ticket', 'visible' => true, 'orderable' => false],
+                    ['data' => 'seats_label', 'title' => 'Seat', 'visible' => true, 'orderable' => false],
+                    ['data' => 'meals_label', 'title' => 'Meals', 'visible' => true, 'orderable' => false],
+                    ['data' => 'days_label', 'title' => 'Day', 'visible' => true, 'orderable' => false],
+                ],
+                'options' => ['pageLength' => 25, 'order' => [], 'responsive' => true],
+            ],
+            'default_view_mode' => 'table',
+        ];
+    }
+
+    public static function ensureCrew()
+    {
+        return self::ensure(self::CREW, 'Crew', 'Who helps at an event, and with what', self::crew());
+    }
+
+    /** The list page with the crew of one event; null without the screens module. */
+    public static function crewUrl(Event $event): ?string
+    {
+        $table = self::ensureCrew();
+
+        return $table ? url("/list/{$table->uid}").'?event='.$event->uid : null;
+    }
+
+    public static function ensureCrewAttendees()
+    {
+        return self::ensure(self::CREW_ATTENDEES, 'Attendees (crew)', 'Who comes to the event, as its crew see it', self::crewAttendees());
     }
 
     public static function ensureDays()

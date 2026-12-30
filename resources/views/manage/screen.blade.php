@@ -8,7 +8,11 @@
 <div class="d-grid gap-3" style="grid-template-columns: minmax(0, 1fr);">
     @if (session('success'))<div class="alert alert-success small mb-0">{{ session('success') }}</div>@endif
 
-    <a href="{{ route('events.manage.edit', $event->uid) }}" class="small text-decoration-none"><i class="fas fa-fw fa-arrow-left"></i> {{ $event->title }}</a>
+    @if ($manages)
+        <a href="{{ route('events.manage.edit', $event->uid) }}" class="small text-decoration-none"><i class="fas fa-fw fa-arrow-left"></i> {{ $event->title }}</a>
+    @else
+        <a href="{{ route('events.crew.show', $event->uid) }}" class="small text-decoration-none"><i class="fas fa-fw fa-arrow-left"></i> Crew</a>
+    @endif
 
     <div class="card border-0 shadow-sm">
         <div class="card-body">
@@ -39,7 +43,7 @@
         <h5 class="fs-6 mb-1">Feedback wall</h5>
         <p class="small text-muted mb-0">
             Comments people chose to show on the screen.
-            @if ($waiting > 0)<strong>{{ $waiting }} waiting for your approval</strong>: open one to show it or hide it.@endif
+            @if ($waiting > 0)<strong id="wall-waiting"><span>{{ $waiting }}</span> waiting for your approval</strong>@endif
         </p>
     </div>
     @if ($table)
@@ -49,6 +53,13 @@
     @endif
 </div>
 <script>
+    // Show or Hide in the list: one fewer is waiting.
+    document.addEventListener('lab-table:row-action', (e) => {
+        const waiting = document.getElementById('wall-waiting'), number = waiting?.querySelector('span');
+        if (! number || e.detail.before.wall_status !== '{{ \Iquesters\Event\Support\EventScreens::WAITING }}') return;
+        number.textContent = Math.max(0, Number(number.textContent) - 1);
+        waiting.hidden = number.textContent === '0';
+    });
     document.getElementById('copy-screen-url')?.addEventListener('click', async (e) => {
         const input = document.getElementById('screen-url');
         try { await navigator.clipboard.writeText(input.value); } catch (err) { input.select(); document.execCommand('copy'); }

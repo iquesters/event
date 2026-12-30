@@ -4,6 +4,8 @@ namespace Iquesters\Event\Tests\Feature;
 
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventVenue;
+use Iquesters\Event\Support\EventForms;
+use Iquesters\Event\Support\EventTables;
 use Iquesters\Event\Support\SeatLayout;
 use Iquesters\Event\Tests\TestCase;
 use Iquesters\Organisation\Models\Organisation;
@@ -118,5 +120,34 @@ class EventVenueLayoutTest extends TestCase
         // The stage taken away again: at the front.
         $save(['arrangement' => 'Concert', 'stage' => null, 'zones' => []])->assertOk();
         $this->assertNull($venue->fresh()->stage('Concert'));
+    }
+
+    public function test_a_venue_in_the_list_and_opened(): void
+    {
+        $venue = $this->venue();
+        $venue->update(['address' => '5 Park Road', 'city' => 'Kolkata']);
+        $this->actingAs($this->admin);
+
+        $row = $this->getJson('/events/manage/venues/data')->assertOk()->json('response_schema.data.0');
+        $this->assertSame(['In use', 'active', '5 Park Road, Kolkata', '4 zones'], [$row['status_label'], $row['status_tone'], $row['place_label'], $row['zones_count_label']]);
+        // Set up one way at a time: the bigger of 92 (concert) and 64 (dinner), not both together.
+        $this->assertSame('Up to 92 people', $row['capacity_label']);
+        $this->assertArrayNotHasKey('arrangements_list', $row);
+
+        $record = $this->getJson("/events/manage/venues/data/{$venue->uid}")->assertOk()->json('response_schema.data');
+        $this->assertSame(['4', '2'], [$record['zones_total'], $record['arrangements_label']]);
+        $this->assertSame([['Concert', '92 people'], ['Dinner', '64 people']], array_map(fn ($a) => [$a['title'], $a['holds']], $record['arrangements_list']));
+        $stand = $record['arrangements_list'][0]['zones'][0];
+        $this->assertSame(['Left stand', 'chair', '32'], [$stand['name'], $stand['icon'], $stand['size_label']]);
+        $this->assertStringContainsString('Silver', $stand['note']);
+        // Every detail of its seats that is filled in.
+        $seats = collect($stand['seats'])->pluck('value', 'label');
+        $this->assertSame(['A-D: 8', '25°'], [$seats['Rows and seats'], $seats['Turned by']]);
+        $this->assertStringContainsString('A: 2', $seats['Rows that start further in']);
+        $this->assertSame('Straight', collect($record['arrangements_list'][0]['zones'][1]['seats'])->pluck('value', 'label')['Shape of the rows']);
+
+        // The list and the form name their components; the seat plan is in the opened venue.
+        $this->assertSame('venue.summary', EventTables::venues()['row_component']);
+        $this->assertSame('venue.details', EventForms::venue()['modes']['view']['component']);
     }
 }

@@ -3,6 +3,7 @@
 namespace Iquesters\Event\Services;
 
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -11,13 +12,14 @@ use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventAgendaSession;
 use Iquesters\Event\Models\EventAgendaSessionReservation;
 use Iquesters\Event\Models\EventDay;
-use Iquesters\Event\Models\EventDayCheckIn;
+use Iquesters\Event\Models\EventPersonCheckIn;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Models\EventRegistrationDay;
 use Iquesters\Event\Models\EventRoom;
 use Iquesters\Event\Support\EventActivity;
 use Iquesters\Event\Support\EventFeatures;
 use Iquesters\Event\Support\EventWords;
+use Iquesters\Event\Support\PassPeople;
 use Iquesters\Foundation\Services\BusinessEntity\BusinessEntityRecords;
 use Iquesters\Foundation\Support\Author;
 use Iquesters\Foundation\Support\LocalTime;
@@ -1020,84 +1022,15 @@ class EventSchedule
     // ---- Check-in ----
 
     /**
-     * Check a registration in at the entrance on a day. False when it already was
-     * that day. The registration's own check-in time is its first day's.
-     */
-    public function checkInDay(EventRegistration $registration, EventDay $day, ?int $by = null): bool
-    {
-        $created = false;
-        DB::transaction(function () use ($registration, $day, $by, &$created) {
-            $row = EventDayCheckIn::query()->firstOrCreate(
-                ['day_id' => $day->id, 'registration_id' => $registration->id],
-                ['checked_in_at' => now(), 'checked_in_by' => $by],
-            );
-            $created = $row->wasRecentlyCreated;
-            if (! $registration->checked_in_at) {
-                $registration->forceFill(['checked_in_at' => $row->checked_in_at])->save();
-            }
-        });
-
-        return $created;
-    }
-
-    /** When a registration was checked in on a day, if it was. */
-    public function checkedInOn(EventRegistration $registration, EventDay $day): ?Carbon
-    {
-        $at = EventDayCheckIn::query()->where('day_id', $day->id)->where('registration_id', $registration->id)->value('checked_in_at');
-
-        return $at ? Carbon::parse($at) : null;
-    }
-
-    /** Undo a day's check-in (the registration's own time: its first day left, else none). False: there was none. */
-    public function undoDay(EventRegistration $registration, EventDay $day): bool
-    {
-        return DB::transaction(function () use ($registration, $day) {
-            $undone = EventDayCheckIn::query()->where('day_id', $day->id)->where('registration_id', $registration->id)->delete();
-            $first = EventDayCheckIn::query()->where('registration_id', $registration->id)->min('checked_in_at');
-            $registration->forceFill(['checked_in_at' => $first])->save();
-
-            return $undone > 0;
-        });
-    }
-
-    /**
-     * Check a registration in at a limited session's door: it must have seats
-     * there. 'checked_in' | 'already' | 'no_seat'.
-     */
-    public function checkInSession(EventRegistration $registration, EventAgendaSession $session): string
-    {
-        $reservation = $session->reservations()->where('registration_id', $registration->id)->first();
-        if (! $reservation) {
-            return 'no_seat';
-        }
-        if ($reservation->checked_in_at) {
-            return 'already';
-        }
-        $reservation->update(['checked_in_at' => now()]);
-
-        return 'checked_in';
-    }
-
-    /** Undo a check-in at a session's door. False: there was none. */
-    public function undoSession(EventRegistration $registration, EventAgendaSession $session): bool
-    {
-        return $session->reservations()->where('registration_id', $registration->id)->whereNotNull('checked_in_at')->update(['checked_in_at' => null]) > 0;
-    }
-
-    /**
      * People checked in each day (day id => people), registrants and guests.
      *
      * @return array<int, int>
      */
     public function dayAttendance(Event $event): array
     {
-        return EventDayCheckIn::query()
-            ->join('event_registrations', 'event_registrations.id', '=', 'event_day_checkins.registration_id')
-            ->join('event_days', 'event_days.id', '=', 'event_day_checkins.day_id')
-            ->where('event_days.event_id', $event->id)
-            ->groupBy('event_day_checkins.day_id')
-            ->selectRaw('event_day_checkins.day_id as day_id, SUM(1 + event_registrations.guests) as people')
-            ->pluck('people', 'day_id')
+        return EventPersonCheckIn::query()->in()
+            ->whereIn('day_id', EventDay::query()->where('event_id', $event->id)->select('id'))
+            ->groupBy('day_id')->selectRaw('day_id, COUNT(*) as people')->pluck('people', 'day_id')
             ->map(fn ($people) => (int) $people)
             ->all();
     }
@@ -1110,49 +1043,78 @@ class EventSchedule
      */
     public function doorCountsForDay(Event $event, EventDay $day): array
     {
-        $in = EventDayCheckIn::query()->where('day_id', $day->id)->pluck('registration_id')->map(fn ($id) => (int) $id)->flip();
-        $counts = ['checked_in' => 0, 'expected' => 0];
-        $event->registrations()->where('status', EventRegistration::STATUS_REGISTERED)->get()
-            ->each(function (EventRegistration $registration) use ($event, $day, $in, &$counts) {
+        $counts = ['checked_in' => $this->peopleIn($event)->where('day_id', $day->id)->count(), 'expected' => 0];
+        // Their chosen days in one query: this runs at every scan and every slide.
+        $event->registrations()->where('status', EventRegistration::STATUS_REGISTERED)->with('dayChoices')->get()
+            ->each(function (EventRegistration $registration) use ($event, $day, &$counts) {
                 $registration->setRelation('event', $event);
-                $people = $this->inPerson($registration);
                 if ($this->comesOn($registration, $day)) {
-                    $counts['expected'] += $people;
-                }
-                if ($in->has((int) $registration->id)) {
-                    $counts['checked_in'] += $people;
+                    $counts['expected'] += $this->inPerson($registration);
                 }
             });
 
         return $counts;
     }
 
-    /** @return array{checked_in: int, expected: int} seats reserved at a session, and of those checked in */
+    /** Who came in, of the event's confirmed registrations: a row for each person and place. */
+    private function peopleIn(Event $event): Builder
+    {
+        return EventPersonCheckIn::query()->in()
+            ->whereIn('registration_id', EventRegistration::query()->where('event_id', $event->id)->where('status', EventRegistration::STATUS_REGISTERED)->select('id'));
+    }
+
+    /** @return array{checked_in: int, expected: int} seats reserved at a session, and people of those checked in */
     public function doorCountsForSession(EventAgendaSession $session): array
     {
         return [
-            'checked_in' => (int) $session->reservations()->whereNotNull('checked_in_at')->sum('seats'),
+            'checked_in' => EventPersonCheckIn::query()->in()->where('agenda_session_id', $session->id)
+                ->whereIn('registration_id', $session->reservations()->select('registration_id'))->count(),
             'expected' => $this->reservedSeats($session),
         ];
     }
 
     /**
-     * Where the door can check people in: each day (its entrance) and each limited
-     * session (its own door, for those with seats). value => label.
+     * The counts of the place the door is set to; null: the event as a whole (people of confirmed
+     * registrations, guests included).
      *
-     * @return array<string, string>
+     * @return array{checked_in: int, expected: int}
+     */
+    public function doorCounts(Event $event, EventDay|EventAgendaSession|null $place = null): array
+    {
+        if ($place instanceof EventAgendaSession) {
+            return $this->doorCountsForSession($place);
+        }
+        if ($place instanceof EventDay) {
+            return $this->doorCountsForDay($event, $place);
+        }
+        $confirmed = $event->registrations()->where('status', EventRegistration::STATUS_REGISTERED);
+
+        return [
+            // Someone who came on two days is one.
+            'checked_in' => DB::query()->fromSub($this->peopleIn($event)->whereNull('agenda_session_id')->select('registration_id', 'person')->distinct(), 'people')->count(),
+            'expected' => (int) $confirmed->sum(DB::raw('1 + guests')),
+        ];
+    }
+
+    /**
+     * Where the door can check people in: each day (its entrance) and each limited session (its
+     * own door, for those with seats), in the words the crew reads: "Entrance", "Today".
+     *
+     * @return array<string, array{name: string, detail: string}>
      */
     public function doorPlaces(Event $event): array
     {
         $places = [];
+        $today = $this->today($event)?->id;
         foreach ($event->days()->get() as $day) {
-            $places['day:'.$day->uid] = 'Entrance · '.$this->dayLabel($day, $event);
+            $places['day:'.$day->uid] = ['name' => 'Entrance', 'detail' => $day->id === $today ? 'Today' : $this->dayLabel($day, $event)];
         }
         $event->agendaSessions()->with('room')->whereNotNull('capacity')->get()
             ->reject(fn (EventAgendaSession $session) => $session->pressed() === EventAgendaSession::STATUS_CANCELLED)
             ->each(function (EventAgendaSession $session) use (&$places) {
-                $where = $session->room ? ' · '.$session->room->name : '';
-                $places['session:'.$session->uid] = 'Session · '.$session->title.' · '.LocalTime::show($session->starts_at, 'daytime').$where;
+                $starts = LocalTime::at($session->starts_at);
+                $when = $starts?->isToday() ? 'Today, '.PassPeople::time($session->starts_at, 'time') : PassPeople::time($session->starts_at, 'daytime');
+                $places['session:'.$session->uid] = ['name' => $session->title, 'detail' => implode(' · ', array_filter([$when, $session->room?->name]))];
             });
 
         return $places;
@@ -1175,9 +1137,15 @@ class EventSchedule
 
         return match ($kind) {
             'day' => $event->days()->where('uid', $uid)->first(),
-            'session' => $event->agendaSessions()->whereNotNull('capacity')->where('uid', $uid)->first(),
+            'session' => $this->openDoor($event->agendaSessions()->whereNotNull('capacity')->where('uid', $uid)->first()),
             default => null,
         };
+    }
+
+    /** Nobody is let into a cancelled session: its door is no place, as in doorPlaces(). */
+    private function openDoor(?EventAgendaSession $session): ?EventAgendaSession
+    {
+        return $session?->pressed() === EventAgendaSession::STATUS_CANCELLED ? null : $session;
     }
 
     // ---- The organisers' tables ----
@@ -1233,7 +1201,7 @@ class EventSchedule
             'room_label' => $session->room?->name ?? '',
             'speakers_label' => implode(', ', $session->speakerNames()),
             'seats_label' => $session->isLimited() ? "{$reserved} of {$session->capacity} reserved" : 'Open to all',
-            'checked_in_label' => $session->isLimited() ? (string) (int) $session->reservations()->whereNotNull('checked_in_at')->sum('seats') : '',
+            'checked_in_label' => $session->isLimited() ? (string) $this->doorCountsForSession($session)['checked_in'] : '',
             'status_label' => MasterList::label(EventAgendaSession::STATUS_LIST, $session->shownStatus()),
             // The form's values.
             'starts_at' => LocalTime::toInput($session->starts_at),

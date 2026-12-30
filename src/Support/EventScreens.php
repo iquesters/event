@@ -46,6 +46,8 @@ class EventScreens
     public static function form(): array
     {
         $wall = ['field' => 'wall', 'equals' => true];
+        // Not for crew: the page says who it is (EventScreenController::manage()).
+        $manages = ['field' => 'manages', 'equals' => true];
 
         return [
             'endpoint' => '/events/manage/{uid}/screen',
@@ -74,8 +76,8 @@ class EventScreens
                         ['id' => 'text', 'label' => 'Text', 'type' => 'textarea', 'rows' => 3, 'maxLength' => 400],
                     ],
                 ],
-                ['id' => 'address_section', 'type' => 'section', 'label' => 'The screen\'s address'],
-                ['id' => 'new_key', 'label' => 'Make a new address (the old one stops working)', 'type' => 'checkbox', 'helperText' => 'If the address got out: anyone with it can see the screen.'],
+                ['id' => 'address_section', 'type' => 'section', 'label' => 'The screen\'s address', 'showWhen' => $manages],
+                ['id' => 'new_key', 'showWhen' => $manages, 'label' => 'Make a new address (the old one stops working)', 'type' => 'checkbox', 'helperText' => 'If the address got out: anyone with it can see the screen.'],
             ],
         ];
     }

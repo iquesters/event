@@ -378,6 +378,7 @@ class EventMessagesTest extends TestCase
             'event.moved' => [['email'], ['email'], true],
             'event.reminder' => [[], [], true],
             'event.agenda_session.cancelled' => [[], [], true],
+            'event.crew.added' => [['email'], ['email'], false],
         ], array_map(fn (array $message) => [$message['default'], $message['recommended'], $message['everyone']], $messages));
 
         // Each wording uses only what it is given, and each email greets the person and is signed by the organisation.

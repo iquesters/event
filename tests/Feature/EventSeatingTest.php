@@ -403,9 +403,10 @@ class EventSeatingTest extends TestCase
         $this->assertSame(['Stalls A3', 'Stalls A4'], array_column($registration->peopleList(), 'seat_label'));
         $this->actingAs($member)->get('/events/'.$event->uid)->assertOk()->assertSee('Your seats: Stalls A3 (Gate 1), Stalls A4 (Gate 1)');
 
-        // Check-in names the seats.
+        // Check-in names each one's seat, once it is paid.
+        $registration->update(['status' => EventRegistration::STATUS_REGISTERED]);
         $this->actingAs($this->admin)->postJson('/events/manage/'.$event->uid.'/check-in', ['code' => $registration->uid])
-            ->assertJsonPath('registration.seats', ['Stalls A3 (Gate 1)', 'Stalls A4 (Gate 1)']);
+            ->assertJsonPath('response_schema.data.people.0.detail', 'Stalls A3 (Gate 1)')->assertJsonPath('response_schema.data.people.1.detail', 'Stalls A4 (Gate 1)');
     }
 
     public function test_seats_with_tickets_of_their_own_stay_for_those_tickets(): void

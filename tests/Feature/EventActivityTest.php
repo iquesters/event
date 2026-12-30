@@ -162,18 +162,20 @@ class EventActivityTest extends TestCase
 
     public function test_check_in_and_undo_at_the_entrance_and_on_a_day(): void
     {
+        $this->seed(EventSeeder::class);
         $event = $this->makeEvent($this->club);
         $pass = $event->registrations()->create(['user_id' => $this->memberOf($this->club)->id, 'status' => 'registered', 'guests' => 2, 'name' => 'Rahul Sen']);
         $this->actingAs($this->admin);
         $url = "/events/manage/{$event->uid}/check-in";
 
-        // Undoing without a check-in, and scanning twice, are no entries.
-        $this->postJson("{$url}/undo", ['code' => $pass->uid])->assertOk();
-        $this->postJson($url, ['code' => $pass->uid])->assertJsonPath('result', 'checked_in');
-        $this->postJson($url, ['code' => $pass->uid])->assertJsonPath('result', 'already');
-        $this->postJson("{$url}/undo", ['code' => $pass->uid])->assertOk();
+        // A scan, undoing without a check-in, and the same person twice, are no entries.
+        $this->postJson($url, ['code' => $pass->uid])->assertOk();
+        $this->checkIn($pass, 0, ['undo' => true])->assertStatus(409);
+        $this->checkIn($pass)->assertOk();
+        $this->checkIn($pass)->assertStatus(409);
+        $this->checkIn($pass, 0, ['undo' => true])->assertOk();
         $details = $this->entry('checked_in', $this->admin->id);
-        $this->assertSame([$pass->uid, $event->uid, '3'], [$details['record'], $details['event'], $details['people']]);
+        $this->assertSame([$pass->uid, $event->uid, '1'], [$details['record'], $details['event'], $details['people']]);
         $this->assertSame($pass->uid, $this->entry('check_in_undone', $this->admin->id)['record']);
 
         // With days: each day by itself.
@@ -181,9 +183,9 @@ class EventActivityTest extends TestCase
         app(EventSchedule::class)->syncDays($event);
         $day = $event->days()->first();
         $at = 'day:'.$day->uid;
-        $this->postJson("{$url}/undo", ['code' => $pass->uid, 'at' => $at])->assertOk();
-        $this->postJson($url, ['code' => $pass->uid, 'at' => $at])->assertJsonPath('result', 'checked_in');
-        $this->postJson("{$url}/undo", ['code' => $pass->uid, 'at' => $at])->assertOk();
+        $this->checkIn($pass, 0, ['at' => $at, 'undo' => true])->assertStatus(409);
+        $this->checkIn($pass, 0, ['at' => $at])->assertOk();
+        $this->checkIn($pass, 0, ['at' => $at, 'undo' => true])->assertOk();
         $this->assertCount(2, $this->entries('checked_in'));
         $this->assertCount(2, $this->entries('check_in_undone'));
         $this->assertSame($day->uid, $this->details($this->entries('checked_in')->last())['day']);

@@ -4,6 +4,8 @@
 
 Open **Events → Manage events** and press **New event**. Setting up an event goes in steps, listed down the left; **Next** checks each step before moving on, and **Back** returns. Click a step's name to go straight to it: steps marked *Optional* can be passed by, and if something is still missing on the way, that step opens, marked in red. What you type is kept on this browser until you save, so you can leave and continue later (**Start over** clears it).
 
+The list shows each event with its picture, status, date, place and how many registered. Open one: when and where, how many people are coming, the tickets, the agenda, and five menus to its other pages: **Attendees**, **Crew**, **Agenda**, **Feedback** and **View**. A menu shows only what the event has. The pencil opens the form to change it.
+
 1. **Basics:** the title, organisation, type and a description.
 2. **When and where:** date and time, the venue or online link.
 3. **Page look** (optional): the cover image and colour.
@@ -24,7 +26,11 @@ Editing an event uses the same steps; every step is open, so click the one you w
 
 **Attendees** lists who registered, with their guests and notes. **Download CSV** gives the same list for Excel.
 
-**Check-in** (on the Attendees page) is for the entrance. Open it on a phone, press **Scan passes with the camera** and hold each pass's QR code in view; or type the code printed under the QR. Green means checked in, with the name and how many people the pass is for; scanning it again says when it was checked in. **Undo** puts back the last one. A pass that isn't paid yet, or is for another event, is turned away with the reason. The top shows how many people are in so far.
+**Check-in** (on the Attendees page) is for the entrance. Open it on a phone, press **Scan Pass** and hold each pass's QR code in view; or type the 6-character code printed under the QR (small letters and spaces are fine) and press **Find**. You see everyone on it by name. Ask who came, and pull the **Check In** slide of each one to its end; a tap does nothing. The others can come later: scan the pass again, they are on top, and below them you see who is in and since when. Only you, as the event's admin, have **Undo**; crew don't. A pass that isn't paid yet, or is for another event, is turned away with the reason. The top shows how many people are in so far.
+
+**Crew** (the event's *Crew* menu) is for people who help at this event. Press **Add crew**, type their email or their WhatsApp number with its country code (e.g. +91 98765 43210) and their name, and tick what they do: *See attendees*, *Check-in*, *Food*, *Run the agenda*, *Screen*. They get an invitation with a link; they sign in with that email or number and see a card for each of their duties. Someone who has no account gets one by signing in. For a number the invitation goes by WhatsApp, only if your organisation has it on: otherwise press **Copy crew link** in the event's links and send it yourself. Open someone in the list to change their duties or remove them (**Delete**; their account stays). After signing in they are on their crew page at once. The menu shows their own events, payments and membership, if they have any. Crew see nothing else of your organisation, and no email, mobile or amount of an attendee. Their access ends 24 hours after the event.
+
+**Food**, on the crew's page, is for the counter. Scan a pass or type its code: you see everyone on it by name with their meal; the small mark is green for veg and red for non-veg. Pull the **Give Food** slide of each one who gets their food; a tap does nothing. Someone who comes later is on top when the pass is scanned again, below them you see who has their food and since when. A free registration doesn't say who eats what, so there you see its meals. Crew can't take it back; you, as the event's admin, have **Undo** for each person: scan the pass. You can open it too: **Crew page**, in the event's links.
 
 You only see and edit the events of the organisations you manage. If you manage several, pick one in the header to see only its events.
 
@@ -93,7 +99,7 @@ Tick **Venue and seating** under *Features* to let people choose their seats.
    Saved, the venue shows its **Seat plan**: the stage, each arrangement, floors one above the other and blocks side by side, chairs coloured by category, round tables with their chairs, as people will see it. **Click a chair** on the plan so nobody can choose it (click again to free it); a seat someone already has at an event can't be blocked.
 2. **On the event**: choose the venue on the *Seating* step and, for a venue set up in more than one way, its **Arrangement** (empty: its first). Give each ticket the **seats it is for** (*Tickets* step): a price category (*VIP seats*: every VIP seat, whichever block) or a zone. A seat there is that ticket: VIP ₹2000, Gold ₹1200, Silver ₹800. *Any seat* covers seats with no ticket of their own.
 3. **People choose their seats** in the app or on the attendee website: each category with its price, a tab for each floor, the blocks side by side, then the seats; a block further back or upstairs says which way the stage is. At round tables they tap a chair, or the table to take its free chairs. They tap one seat per person coming in person; the seats are kept for them for 10 minutes while they fill in the form. If they choose none, or register on this website, everyone gets the best seats left for their ticket, side by side where possible.
-4. **Seats** (the event's links) shows the map with who sits where. Their pass, the event page and check-in show each person's seat and entrance.
+4. **Seats** (the event's *Attendees* menu) shows the map with who sits where. Their pass, the event page and check-in show each person's seat and entrance.
 
 Once people have seats, the event's venue and arrangement can't change, and a zone with people's seats can't be removed or lose those seats. A zone can't move to another arrangement while an event uses it. Cancelling a registration, or someone moving to online, frees their seats.
 
@@ -103,18 +109,18 @@ Tick **Agenda** under *Features* for an event that runs over several days or has
 
 If the event moves to another date, its days and sessions move with it. Once a session has been started, the event can't move.
 
-The event's links get **Days and sessions**, for everything else:
+The event's *Agenda* menu has **Days and sessions**, for everything else:
 
 - **Days**: one for each date from the start to the end of the event (up to 31), named *Day 1*, *Day 2*… Change the end date and the days follow. Open a day to give it its own name ("Opening day"), its hours, and a **limit** on how many people may come that day.
 - **Which days will you come?** (more than one day): tick it and the registration form asks each person which days they come; a full day can't be ticked. They can change their days later from the event page or the app. Not ticked: everyone comes every day.
 - **Rooms**: where sessions are (a hall, a stage), with an optional note ("Second floor"). Open a room to change or delete it; its sessions stay, without a room.
 - **Sessions**: a title, start and end, room, speakers (one per line or separated by commas), a description and an online link. A session falls on the day of its start time, and stays between the event's start and its end. **Limit the seats** for a workshop: people with a confirmed pass then reserve seats (for themselves and their guests) and a full session says so. With no limit, everyone with a pass may come. The limit can't be set below the seats already reserved. Open a session to change or delete it. One with reserved seats, or one that has been started, can't be deleted; cancel it on *Run the agenda*.
 - **The event page and the app** show a small agenda before the description: three sessions, on now or coming next. **View more** opens all of it by day, with each session's time, room and speakers. Sessions are marked *Now*, *Over* or *Cancelled*, and a time you changed during the event shows the old one too: "11:40 AM (was 11:30 AM)". People see *My agenda* (the sessions they reserved). Cancelling a registration gives the seats back.
-- **Check-in** asks where you check in: a day's **entrance** (each pass once that day; if someone didn't choose that day you're told, and they still get in) or a limited session's **own door** (only those with seats there). The counts are for that place. The attendee list and the CSV show the days each person chose.
+- **Check-in** opens at today's **entrance** (each person once that day; if someone didn't choose that day you're told, and they still get in). With several days, or a session with a limit, you see where you are, and **Change** shows the other places: another day's entrance, or the session's **own door** (only those with seats there). The counts are for that place. The attendee list and the CSV show the days each person chose.
 
 ### Run the agenda
 
-On the day, open **Run the agenda** from the event's links, on a phone. It shows the day's sessions, one group for each room, the current one first. Tap a session for its buttons:
+On the day, open **Run the agenda** from the event's *Agenda* menu, on a phone. It shows the day's sessions, one group for each room, the current one first. Tap a session for its buttons:
 
 - **Start**, **End** and **Start next** (ends this one and starts the next one in that room).
 - **+5, +10, +15 min** and **−5, −10, −15 min**: the session ends later or earlier. If it is already past its end, more time counts from now. When later sessions in the room could move, choose **Move the later sessions** or **Keep the later times**; you see each session's new time first. A session with a fixed time never moves.
@@ -126,15 +132,15 @@ If nobody presses anything, sessions are *Now* and *Over* by the clock. In a roo
 
 ### The agenda screen
 
-**Agenda screen**, in the event's links, is for the hall's TV or projector: what is on now and next in each room, and the day's list. It needs no sign-in and checks for changes every 15 seconds. It opens once the event is published. *New link*, on *Run the agenda*, makes a new link; the old one stops working.
+**Agenda screen**, in the same menu, is for the hall's TV or projector: what is on now and next in each room, and the day's list. It needs no sign-in and checks for changes every 15 seconds. It opens once the event is published. *New link*, on *Run the agenda*, makes a new link; the old one stops working.
 
 ## Screens and the live feedback wall
 
-Tick **Screens** under *Features*. The event's links get **Screen and feedback wall**:
+Tick **Screens** under *Features*. The event's *Feedback* menu gets **Screen and feedback wall**:
 
 - **The screen's address**: open it on the hall's computer or TV (press F11 for full screen). It needs no sign-in, so share it only with the people running the hall; *Make a new address* stops the old one.
 - **What it shows**: a welcome line, your **slides** (programme, lunch, thank-yous), the **live feedback wall**, the **rating so far** and a **QR code** to give feedback. It goes round them by itself and picks up new comments every few seconds.
-- **The wall**: when people give feedback they can tick *Show my comment on the screen*. With *Approve each comment* (on by default) a comment waits in the table below until you open it and choose *Show it*; you can hide any comment later. Anonymous feedback shows as "Anonymous". Feedback must be on for the event.
+- **The wall**: when people give feedback they can tick *Show my comment on the screen*. With *Approve each comment* (on by default) a comment waits in the table below until you press **Show** in its row; **Hide** takes any comment off the screen again. Anonymous feedback shows as "Anonymous". Feedback must be on for the event.
 
 ## Where and places
 
@@ -142,7 +148,7 @@ Tick **Screens** under *Features*. The event's links get **Screen and feedback w
 
 ## The event page
 
-Every event has a public page at **/e/** + its uid (shown under the event's links; old links by name still work). When the event is *Everyone (public page)*, anyone can open it.
+Every event has a public page at **/e/** + its uid (the event's *View* menu; old links by name still work). When the event is *Everyone (public page)*, anyone can open it.
 
 - **Page look** (event form): a **Cover image** (square works best) and a **Colour** (any colour, from the colour picker). Without a cover, one is drawn in the colour with the title and the date.
 - **Google Maps link** (in person, optional): paste the place's link from Google Maps (Share → Copy link). The page then shows the **map** and **Open in Maps**; without it, neither shows.

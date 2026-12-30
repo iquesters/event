@@ -7,6 +7,7 @@ use Iquesters\Event\Models\EventFeedbackQuestion;
 use Iquesters\Event\Models\EventFeedbackResponse;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventScreens;
+use Iquesters\Event\Support\EventTables;
 use Iquesters\Event\Support\FeedbackPresets;
 use Iquesters\Event\Tests\TestCase;
 use Iquesters\Organisation\Models\Organisation;
@@ -88,8 +89,12 @@ class EventScreenTest extends TestCase
         $rows = $wall->json('response_schema.data') ?? $wall->json('data');
         $this->assertCount(2, $rows);
         $this->assertSame(['Waiting for approval', 'Waiting for approval'], array_column($rows, 'wall_label'));
+        // The list's own buttons: Show and Hide for one that waits, and the answer is the row as it is now.
+        $buttons = array_column(EventTables::wall()['row_actions'], null, 'label');
+        $this->assertSame([['waiting', 'hidden'], ['waiting', 'shown']], [$buttons['Show']['when']['wall_status'], $buttons['Hide']['when']['wall_status']]);
         foreach ($rows as $row) {
-            $this->actingAs($this->admin)->putJson('/events/manage/screen/posts/'.$row['uid'], ['wall_status' => 'shown'])->assertOk();
+            $this->actingAs($this->admin)->json($buttons['Show']['method'], str_replace('{uid}', $row['uid'], $buttons['Show']['url']), $buttons['Show']['data'])->assertOk()
+                ->assertJsonPath('data.uid', $row['uid'])->assertJsonPath('data.wall_label', 'On the screen');
         }
         $this->assertSame(['Great food', 'Wonderful evening'], array_column($this->screen($url)['wall'], 'text'));
         $this->assertSame('Anonymous', $this->screen($url)['wall'][0]['who']);

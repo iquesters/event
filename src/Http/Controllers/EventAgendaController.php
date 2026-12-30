@@ -11,10 +11,11 @@ use Iquesters\Event\Models\EventDay;
 use Iquesters\Event\Services\AgendaBoard;
 use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Support\EventAccess;
+use Iquesters\Event\Support\EventCrew;
 use Iquesters\Foundation\System\Http\ApiResponse;
 
 /**
- * Run the agenda (Agenda pack), the organisers' page on the day, made for a phone:
+ * Run the agenda (Agenda pack), the page of the organisers and the crew with that duty on the day, made for a phone:
  *   GET /events/manage/{uid}/agenda             the page
  *   GET /events/manage/{uid}/agenda/data?day=   the agenda now (AgendaBoard::run)
  * It only reads. Each press is saved through the business entity event-agenda (AgendaRun).
@@ -28,7 +29,7 @@ class EventAgendaController extends Controller
         $event = $this->event($request, $uid);
         $this->schedule->syncDays($event);
 
-        return view('event::manage.agenda-run', ['event' => $event, 'agenda' => $this->board->run($event, $this->day($request, $event))]);
+        return view('event::manage.agenda-run', ['event' => $event, 'agenda' => $this->board->run($event, $this->day($request, $event)), 'manages' => EventAccess::canManageEvent($request->user(), $event)]);
     }
 
     public function data(Request $request, string $uid): JsonResponse
@@ -46,11 +47,11 @@ class EventAgendaController extends Controller
         return $uid !== '' ? $event->days()->where('uid', $uid)->firstOrFail() : null;
     }
 
-    /** An event the user manages with Agenda on; anything else looks missing. */
+    /** An event with Agenda on whose agenda the user runs; anything else looks missing. */
     private function event(Request $request, string $uid): Event
     {
         $event = Event::query()->with('organisation')->where('uid', $uid)->firstOrFail();
-        abort_unless(EventAccess::canManageEvent($request->user(), $event) && $this->schedule->isOn($event), 404);
+        abort_unless(EventAccess::may($request->user(), $event, EventCrew::AGENDA) && $this->schedule->isOn($event), 404);
 
         return $event;
     }

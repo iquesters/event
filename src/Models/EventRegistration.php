@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Iquesters\Commerce\Models\Order;
 use Iquesters\Event\Services\EventSeating;
+use Iquesters\Event\Support\TicketCode;
 use Iquesters\Foundation\Support\Author;
 use Iquesters\Foundation\Support\MasterList;
 use Iquesters\Foundation\Support\PersonGender;
@@ -167,6 +168,7 @@ class EventRegistration extends Model
     {
         static::creating(function (self $registration) {
             $registration->uid ??= Uid::make();
+            $registration->short_code ??= TicketCode::make((int) $registration->event_id);
         });
         // Cancelled: its seats are free for others.
         static::updated(function (self $registration) {
@@ -396,6 +398,17 @@ class EventRegistration extends Model
         }
 
         return false;
+    }
+
+    /** The ticket's 6-character code (TicketCode). One made by the version before, while this one was put online, gets its code now. */
+    public function shortCode(): string
+    {
+        if (! $this->short_code) {
+            self::query()->whereKey($this->id)->whereNull('short_code')->toBase()->update(['short_code' => TicketCode::make((int) $this->event_id)]);
+            $this->setAttribute('short_code', self::query()->whereKey($this->id)->value('short_code'))->syncOriginalAttribute('short_code');
+        }
+
+        return (string) $this->short_code;
     }
 
     /** The registrant's name: as entered, else the account's. */

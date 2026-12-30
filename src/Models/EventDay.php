@@ -36,6 +36,6 @@ class EventDay extends Model
 
     public function checkIns(): HasMany
     {
-        return $this->hasMany(EventDayCheckIn::class, 'day_id');
+        return $this->hasMany(EventPersonCheckIn::class, 'day_id');
     }
 }

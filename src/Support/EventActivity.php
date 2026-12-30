@@ -46,6 +46,12 @@ final class EventActivity
         'seat_freed' => 'Freed a blocked seat of a venue',
         'code_created' => 'Made a free pass or discount code',
         'code_changed' => 'Changed a free pass or discount code',
+        'crew_added' => 'Added someone to the crew of an event',
+        'crew_changed' => 'Changed the duties of someone in the crew',
+        'crew_removed' => 'Removed someone from the crew of an event',
+        'food_scanned' => 'Scanned a pass for food',
+        'food_given' => 'Gave food at an event',
+        'food_undone' => 'Undid food given at an event',
     ];
 
     /** Who cancelled a registration (the detail "cancelled_by"). */

@@ -19,6 +19,8 @@ ConfProvider::from(Module::EVENT)->types();
 | `booking_views_per_hour` | `60` | How many page views of one event booked on another website are counted from one address in an hour, so nobody can fill the numbers with made-up visits. More aren't counted; the page still opens. Many people on one Wi-Fi or mobile network share an address |
 | `reminder_hours` | `24` | How many hours before an event starts its reminder is sent (the message *Reminder before the event*), 1 to 168 |
 | `agenda_end_after_hours` | `3` | An agenda session nobody ended on the day counts as over this many hours after its expected end, 1 to 24 |
+| `crew_per_event_max` | `20` | The most crew one event can have |
+| `crew_access_hours_after` | `24` | How many hours after an event ends its crew can still open its pages (no end time: after the day it starts) |
 
 **Emails of the time to book** (with iquesters/notifications): the *please pay* and *changed* emails get `{{deadline}}`, until when the places are held in the person's own time (empty without a time to book, so they read as before); not paid in time sends *Time's up* (`event.registration.expired`) with the order reference. Run `php artisan db:seed --class="Iquesters\Notifications\Database\Seeders\NotificationsSeeder"` (or open the Templates page once) so the platform's wording picks up `{{deadline}}`; an organisation's own changed wording keeps theirs.
 
@@ -38,6 +40,7 @@ ConfProvider::from(Module::EVENT)->types();
 | `event.moved` (published, not over; another start or place) | `old`: `starts_at`, `times_utc`, `location_type`, `venue`, `address` | `event.moved`, to everyone registered, except those joining online when only the venue changed |
 | `event.reminder` (once an event, `reminder_hours` before) | | `event.reminder`, to everyone registered, off by default |
 | `event.agenda_session.cancelled` (*Cancel* on a session of the agenda) | `session`: `uid`, `title`, `starts_at` | `event.agenda_session.cancelled`, to everyone registered for a published event, off by default. Nothing when it is put back |
+| `event.crew.added` (an admin added someone to the crew) | `contact`: the email or mobile the admin typed | `event.crew.added`, only to that address: the admin can see in *Sent messages* where it went, and the account may have another one. Times in the organiser's zone while the person's own isn't known |
 
 | `by` | Who cancelled the registration | Message |
 |---|---|---|
@@ -58,4 +61,5 @@ ConfProvider::from(Module::EVENT)->types();
 
 - **Manage events:** super-admin, and organisation admins for their organisations (`Iquesters\Organisation\Support\OrganisationAccess`).
 - **See and register:** members of the organisation (published and cancelled events); for public events, anyone signed in.
+- **Crew:** what their duties at that event say, until `crew_access_hours_after`: `EventAccess::may($user, $event, EventCrew::FOOD)`, true for the event's admins too. Check it wherever crew can come; they are in no organisation. Their routes leave out foundation's `EnsureHostAccess` for the same reason, and `AgendaRun` names the event's organisation for the save (`OfOrganisation`).
 - `EventAccess` holds these rules; `EventRegistrar` registers and cancels (capacity checked under a lock).

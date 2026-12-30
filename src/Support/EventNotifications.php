@@ -5,6 +5,7 @@ namespace Iquesters\Event\Support;
 use Generator;
 use Illuminate\Support\Facades\Route;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventCrewMember;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Foundation\Support\LocalTime;
 use Iquesters\Foundation\Support\Messages;
@@ -25,6 +26,7 @@ use Iquesters\Foundation\Support\PublicSite;
  *   event.moved                   the same, to another date or place: old (the columns as they were)
  *   event.reminder                a published event starts soon (Console\SendReminders)
  *   event.agenda_session.cancelled       a session of the event: session (its uid, title and starts_at)
+ *   event.crew.added              someone was added to an event's crew: contact (the email or mobile the admin typed)
  */
 class EventNotifications
 {
@@ -276,6 +278,59 @@ After paying, send the UTR and a screenshot on the same page; we'll confirm by e
             ],
             'short' => ['text' => '{{session}} ({{time}}) at {{event}} is cancelled.', 'link' => '{{event_url}}'],
         ]);
+
+        self::crew();
+    }
+
+    /** The invitation to an event's crew, with the link to their dashboard. */
+    private static function crew(): void
+    {
+        Messages::declare('event.crew.added', [
+            'on' => 'event.crew.added',
+            // Only to the address the admin typed: they see where a message went, and the account may have another one.
+            'to' => fn (EventCrewMember $member, array $data) => [
+                'email' => EventCrewRules::isEmail($data['contact']) ? $member->user->email : null,
+                'phone' => EventCrewRules::isEmail($data['contact']) ? null : $member->user->phone,
+                'name' => $member->user->name,
+                'user_id' => $member->user_id,
+            ],
+            'organisation' => fn (EventCrewMember $member) => $member->event->organisation_id,
+            'values' => fn (EventCrewMember $member, array $data) => [
+                'name' => (string) $member->user->name,
+                'organisation' => $member->event->organisation?->name ?? '',
+                'event' => $member->event->title,
+                // Someone new has no time zone yet: the organiser's, who adds them.
+                'date' => self::inZoneOf($member->user, fn () => $member->event->localStart()->format(LocalTime::style('daytime').' T'), LocalTime::zone()),
+                'place' => $member->event->place(),
+                'duties' => EventCrew::inWords($member->duties->pluck('duty')->all()),
+                'address' => (string) (EventCrewRules::isEmail($data['contact']) ? $member->user->email : $member->user->phone),
+                'crew_url' => route('events.crew.show', $member->event->uid),
+            ],
+            'module' => 'event',
+            'label' => 'Invitation to the crew',
+            'description' => 'An organiser added someone to an event\'s crew: what they do there, and the link to their crew dashboard.',
+            'variables' => [
+                'name' => 'Name of the crew member',
+                'organisation' => 'Organisation',
+                'event' => 'Event',
+                'date' => 'Date and time',
+                'place' => 'Venue (or "Online")',
+                'duties' => 'What they do there',
+                'address' => 'The email or mobile number they sign in with',
+                'crew_url' => 'Crew dashboard link',
+            ],
+            'sample' => [
+                'name' => 'Ravi Kumar', 'organisation' => 'Riverside Alumni Association', 'event' => 'Annual Alumni Meet',
+                'date' => 'Sat, 3 Jan 2027, 10:00 AM', 'place' => 'School Auditorium', 'duties' => 'Check-in, Food',
+                'address' => 'ravi@example.com', 'crew_url' => url('/events/crew/01ABCDEFGHJKMNPQRSTVWXYZ00'),
+            ],
+            'email' => [
+                'subject' => "You're invited to the crew of {{event}}",
+                'body' => "Dear {{name}},\n\n{{organisation}} invites you to the crew of **{{event}}** ({{date}}, {{place}}). Your duties: {{duties}}.\n\n[Open your crew dashboard]({{crew_url}})\n\nSign in with **{{address}}**. We'll send you a code.\n\n{{organisation}}",
+            ],
+            'short' => ['text' => "You're invited to the crew of {{event}} ({{date}}). Your duties: {{duties}}. Sign in with {{address}}.", 'link' => '{{crew_url}}'],
+            'recommended' => ['email'],
+        ]);
     }
 
     /** Who gets a registration's messages: the person registering (their mobile for WhatsApp, where the organisation sends it). */
@@ -401,11 +456,15 @@ After paying, send the UTR and a screenshot on the same page; we'll confirm by e
     /** Run a formatting in the recipient's own time zone and format (see eventDate). */
     private static function inTheirZone(?EventRegistration $registration, callable $format): string
     {
-        $preferences = 'Iquesters\UserManagement\Support\TimePreferences';
-        $user = $registration?->user;
+        return self::inZoneOf($registration?->user, $format);
+    }
 
-        return (string) ($user && class_exists($preferences)
-            ? LocalTime::as($preferences::forUser($user), $format)
-            : LocalTime::as([], $format));
+    /** The same for an account. $orElse: the time zone when theirs isn't known (they never signed in). */
+    private static function inZoneOf(?object $user, callable $format, ?string $orElse = null): string
+    {
+        $preferences = 'Iquesters\UserManagement\Support\TimePreferences';
+        $theirs = $user && class_exists($preferences) ? array_filter($preferences::forUser($user)) : [];
+
+        return (string) LocalTime::as($theirs + array_filter(['detected_timezone' => $orElse]), $format);
     }
 }

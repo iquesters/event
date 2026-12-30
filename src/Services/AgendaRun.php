@@ -17,6 +17,8 @@ use Iquesters\Event\Models\EventRoom;
 use Iquesters\Event\Support\AgendaTimes;
 use Iquesters\Event\Support\AgendaTimesResult;
 use Iquesters\Event\Support\EventAccess;
+use Iquesters\Event\Support\EventCrew;
+use Iquesters\Foundation\Services\Records\OfOrganisation;
 use Iquesters\Foundation\Services\Records\RecordHistory;
 use Iquesters\Foundation\Services\Records\RecordRefused;
 use Iquesters\Foundation\Services\Records\RecordRules;
@@ -39,7 +41,7 @@ use Iquesters\Foundation\System\Traits\Loggable;
  * the later sessions or keep them, with both results) and "wait" (Undo of a press whose history
  * isn't written yet). That history, event-agenda-change, is written by a queued job.
  */
-class AgendaRun implements RecordRules
+class AgendaRun implements OfOrganisation, RecordRules
 {
     use Loggable;
 
@@ -88,7 +90,13 @@ class AgendaRun implements RecordRules
     {
         $this->event = $action === 'update' ? Event::query()->where('uid', (string) $uid)->first() : null;
 
-        return $this->event && $this->schedule->isOn($this->event) && EventAccess::canManageEvent($user, $this->event);
+        return $this->event && $this->schedule->isOn($this->event) && EventAccess::may($user, $this->event, EventCrew::AGENDA);
+    }
+
+    /** The crew with the agenda duty is in no organisation. */
+    public function organisationId(): ?int
+    {
+        return $this->event?->organisation_id;
     }
 
     public function prepare(string $action, ?string $uid, array $input): array

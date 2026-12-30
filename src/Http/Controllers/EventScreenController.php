@@ -10,6 +10,7 @@ use Illuminate\View\View;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventFeedbackResponse;
 use Iquesters\Event\Support\EventAccess;
+use Iquesters\Event\Support\EventCrew;
 use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventScreens;
 use Iquesters\Event\Support\EventTables;
@@ -20,7 +21,7 @@ use Iquesters\Foundation\System\Traits\Loggable;
  * Screens (feature pack):
  *   GET  /screen/{key}                  the screen for the hall (no sign-in; the key is the address)
  *   GET  /screen/{key}/data             what it shows now (the page asks every few seconds)
- *   GET  /events/manage/{uid}/screen    the organisers' page: settings (form event-screen),
+ *   GET  /events/manage/{uid}/screen    the page of the organisers and the crew with that duty: settings (form event-screen),
  *                                       the address, and the comments (generic table event-wall)
  *   PUT  /events/manage/screen/posts/{uid}  show or hide one comment (form event-wall-post)
  */
@@ -46,11 +47,14 @@ class EventScreenController extends Controller
     public function manage(Request $request, string $uid): View
     {
         $event = $this->event($request, $uid);
+        $manages = EventAccess::canManageEvent($request->user(), $event);
 
         return view('event::manage.screen', [
             'event' => $event,
             'formId' => EventForms::SCREEN,
-            'formData' => $this->screens->formData($event),
+            // Only the organisers may give the screen a new address.
+            'formData' => $this->screens->formData($event) + ['manages' => $manages],
+            'manages' => $manages,
             'screenUrl' => $this->screens->url($event),
             'table' => EventTables::ensureWall(),
             'dataUrl' => route('events.manage.screen.wall', $event->uid, false),
@@ -62,7 +66,8 @@ class EventScreenController extends Controller
     {
         $event = $this->event($request, $uid);
         $data = $request->validate($this->screens->rules(), ['slides.*.title.required' => 'Give the slide a heading.']);
-        $newAddress = $request->boolean('new_key') && $event->screen_key;
+        $data['new_key'] = $request->boolean('new_key') && EventAccess::canManageEvent($request->user(), $event);
+        $newAddress = $data['new_key'] && $event->screen_key;
         $this->screens->save($event, $data, (int) $request->user()->id);
         if ($newAddress) {
             session()->flash('success', 'Screen saved, with a new address: open the new one on the hall\'s screen.');
@@ -106,7 +111,7 @@ class EventScreenController extends Controller
     public function savePost(Request $request, string $uid): JsonResponse
     {
         $response = EventFeedbackResponse::query()->with(['event', 'user:id,name', 'answers'])->where('uid', $uid)->where('wall', true)->firstOrFail();
-        abort_unless($response->event && EventAccess::canManageEvent($request->user(), $response->event), 404);
+        abort_unless($response->event && EventAccess::may($request->user(), $response->event, EventCrew::SCREEN) && $this->screens->isOn($response->event), 404);
         $data = $request->validate(['wall_status' => ['required', Rule::in([EventScreens::SHOWN, EventScreens::HIDDEN])]]);
         $this->screens->setStatus($response, $data['wall_status'], (int) $request->user()->id);
 
@@ -125,7 +130,7 @@ class EventScreenController extends Controller
     private function event(Request $request, string $uid): Event
     {
         $event = Event::query()->with('organisation')->where('uid', $uid)->firstOrFail();
-        abort_unless(EventAccess::canManageEvent($request->user(), $event) && $this->screens->isOn($event), 404);
+        abort_unless(EventAccess::may($request->user(), $event, EventCrew::SCREEN) && $this->screens->isOn($event), 404);
 
         return $event;
     }

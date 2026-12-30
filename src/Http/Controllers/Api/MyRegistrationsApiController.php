@@ -98,6 +98,8 @@ class MyRegistrationsApiController extends Controller
     {
         $event = $registration->event;
         $active = $registration->isActive();
+        // The pass: only once confirmed (paid, if it's paid).
+        $hasPass = $registration->status === EventRegistration::STATUS_REGISTERED && $event->status !== Event::STATUS_CANCELLED;
 
         return [
             'uid' => $registration->uid,
@@ -106,8 +108,10 @@ class MyRegistrationsApiController extends Controller
             'people_count' => 1 + (int) $registration->guests,
             'attend_label' => $registration->attendLabel(),
             'checked_in_at' => $registration->checked_in_at?->copy()->utc()->format('Y-m-d\TH:i:s\Z'),
-            // The pass: what its QR holds (the registration's code). Only once confirmed (paid, if it's paid).
-            'pass_code' => $registration->status === EventRegistration::STATUS_REGISTERED && $event->status !== Event::STATUS_CANCELLED ? $registration->uid : null,
+            // What its QR holds (the registration's uid).
+            'pass_code' => $hasPass ? $registration->uid : null,
+            // To show under the QR, as "K7M 4QX": typed in where scanning doesn't work.
+            'short_code' => $hasPass ? $registration->shortCode() : null,
             // A paid registration: its order, to pay or see (payment API).
             'order_uid' => $registration->order?->uid,
             'to_pay' => $registration->status === EventRegistration::STATUS_AWAITING_PAYMENT,

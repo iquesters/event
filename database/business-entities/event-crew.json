@@ -1,0 +1,33 @@
+{
+    "name": "Event crew",
+    "slug": "event-crew",
+    "desc": "Someone in the crew of an event, with their duties: added, changed and removed by the event's admins",
+    "output": "api",
+    "definition": {
+        "version": 2,
+        "parts": [
+            {
+                "alias": "member",
+                "entity": "event_crew_members",
+                "label": "Crew member",
+                "fields": [
+                    {"field": "event_id"},
+                    {"field": "user_id"},
+                    {"field": "status"}
+                ],
+                "meta_fields": []
+            },
+            {
+                "alias": "duties",
+                "entity": "event_crew_duties",
+                "label": "Duties",
+                "link": {"type": "has_many", "to": "member", "mode": "compose", "foreign_key": "crew_member_id"},
+                "fields": [
+                    {"field": "duty"},
+                    {"field": "status"}
+                ],
+                "meta_fields": []
+            }
+        ]
+    }
+}

@@ -50,6 +50,7 @@ A registration:
   "attend_label": "1 in person · 1 online",
   "checked_in_at": null,
   "pass_code": "01M9…",              // what the pass's QR holds; only once confirmed (null while waiting to pay, or cancelled)
+  "short_code": "K7M4QX",            // its 6-character code, with pass_code and like it; show it as "K7M 4QX"
   "order_uid": "01M9…",              // paid registrations: pay or see it, /api/payment/v1/me/payments/{order_uid}
   "to_pay": false,
   "pay_by": null,                    // waiting to pay: the time to book (UTC), a countdown; not paid by then, it's cancelled
@@ -60,7 +61,8 @@ A registration:
 
 - `join_url` (the online link) is given only once the registration is confirmed, and only to people joining online (an online event, or someone in the registration chose Online).
 - Someone else's registration answers 404.
-- `pass_code` is the registration's uid. The organisers scan it on the website's check-in page (*Attendees → Check-in*); then `checked_in_at` is set.
+- `pass_code` is the registration's uid. The organisers scan it on the website's check-in page (*Attendees → Check-in*). `checked_in_at` is when its first person came.
+- `short_code` is typed in there when the QR can't be scanned. It is unique within the event, not over all events. Letters and digits that look alike (0 and O, 1 and I, L) and vowels aren't used.
 
 ## How many tickets are left
 
@@ -135,6 +137,26 @@ Its forms save through foundation too, with the module's own rules: only who man
 | `DELETE business-entity/delete/event-agenda-session/{uid}` | **409** with the reason when it was started or has reserved seats | `AgendaSessionRules` |
 
 What the session's form opens with comes from the page: `GET /events/manage/sessions/{uid}`.
+
+### Crew, check-in and food (the organisers' and the crew's pages)
+
+Saved through foundation too, with the module's own rules. Who may not gets 404.
+
+| Under `/api/foundation/v1` | Who | Saves | Rules |
+|---|---|---|---|
+| `POST business-entity/store/event-crew?event={event uid}` | Admin | `contact` (email or WhatsApp number with its country code), `name`, `duties`: the account if there is none, the crew member and the duties. **409** `full`: the event has as many crew as allowed | `EventCrewRules` |
+| `PUT business-entity/update/event-crew/{uid}` | Admin | `duties` | `EventCrewRules` |
+| `DELETE business-entity/delete/event-crew/{uid}` | Admin | Removes them; the account stays | `EventCrewRules` |
+| `PUT business-entity/update/event-check-in/{registration uid}` | Check-in | `person` (their place on the pass, 0: who registered), `at` (`day:{uid}`, `session:{uid}`; none: the event) | `CheckInRules` |
+| the same, with `undo: true` | The event's admins | That person's check-in at that place is undone | `CheckInRules` |
+| `POST entity/store/event_meal_servings?event={event uid}` | Food | `code`: a scan | `MealScanRules` |
+| `POST entity/store/event_meal_serving_items?scan={scan uid}` | Food | `person`; for a free registration `meal` (the kind), as it doesn't say who eats what | `MealServingRules` |
+| `PUT entity/update/event_meal_serving_items/{uid}` | The event's admins | `undo: true` | `MealServingRules` |
+
+- `POST /events/manage/{uid}/check-in` (`code`, `at`) shows who is on a pass and saves nothing. **422** with `errors.code`: `not_found`, `other_event`, `not_confirmed`, `no_seat`, `stale_place`.
+- Each of them answers the pass as the page shows it: `uid` (for food: the scan's), `title`, `short_code` (the ticket's), `note`, `people` and `counts` (check-in) or `totals` (food). A row of `people`, those still to come first: `send` (what to send for them), `name`, `detail` (seat, *Online*), `meal` (`label`, `mark`: `veg`, `non_veg` or null), `done` (*Checked in 3 Jan, 1:05 PM*), `none` (why there is nothing to do), for food `uid` (for Undo).
+- **409** with `response_schema.errors.code` when nothing is saved: `already` (another door or counter was faster, or all the food is given), `no_seat`, `not_in`, `stale_place`, `not_found`, `other_event`, `not_confirmed`, `no_meal`, `not_given`. With `already` the pass as it is now is in the errors too.
+- The registration is locked meanwhile, so nobody is checked in, or gets food, twice.
 
 ## Registering from the app (sign-in needed)
 

@@ -5,6 +5,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (30 Dec): after the review
+- **The entrance answers as fast with many people registered**: the numbers at the top read everyone's chosen days in one query, not one for each registration at every scan and slide.
+- **A check-in page still open at a session that was cancelled** lets nobody in there any more: it says its place has changed and to choose again.
+
+### Added (30 Dec): an organisation with a coming event stays active
+- **An organisation can't be made inactive while it has events that are published and not over yet** (`Support\OrganisationInUse`; needs organisation 2.10, with an older one nothing changes): its admins and crew would be out, and people could still register. The message names the events. Cancel them first, or wait until they are over. Drafts, cancelled and past events are not in the way.
+- **The other way round, an event can't be published while its organisation is inactive.** One that was already published there can still be changed and cancelled by a super-admin.
+
+### Changed (30 Dec): venues are easier to read
+- **The Venues list** shows each venue with a coloured badge (in use or not), its address, how many people it holds and its zones (record component `venue.summary`). It opens in split view.
+- **An opened venue** (`venue.details`, the view mode of the form `event-venue`) shows every detail: the address with a link to the map, tiles, each arrangement with its zones (how many, category, floor, side, entrance) and behind *Seats* the rows, aisles, blocked seats and shape; the seat plan is in it.
+- **How many a venue holds** is that of its biggest arrangement ("Up to 546 people"). Before, all arrangements were added up, though it is set up in one at a time.
+- `/events/manage/venues/data/{uid}` has also what `Support\VenueCard::details()` gives.
+
+### Changed (30 Dec): Manage events is easier to read
+- **The list shows each event as a card**: its cover (or its initials in its colour), a coloured status badge, and with icons when, where and how many registered (record component `event.summary`).
+- **An opened event** (`event.details`, the view mode of the form `event-details`) shows when and where, its numbers as coloured tiles, then sections with an icon each: tickets (highlighted, with until when an early price lasts), agenda (from, to, fixed times), about, features, details: everything the form holds. *Edit* opens the form as before.
+- **Its many buttons are five menus**: *Attendees*, *Crew*, *Agenda*, *Feedback* and *View*. A menu shows only what the event has; nothing is removed.
+- `/events/manage/data` has `status_tone`, `cover_url`, `place_label` and `registered_label`; one event also what `Support\EventCard::details()` gives. The seeder gives a list made earlier its components; an admin's own `row_component` stays.
+
+### Added (30 Dec): Show and Hide in the feedback wall's list
+- **Each comment has its *Show* and *Hide* button in the list**: one press, without opening it. The number still waiting goes down with each. Needs user-interface 2.16 and the module's seeder.
+
+### Added (29 Dec): crew for an event
+- **Crew**, in the event's links: the standard list page (`/list/{table}?event={uid}`) with its *Add crew* button. An admin adds people by email or by WhatsApp number with its country code and ticks what each one does: *See attendees*, *Check-in*, *Food*, *Run the agenda*, *Screen*. Only what the event has is offered. Someone without an account gets one that is not verified until they sign in (iquesters/user-management; without it there is no *Add crew*). A member of the organisation, or someone with a ticket, can be crew too, and crew buy tickets like anyone else.
+- **An invitation** (`event.crew.added`, by email on by default) to the address the admin typed, with the link to their crew dashboard: a card for each duty, with its numbers. Without signing in as that person the link opens nothing. In the list, someone added by mobile is shown by the mobile's last digits, never by an email the admin didn't know.
+- **Crew do only their duties, only at that event**, until 24 hours after it. The pages for check-in, the agenda and the screen are the admins' own; a new link for the agenda screen or a new address for the hall screen is only for admins. They see a small attendee list without email, mobile, amounts or notes. After signing in, crew land on their crew dashboard (`EventCrew::workPage()`): of the event that is on, else the next one. Until their time is over they also get in on a site for hosts only (foundation `host_admins_only`) and see their own events, payments and organisation there, as a member does; the admins' pages stay closed.
+- **Food**: a pass is scanned and the page shows everyone on it with their meal (a small green or red mark for the kind). Each person's food is given by a slide, which a tap doesn't move. One meal for each that was booked, over the whole event, also with several counters at once. The scan and each person's food are kept, with time and who gave it. A free registration doesn't say who eats what: there the rows are meals.
+- **Check-in person by person**: a scan shows everyone on the pass by name and saves nothing; each one is checked in by a slide. Scanned again, those still to come are on top, below them who is in, with the date and time. Where it checks in is only shown when there is more than one place (days, sessions with a limit), with today's entrance chosen; *Change* opens the others. The counts of a day, a session and the event are people who came, no longer whole passes. Check-ins from before are copied, one for each person. The registration's `checked_in_at` is when its first person came.
+- **Undo is only for the event's admins**, at check-in and for food, for one person, at any time: scan the pass.
+- **The camera closes when it has read a pass**, and the snackbar says so with its code; after each slide it says who is checked in or got their food. Times on the crew's pages always have AM or PM.
+- **When the camera can't start**, the page says so in plain words and to type the code, no longer the browser's own technical text.
+- **Check-in saves through foundation**: the business entity `event-check-in` (`CheckInRules`), into the new table `event_person_checkins`. `POST events/manage/{uid}/check-in` only shows a pass now; `check-in/undo` and `EventSchedule::checkInDay()`, `undoDay()`, `checkedInOn()`, `checkInSession()` and `undoSession()` are gone. `event_day_checkins` and `event_agenda_session_reservations.checked_in_at` aren't written any more; the next release drops them.
+- **A 6-character code on every ticket** ("K7M 4QX"), for when a QR can't be scanned: typed in at check-in and at the food counter. **API:** `short_code` next to `pass_code`.
+- Two settings: `crew_per_event_max` (20) and `crew_access_hours_after` (24).
+- **Needs foundation 2.10 and user-interface 2.16.** Run `php artisan migrate` (new tables, the code for the registrations there are, and the check-ins there are) and the module's seeder (statuses, entities, two business entities, forms, tables).
+
 ### Added (28 Dec): the agenda, planned in the event form and run on the day
 - **Run the agenda**: start, end, start the next one, 5 to 15 minutes more or less, reschedule, cancel, and Undo. When a change runs into the next session the organiser chooses: move the later ones or keep their times. Free time is used first, a session with a **fixed time** never moves, and another room is never touched. Two organisers at once: the second press is refused and shows the agenda as it is.
 - **An item stays between the event's start and its end**, in the *Agenda* step and on *Days and sessions*: a new or changed time outside is refused. One nobody touched is left as it is, and on the day everything can move past the end.

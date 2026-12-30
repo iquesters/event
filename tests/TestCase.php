@@ -7,9 +7,11 @@ use Diglactic\Breadcrumbs\ServiceProvider as BreadcrumbsServiceProvider;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Iquesters\Commerce\CommerceServiceProvider;
 use Iquesters\Event\EventServiceProvider;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Tests\Fixtures\User;
 use Iquesters\Foundation\FoundationServiceProvider;
 use Iquesters\Foundation\Support\ConfProvider;
@@ -82,6 +84,12 @@ abstract class TestCase extends Orchestra
         $live = \Iquesters\UserInterface\Support\LiveForms::find($slug);
 
         return json_decode((string) ($live ? json_encode($live) : \Illuminate\Support\Facades\DB::table('form_schemas')->where('slug', $slug)->value('schema')), true);
+    }
+
+    /** One person of a pass checked in (0: who registered), or with $more: ['at' => 'day:…', 'undo' => true]. */
+    protected function checkIn(EventRegistration $pass, mixed $person = 0, array $more = []): TestResponse
+    {
+        return $this->putJson(self::FOUNDATION.'/business-entity/update/event-check-in/'.$pass->uid, ['person' => $person] + $more);
     }
 
     protected function makeUser(?string $role = null): User

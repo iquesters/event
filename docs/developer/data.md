@@ -31,6 +31,7 @@ goes in a metas table (key and value).
 | Each person (registrant and guests) | `event_registration_people`: position, role, name, email, phone, gender, meal, how they attend, adult or child, relation, member, ticket, seat, gate… |
 | What another module adds to a person (e.g. community's school details) | `event_registration_person_metas`, keys with dots for nested values (`member_details.summary`) |
 | The days they come | `event_registration_days` (none: every day) |
+| Its 6-character code | `event_registrations.short_code`, unique within the event; `TicketCode` makes and finds it |
 | Changes after registering | `event_registration_edits`: who, when, by an admin or not, one change a line in `what_changed` |
 
 Read and write them through the registration, never the tables directly:
@@ -43,6 +44,20 @@ $registration->saveDays([3, 4]);
 $registration->recordEdit(['Guest 1 meal: Veg → Non-veg'], $userId, $name, admin: true);
 $registration->edits;                 // newest last; ->lines() gives the changes
 ```
+
+## Crew and food
+
+| What | Where |
+| --- | --- |
+| Someone in an event's crew | `event_crew_members`: the event and their account, no name or address of its own |
+| What they do there | `event_crew_duties`, one row for each duty |
+| Who came | `event_person_checkins`: a row for each person of a pass (`person`: their `position` in `event_registration_people`) at a day's entrance, a session's door or the event; when, by whom, perhaps undone. `event_registrations.checked_in_at`: when the first of them came. Not used any more: `event_day_checkins`, `event_agenda_session_reservations.checked_in_at` |
+| A scan at the food counter | `event_meal_servings`: when, by whom |
+| The food given | `event_meal_serving_items`: a row for each person's meal, the kind, when, by whom, perhaps undone (`person` empty: a free registration doesn't say who eats what) |
+
+Each has its meta table (`…_metas`). A crew member's has `added_by_mobile` when the admin typed a mobile number: the list then shows the mobile's last digits, not the account's email. The others are empty for now. A removed crew member's row is really deleted, so they can be added again.
+Booked meals stay in `event_registration_meals`; `MealCounter` says what is left: booked less given, never more than the pass's
+meals in all, also when someone changed the kind after eating.
 
 ## Venues
 
@@ -90,7 +105,8 @@ counts are rows of `event_registration_meals` (`$registration->meals()`, `saveMe
 
 The agenda's statuses are master data too, and those columns hold the **id** of the row, not the word:
 `event_agenda_session_status` (planned, live, ended, cancelled), `event_agenda_action` and
-`event_agenda_change_status`. The models turn the id into the word and back (foundation `MasterStatus`); in a query
+`event_agenda_change_status`. So are the crew's: `event_crew_status` (only active), `event_crew_duty`, `event_checkin_status` and `event_meal_serving_status`
+(scanned, given, undone). The models turn the id into the word and back (foundation `MasterStatus`); in a query
 use `MasterList::id('event_agenda_session_status', 'live')`. The code works with the keys, so an admin can change only the names.
 
 ## Saving the agenda
