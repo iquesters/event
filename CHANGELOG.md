@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (30 Dec): after the review
+- **The entrance answers as fast with many people registered**: the numbers at the top read everyone's chosen days in one query, not one for each registration at every scan and slide.
+- **A check-in page still open at a session that was cancelled** lets nobody in there any more: it says its place has changed and to choose again.
+
 ### Added (30 Dec): an organisation with a coming event stays active
 - **An organisation can't be made inactive while it has events that are published and not over yet** (`Support\OrganisationInUse`; needs organisation 2.10, with an older one nothing changes): its admins and crew would be out, and people could still register. The message names the events. Cancel them first, or wait until they are over. Drafts, cancelled and past events are not in the way.
 - **The other way round, an event can't be published while its organisation is inactive.** One that was already published there can still be changed and cancelled by a super-admin.

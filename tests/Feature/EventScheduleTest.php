@@ -3,6 +3,7 @@
 namespace Iquesters\Event\Tests\Feature;
 
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Iquesters\Event\Database\Seeders\EventSeeder;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventAgendaSession;
@@ -199,6 +200,29 @@ class EventScheduleTest extends TestCase
         $this->assertStringContainsString('"Day 2, Day 3"', $csv);
     }
 
+    public function test_the_doors_counts_take_the_same_queries_for_any_number_of_people(): void
+    {
+        $event = $this->festival();
+        [$one, $two] = $this->days($event);
+        $queries = function () use ($event, $one): array {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $counts = app(EventSchedule::class)->doorCountsForDay($event->fresh(), $one);
+            DB::disableQueryLog();
+
+            return [$counts['expected'], count(DB::getQueryLog())];
+        };
+        $this->pass($event, guests: 1, days: [$one->id]);
+        $queries(); // the status lists, read once
+        [$expected, $few] = $queries();
+        $this->assertSame(2, $expected);
+
+        $this->pass($event, days: [$one->id]);
+        $this->pass($event, days: [$two->id]);
+        $this->pass($event);
+        $this->assertSame([4, $few], $queries());
+    }
+
     public function test_the_door_checks_in_once_per_day_and_at_a_sessions_own_door(): void
     {
         $event = $this->festival();
@@ -254,9 +278,14 @@ class EventScheduleTest extends TestCase
         $this->checkIn($ann, 0, ['at' => $dayTwo, 'undo' => true])->assertOk();
         $this->assertNull($ann->fresh()->checked_in_at);
 
-        // A door still set to a session that is gone: refused, never a check-in for the whole event.
-        $workshop->delete();
+        // A door still set to a session that was cancelled: nobody is let in there any more.
         $gone = 'This door\'s place has changed or gone: reload the page and choose where you check people in.';
+        $workshop->update(['status' => EventAgendaSession::STATUS_CANCELLED]);
+        $look($ann, $door)->assertStatus(422)->assertJsonPath('response_schema.errors.code', 'stale_place')->assertJsonPath('message', $gone);
+        $this->checkIn($ann, 0, ['at' => $door])->assertStatus(409)->assertJsonPath('response_schema.errors.code', 'stale_place');
+        $this->assertNull($ann->fresh()->checked_in_at);
+        // Gone altogether: refused too, never a check-in for the whole event.
+        $workshop->delete();
         $look($ben, $door)->assertStatus(422)->assertJsonPath('response_schema.errors.code', 'stale_place')->assertJsonPath('message', $gone);
         $this->checkIn($ben, 0, ['at' => $door])->assertStatus(409)->assertJsonPath('response_schema.errors.code', 'stale_place')->assertJsonPath('message', $gone);
         $this->assertNull($ben->fresh()->checked_in_at);

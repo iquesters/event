@@ -1044,7 +1044,8 @@ class EventSchedule
     public function doorCountsForDay(Event $event, EventDay $day): array
     {
         $counts = ['checked_in' => $this->peopleIn($event)->where('day_id', $day->id)->count(), 'expected' => 0];
-        $event->registrations()->where('status', EventRegistration::STATUS_REGISTERED)->get()
+        // Their chosen days in one query: this runs at every scan and every slide.
+        $event->registrations()->where('status', EventRegistration::STATUS_REGISTERED)->with('dayChoices')->get()
             ->each(function (EventRegistration $registration) use ($event, $day, &$counts) {
                 $registration->setRelation('event', $event);
                 if ($this->comesOn($registration, $day)) {
@@ -1136,9 +1137,15 @@ class EventSchedule
 
         return match ($kind) {
             'day' => $event->days()->where('uid', $uid)->first(),
-            'session' => $event->agendaSessions()->whereNotNull('capacity')->where('uid', $uid)->first(),
+            'session' => $this->openDoor($event->agendaSessions()->whereNotNull('capacity')->where('uid', $uid)->first()),
             default => null,
         };
+    }
+
+    /** Nobody is let into a cancelled session: its door is no place, as in doorPlaces(). */
+    private function openDoor(?EventAgendaSession $session): ?EventAgendaSession
+    {
+        return $session?->pressed() === EventAgendaSession::STATUS_CANCELLED ? null : $session;
     }
 
     // ---- The organisers' tables ----
