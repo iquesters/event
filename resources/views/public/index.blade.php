@@ -93,14 +93,15 @@
         .feature { position: relative; margin: 1.5rem 0 .5rem; }
         .feature-track { display: flex; gap: 1rem; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; border-radius: 1.5rem; }
         .feature-track::-webkit-scrollbar { display: none; }
-        .slide { position: relative; flex: 0 0 100%; scroll-snap-align: center; aspect-ratio: 21 / 8; min-height: 320px; border-radius: 1.5rem; overflow: hidden; color: #fff; text-decoration: none; background: linear-gradient(135deg, var(--from), var(--to)); }
+        .slide { position: relative; flex: 0 0 100%; scroll-snap-align: center; display: flex; flex-direction: row-reverse; border-radius: 1.5rem; overflow: hidden; color: #fff; text-decoration: none; background: linear-gradient(rgba(10, 10, 20, .35), rgba(10, 10, 20, .35)), linear-gradient(135deg, var(--from), var(--to)); }
         .slide:hover { color: #fff; }
-        .slide img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-        .slide::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(10, 10, 20, .78) 0%, rgba(10, 10, 20, .45) 45%, rgba(10, 10, 20, 0) 75%); }
-        .slide-art { position: absolute; right: 6%; top: 50%; transform: translateY(-50%); text-align: center; opacity: .95; }
+        /* The whole cover, 16:9 (4:3 on phones), the words beside it (below it on a narrow screen). */
+        .slide-pic { flex: 0 0 64%; align-self: center; aspect-ratio: 16 / 9; display: grid; place-items: center; }
+        .slide-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .slide-art { text-align: center; opacity: .95; }
         .slide-art-month { display: block; font-size: 1rem; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; }
         .slide-art-day { display: block; font-size: clamp(4rem, 10vw, 8rem); font-weight: 800; line-height: .95; letter-spacing: -.04em; }
-        .slide-in { position: absolute; z-index: 1; left: clamp(1.25rem, 4vw, 3rem); bottom: clamp(1.25rem, 4vw, 2.75rem); right: 40%; display: flex; flex-direction: column; gap: .55rem; }
+        .slide-in { flex: 1 1 0; min-width: 0; padding: clamp(1.25rem, 3vw, 2.5rem); display: flex; flex-direction: column; justify-content: center; gap: .55rem; }
         .slide-kicker { font-size: .78rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; opacity: .85; }
         .slide-title { font-size: clamp(1.6rem, 3.4vw, 2.75rem); font-weight: 800; letter-spacing: -.03em; line-height: 1.05; margin: 0; }
         .slide-meta { display: flex; flex-wrap: wrap; gap: .3rem 1.1rem; font-size: .95rem; opacity: .92; }
@@ -113,14 +114,14 @@
         .dots { display: flex; justify-content: center; gap: .45rem; padding: .9rem 0 0; }
         .dots button { width: .5rem; height: .5rem; border-radius: 999px; border: 0; background: rgba(20, 22, 35, .2); padding: 0; transition: width .2s, background .2s; }
         .dots button.on { width: 1.6rem; background: var(--ink); }
-        @media (max-width: 1240px) { .feature-nav.prev { left: .6rem; } .feature-nav.next { right: .6rem; } }
-        @media (max-width: 767.98px) {
-            .slide { aspect-ratio: 4 / 5; min-height: 0; }
-            .slide::after { background: linear-gradient(0deg, rgba(10, 10, 20, .85) 0%, rgba(10, 10, 20, .35) 55%, rgba(10, 10, 20, 0) 80%); }
-            .slide-art { top: 30%; right: 50%; transform: translate(50%, -50%); }
-            .slide-in { right: 1.25rem; }
-            .feature-nav { display: none; }
+        @media (max-width: 1240px) { .feature-nav.prev { left: .6rem; } .feature-nav.next { right: .6rem; } .slide-in { padding-left: 4rem; } }
+        @media (max-width: 991.98px) {
+            .slide { flex-direction: column; }
+            .slide-pic { flex: none; width: 100%; }
+            .slide-in { flex: 1 1 auto; padding: 1.25rem; }
         }
+        @media (max-width: 767.98px) { .feature-nav { display: none; } }
+        @media (max-width: 575.98px) { .slide-pic { aspect-ratio: 4 / 3; } }
 
         /* Rows: a title, "See all", arrows; cards scroll sideways */
         .row-sec { padding: 2rem 0 .25rem; }
@@ -168,7 +169,7 @@
         /* Community card in a row */
         .cc { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; color: inherit; text-decoration: none; transition: transform .2s ease, box-shadow .2s ease; }
         .cc:hover { transform: translateY(-4px); box-shadow: 0 18px 36px rgba(20, 22, 35, .12); color: inherit; }
-        .cc-band { height: 4.5rem; background: linear-gradient(135deg, var(--from), var(--to)); }
+        .cc-band { aspect-ratio: 3 / 1; background: linear-gradient(135deg, var(--from), var(--to)); }
         .cc-band img { width: 100%; height: 100%; object-fit: cover; }
         .cc-body { position: relative; padding: 1.9rem .95rem 1rem; display: flex; flex-direction: column; gap: .25rem; }
         .cc-logo { position: absolute; top: -1.6rem; left: .95rem; width: 3.2rem; height: 3.2rem; border-radius: .85rem; background: #fff; padding: .18rem; box-shadow: 0 4px 12px rgba(20, 22, 35, .14); }
@@ -243,14 +244,16 @@
                 @foreach ($featured as $i => $f)
                     <a class="slide" href="{{ $f['url'] }}" style="--from: {{ $f['colors']['from'] }}; --to: {{ $f['colors']['to'] }};"
                        aria-roledescription="slide" aria-label="{{ $i + 1 }} of {{ count($featured) }}: {{ $f['title'] }}">
-                        @if ($f['cover_url'])
-                            <img src="{{ $f['cover_url'] }}" alt="" @if ($i > 0) loading="lazy" @endif>
-                        @else
-                            <span class="slide-art" aria-hidden="true">
-                                <span class="slide-art-month">{{ $f['month_label'] }}</span>
-                                <span class="slide-art-day">{{ $f['day_label'] }}</span>
-                            </span>
-                        @endif
+                        <span class="slide-pic">
+                            @if ($f['cover_url'])
+                                <img src="{{ $f['cover_url'] }}" alt="" @if ($i > 0) loading="lazy" @endif>
+                            @else
+                                <span class="slide-art" aria-hidden="true">
+                                    <span class="slide-art-month">{{ $f['month_label'] }}</span>
+                                    <span class="slide-art-day">{{ $f['day_label'] }}</span>
+                                </span>
+                            @endif
+                        </span>
                         <span class="slide-in">
                             <span class="slide-kicker">{{ $f['organisation']['name'] ?? 'Featured' }}</span>
                             <span class="slide-title" role="heading" aria-level="2">{{ $f['title'] }}</span>

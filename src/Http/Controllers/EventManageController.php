@@ -9,7 +9,6 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -52,6 +51,7 @@ use Iquesters\Foundation\System\Http\ApiResponse;
 use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\Organisation\Models\Organisation;
 use Iquesters\Organisation\Support\OrganisationContext;
+use Iquesters\UserInterface\Support\FixedPicture;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -603,10 +603,8 @@ class EventManageController extends Controller
         if (! $file && ! $request->boolean('remove_cover')) {
             return;
         }
-        if ($event->cover_image) {
-            Storage::disk('public')->delete($event->cover_image);
-        }
-        $event->forceFill(['cover_image' => $file ? $file->store('events/'.$event->uid, 'public') : null])->saveQuietly();
+        FixedPicture::delete($event->cover_image, 'public');
+        $event->forceFill(['cover_image' => $file ? FixedPicture::store($file, 'events/'.$event->uid, 'public', Event::COVER_RATIO, Event::COVER_WIDTH) : null])->saveQuietly();
     }
 
     /** Agenda: its days follow its dates, then its items ($rows null: none sent, they stay as they are). */

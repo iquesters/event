@@ -5,6 +5,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed (31 Dec): the cover is no longer cut
+- **Every cover is kept in one shape, 16:9 (1920 × 1080), and cards show its middle, 4:3.** Choosing a cover opens a box of that shape: move and zoom the picture, *Seen everywhere* marks the middle, and small pictures show how it will look on the event page, the cards, a phone and your lists. A picture of another shape is whole, its sides filled with a blurred copy.
+- Covers uploaded before are put in the shape by a migration, whole; the old file stays, so it can be undone.
+- The event page shows the cover 4:3, an event's overview 16:9, the organisation's event list 4:3 (they cut it to a square and to 3:1). On the events home page the banner shows the whole picture, with the words beside it, below it on a narrow screen.
+- Needs user-interface 2.17.
+
 ### Fixed (30 Dec): after the review
 - **The entrance answers as fast with many people registered**: the numbers at the top read everyone's chosen days in one query, not one for each registration at every scan and slide.
 - **A check-in page still open at a session that was cancelled** lets nobody in there any more: it says its place has changed and to choose again.

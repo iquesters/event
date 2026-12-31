@@ -30,7 +30,7 @@
             @foreach ($list as $event)
                 @php([, $from, $to] = $event->themeColors())
                 <a href="{{ route('events.public', $event->uid) }}" class="op-event d-flex gap-3 align-items-center text-decoration-none text-reset p-2 rounded-4 {{ $key === 'past' ? 'op-event-past' : '' }}">
-                    <div class="flex-shrink-0 rounded-4 overflow-hidden" style="width: 5.5rem; aspect-ratio: 1; background: linear-gradient(135deg, {{ $from }}, {{ $to }});">
+                    <div class="flex-shrink-0 rounded-4 overflow-hidden" style="width: 6.5rem; aspect-ratio: 4 / 3; background: linear-gradient(135deg, {{ $from }}, {{ $to }});">
                         @if ($event->coverUrl())
                             <img src="{{ $event->coverUrl() }}" alt="" class="w-100 h-100" style="object-fit: cover;">
                         @else
