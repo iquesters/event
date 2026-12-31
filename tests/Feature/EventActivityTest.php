@@ -189,6 +189,11 @@ class EventActivityTest extends TestCase
         $this->assertCount(2, $this->entries('checked_in'));
         $this->assertCount(2, $this->entries('check_in_undone'));
         $this->assertSame($day->uid, $this->details($this->entries('checked_in')->last())['day']);
+
+        // Moved to other dates: a day whose only check-in was undone goes.
+        $event->update(['starts_at' => $event->starts_at->copy()->addDays(5), 'ends_at' => $event->starts_at->copy()->addDays(6)]);
+        app(EventSchedule::class)->syncDays($event);
+        $this->assertNull($day->fresh());
         $this->assertNothingPersonal();
     }
 

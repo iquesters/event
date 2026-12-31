@@ -67,7 +67,7 @@
         {{-- The cover and who organises it --}}
         <div class="col-12 col-lg-5">
             <div class="sticky-lg d-grid gap-3">
-                @include('event::partials.cover', ['event' => $event, 'ratio' => '1 / 1'])
+                @include('event::partials.cover', ['event' => $event, 'ratio' => '4 / 3'])
                 <div class="glass p-3">
                     <div class="section-label mb-2">Hosted by</div>
                     <a href="{{ $organisationUrl ?? '#' }}" class="d-flex align-items-center gap-2 text-decoration-none text-reset {{ $organisationUrl ? '' : 'pe-none' }}">

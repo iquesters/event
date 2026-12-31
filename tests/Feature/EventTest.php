@@ -66,6 +66,9 @@ class EventTest extends TestCase
         Storage::fake('public');
         $organisation = $this->makeOrganisation();
         $this->actingAs($this->memberOf($organisation, 'admin'));
+        // Chosen in a box of the shape the event page shows; cards show its middle, 4:3.
+        $crop = collect(\Iquesters\Event\Support\EventForms::details()['fields'])->firstWhere('id', 'cover_image')['crop'];
+        $this->assertSame([true, 16 / 9, 4 / 3], [$crop['frame'], $crop['aspectRatio'], $crop['safe']]);
         $base = ['organisation_id' => $organisation->id, 'title' => 'Gala', 'starts_at' => now()->addMonth()->format('Y-m-d\TH:i'), 'visibility' => 'public', 'status' => 'published', 'venue' => 'Hall'];
 
         // A cover image is sent as multipart (the form engine does this when a file is chosen).
