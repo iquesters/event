@@ -95,9 +95,9 @@
         .feature-track::-webkit-scrollbar { display: none; }
         .slide { position: relative; flex: 0 0 100%; scroll-snap-align: center; display: flex; flex-direction: row-reverse; border-radius: 1.5rem; overflow: hidden; color: #fff; text-decoration: none; background: linear-gradient(rgba(10, 10, 20, .35), rgba(10, 10, 20, .35)), linear-gradient(135deg, var(--from), var(--to)); }
         .slide:hover { color: #fff; }
-        /* The whole cover, 16:9 (4:3 on phones), the words beside it (below it on a narrow screen). */
-        .slide-pic { flex: 0 0 64%; align-self: center; aspect-ratio: 16 / 9; display: grid; place-items: center; }
-        .slide-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        /* The cover, 16:9 (4:3 on phones), the words beside it (below it on a narrow screen). */
+        .slide-pic { position: relative; overflow: hidden; flex: 0 0 64%; align-self: center; aspect-ratio: 16 / 9; display: grid; place-items: center; }
+        .slide-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
         .slide-art { text-align: center; opacity: .95; }
         .slide-art-month { display: block; font-size: 1rem; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; }
         .slide-art-day { display: block; font-size: clamp(4rem, 10vw, 8rem); font-weight: 800; line-height: .95; letter-spacing: -.04em; }
@@ -169,8 +169,8 @@
         /* Community card in a row */
         .cc { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; color: inherit; text-decoration: none; transition: transform .2s ease, box-shadow .2s ease; }
         .cc:hover { transform: translateY(-4px); box-shadow: 0 18px 36px rgba(20, 22, 35, .12); color: inherit; }
-        .cc-band { aspect-ratio: 3 / 1; background: linear-gradient(135deg, var(--from), var(--to)); }
-        .cc-band img { width: 100%; height: 100%; object-fit: cover; }
+        .cc-band { position: relative; overflow: hidden; aspect-ratio: 3 / 1; background: linear-gradient(135deg, var(--from), var(--to)); }
+        .cc-band img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
         .cc-body { position: relative; padding: 1.9rem .95rem 1rem; display: flex; flex-direction: column; gap: .25rem; }
         .cc-logo { position: absolute; top: -1.6rem; left: .95rem; width: 3.2rem; height: 3.2rem; border-radius: .85rem; background: #fff; padding: .18rem; box-shadow: 0 4px 12px rgba(20, 22, 35, .14); }
         .cc-logo img, .cc-logo span { width: 100%; height: 100%; border-radius: .7rem; object-fit: cover; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 800; background: linear-gradient(135deg, var(--from), var(--to)); }

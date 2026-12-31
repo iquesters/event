@@ -61,31 +61,14 @@ class EventTest extends TestCase
         $this->assertSame(['in_person', 'Hall', null], [$event->fresh()->location_type, $event->fresh()->venue, $event->fresh()->online_url]);
     }
 
-    public function test_covers_uploaded_before_are_put_in_the_shape_and_can_be_put_back(): void
-    {
-        Storage::fake('public');
-        $organisation = $this->makeOrganisation();
-        $old = UploadedFile::fake()->image('old.jpg', 800, 800)->store('events/one', 'public');
-        $square = $this->makeEvent($organisation, ['cover_image' => $old]);
-        $gone = $this->makeEvent($organisation, ['cover_image' => 'events/two/gone.jpg']);
-        $migration = require __DIR__.'/../../database/migrations/2026_12_31_000001_fit_event_covers.php';
-
-        $migration->up();
-        $fitted = $square->fresh()->cover_image;
-        $this->assertSame([1422, 800], array_slice(getimagesizefromstring(Storage::disk('public')->get($fitted)), 0, 2));
-        Storage::disk('public')->assertExists($old);
-        $this->assertSame('events/two/gone.jpg', $gone->fresh()->cover_image);
-
-        $migration->down();
-        $this->assertSame($old, $square->fresh()->cover_image);
-        Storage::disk('public')->assertExists($old)->assertMissing($fitted);
-    }
-
     public function test_the_page_look_cover_and_colour(): void
     {
         Storage::fake('public');
         $organisation = $this->makeOrganisation();
         $this->actingAs($this->memberOf($organisation, 'admin'));
+        // Chosen in a box of the shape the event page shows; cards show its middle, 4:3.
+        $crop = collect(\Iquesters\Event\Support\EventForms::details()['fields'])->firstWhere('id', 'cover_image')['crop'];
+        $this->assertSame([true, 16 / 9, 4 / 3], [$crop['frame'], $crop['aspectRatio'], $crop['safe']]);
         $base = ['organisation_id' => $organisation->id, 'title' => 'Gala', 'starts_at' => now()->addMonth()->format('Y-m-d\TH:i'), 'visibility' => 'public', 'status' => 'published', 'venue' => 'Hall'];
 
         // A cover image is sent as multipart (the form engine does this when a file is chosen).
@@ -94,8 +77,6 @@ class EventTest extends TestCase
         // Any colour (kept as #rrggbb).
         $this->assertSame('#e11d48', $event->theme);
         Storage::disk('public')->assertExists($event->cover_image);
-        // Kept in the shape every page shows, whole: 16:9.
-        $this->assertSame([1422, 800], array_slice(getimagesizefromstring(Storage::disk('public')->get($event->cover_image)), 0, 2));
         $this->get('/e/'.$event->uid)->assertOk()->assertSee($event->coverUrl(), false)->assertSee('--theme-from: #e11d48', false)
             // The Google Maps link: the map there, and "Open in Maps".
             ->assertSee('https://maps.google.com/maps?q=22.57%2C88.36&amp;z=16&amp;output=embed', false)->assertSee('Open in Maps')

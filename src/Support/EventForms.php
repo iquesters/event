@@ -233,8 +233,8 @@ class EventForms
                     'helperText' => 'In Google Maps: Share → Copy link. The event page shows the map and "Open in Maps".'],
                 ['id' => 'online_url', 'showWhen' => [['field' => 'location_type', 'equals' => ['online', 'hybrid']], BookingLink::HERE], 'label' => 'Online link', 'type' => 'url', 'maxLength' => 255, 'placeholder' => 'https://', 'helperText' => 'Sent only to people joining online once they are registered (and shown to them on the event page); never on the public page.'],
                 ['id' => 'look', 'type' => 'section', 'label' => 'Page look', 'description' => 'How the event page looks to people. Leave it: a cover is made from the title.', 'step' => 'look', 'optional' => true],
-                ['id' => 'cover_image', 'label' => 'Cover image', 'type' => 'file', 'accept' => 'image/jpeg,image/png,image/webp', 'helperText' => 'Best: 1920 × 1080, with the words in its middle part (1440 × 1080). JPG, PNG or WEBP, up to 5 MB. Without one, a cover is made from the title in the colour below.',
-                    'crop' => ['frame' => true, 'aspectRatio' => Event::COVER_RATIO, 'maxSize' => Event::COVER_WIDTH, 'safe' => 4 / 3, 'previews' => [
+                ['id' => 'cover_image', 'label' => 'Cover image', 'type' => 'file', 'accept' => 'image/jpeg,image/png,image/webp', 'helperText' => 'Suggested size: 1920 × 1080 px, with the words in its middle part (1440 × 1080). JPG, PNG or WEBP, up to 5 MB. Without one, a cover is made from the title in the colour below.',
+                    'crop' => ['frame' => true, 'aspectRatio' => 16 / 9, 'maxSize' => 1920, 'safe' => 4 / 3, 'previews' => [
                         ['label' => 'Event page', 'ratio' => 16 / 9, 'width' => 240],
                         ['label' => 'Cards', 'ratio' => 4 / 3, 'width' => 140],
                         ['label' => 'Phone and app', 'ratio' => 4 / 3, 'width' => 100],

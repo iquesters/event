@@ -5,11 +5,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Changed (31 Dec): the cover is no longer cut
-- **Every cover is kept in one shape, 16:9 (1920 × 1080), and cards show its middle, 4:3.** Choosing a cover opens a box of that shape: move and zoom the picture, *Seen everywhere* marks the middle, and small pictures show how it will look on the event page, the cards, a phone and your lists. A picture of another shape is whole, its sides filled with a blurred copy.
-- Covers uploaded before are put in the shape by a migration, whole; the old file stays, so it can be undone.
-- The event page shows the cover 4:3, an event's overview 16:9, the organisation's event list 4:3 (they cut it to a square and to 3:1). On the events home page the banner shows the whole picture, with the words beside it, below it on a narrow screen.
+### Changed (31 Dec): one size for the cover
+- **The size for a cover is 1920 × 1080 (16:9), and cards show its middle, 1440 × 1080 (4:3).** The form says the suggested size right under the field. Choosing a cover opens a box of that shape: move and zoom the picture, a blue frame marks the middle, and small pictures show how it will look on the event page, the cards, a phone and your lists.
+- **Every place shows a cover in one of these two shapes, always filled**: the event page 4:3, an event's overview 16:9, the organisation's event list 4:3 (they were a square and 3:1). In the banner of the events home page the words are beside the picture, below it on a narrow screen, no longer behind them. A picture of another shape is cut to fill its place.
 - Needs user-interface 2.17.
+
+### Fixed (31 Dec): a day the event no longer has
+- **A day outside the event's dates goes also when someone was checked in there and it was undone.** It stayed in the event.
 
 ### Fixed (30 Dec): after the review
 - **The entrance answers as fast with many people registered**: the numbers at the top read everyone's chosen days in one query, not one for each registration at every scan and slide.

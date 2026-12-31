@@ -100,7 +100,7 @@ class EventSchedule
                 }
             }
             foreach ($existing as $date => $day) {
-                if (! in_array($date, $dates, true) && ! in_array((int) $day->id, $chosen, true) && ! $day->agendaSessions()->exists() && ! $day->checkIns()->exists()) {
+                if (! in_array($date, $dates, true) && ! in_array((int) $day->id, $chosen, true) && ! $day->agendaSessions()->exists() && ! $day->checkIns()->in()->exists()) {
                     $day->delete();
                 }
             }

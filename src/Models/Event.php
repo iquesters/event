@@ -308,11 +308,6 @@ class Event extends Model
     }
 
     /** The cover image's URL, or null (the page then draws one in the theme's colours). */
-    /** The shape every cover is kept in (FixedPicture): 16:9; cards show its middle, 4:3. */
-    public const COVER_RATIO = 16 / 9;
-
-    public const COVER_WIDTH = 1920;
-
     public function coverUrl(): ?string
     {
         return $this->cover_image ? Storage::disk('public')->url($this->cover_image) : null;
