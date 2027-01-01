@@ -18,6 +18,7 @@ use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventRegistrar;
 use Iquesters\Event\Support\EventRegistrationEditor;
+use Iquesters\Event\Support\FeedbackGuard;
 use Iquesters\Event\Support\RegistrationActions;
 use Iquesters\Foundation\System\Http\ApiResponse;
 
@@ -30,7 +31,7 @@ use Iquesters\Foundation\System\Http\ApiResponse;
  *   POST /me/events/{uid}/change        save it (the same order, at today's prices)
  *   GET  /me/events/{uid}/details       correct names, mobiles, meals… (until registration closes)
  *   PUT  /me/events/{uid}/details       save them
- *   GET  /me/events/{uid}/feedback      the feedback form, or why it's closed
+ *   GET  /me/events/{uid}/feedback      the event's first open feedback form on one page, or why it's closed
  *   POST /me/events/{uid}/feedback      send it (q{question id} => answer)
  */
 class MyRegistrationActionsApiController extends Controller
@@ -171,12 +172,12 @@ class MyRegistrationActionsApiController extends Controller
             return ApiResponse::notFound('Event not found.');
         }
         $answers = [];
-        foreach ($event->feedbackQuestions()->pluck('id') as $id) {
+        foreach ($this->feedback->firstOpen($event)?->questions()->pluck('id') ?? [] as $id) {
             $answers[$id] = $request->input('q'.$id);
         }
 
         try {
-            $this->feedback->submit($request->user(), $event, $answers, $request->boolean('anonymous'), $request->boolean('wall'));
+            $this->feedback->submit($request->user(), $event, $answers, $request->boolean('anonymous'), $request->boolean('wall'), FeedbackGuard::visitor($request));
         } catch (\DomainException $e) {
             return ApiResponse::validationError([], $e->getMessage());
         } catch (ValidationException $e) {

@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-/** A question of an event's feedback form. */
+/** A question of a feedback form (event_id: as the form has it, for the version before this one). */
 class EventFeedbackQuestion extends Model
 {
     public const TYPE_RATING = 'rating';
@@ -19,13 +19,18 @@ class EventFeedbackQuestion extends Model
 
     protected $table = 'event_feedback_questions';
 
-    protected $fillable = ['event_id', 'type', 'title', 'description', 'required', 'sort'];
+    protected $fillable = ['event_id', 'event_feedback_form_id', 'type', 'title', 'description', 'required', 'sort'];
 
     protected $casts = ['required' => 'boolean'];
 
     public function event(): BelongsTo
     {
         return $this->belongsTo(Event::class);
+    }
+
+    public function form(): BelongsTo
+    {
+        return $this->belongsTo(EventFeedbackForm::class, 'event_feedback_form_id');
     }
 
     public function answers(): HasMany

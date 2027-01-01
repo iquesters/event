@@ -7,6 +7,7 @@ use Iquesters\Event\Models\EventFeedbackQuestion;
 use Iquesters\Event\Models\EventFeedbackResponse;
 use Iquesters\Event\Support\EventFeedback;
 use Iquesters\Event\Support\EventRegistrar;
+use Iquesters\Event\Support\EventTables;
 use Iquesters\Event\Support\FeedbackPresets;
 use Iquesters\Event\Tests\TestCase;
 use Iquesters\Organisation\Models\Organisation;
@@ -66,7 +67,7 @@ class EventFeedbackTest extends TestCase
         $this->assertSame('Changed', $event->feedbackQuestions()->first()->title);
     }
 
-    public function test_attendees_give_feedback_once(): void
+    public function test_attendees_give_feedback_on_one_page_also_again(): void
     {
         $organisation = $this->makeOrganisation();
         $event = $this->startedEvent($organisation);
@@ -86,8 +87,11 @@ class EventFeedbackTest extends TestCase
         $this->assertTrue($response->anonymous);
         $this->assertSame(6, $response->answers()->count());
 
-        $this->postJson("/events/{$event->uid}/feedback", $this->formAnswers($event))
-            ->assertStatus(422)->assertJsonPath('message', 'Thank you, you have given your feedback.');
+        $this->assertSame([$event->feedbackForms()->sole()->id, true], [$response->event_feedback_form_id, $response->isFinished()]);
+
+        // The same person may send several.
+        $this->postJson("/events/{$event->uid}/feedback", $this->formAnswers($event))->assertOk();
+        $this->assertSame(2, $event->feedbackResponses()->finished()->count());
     }
 
     public function test_required_answers_and_ratings_are_checked(): void
@@ -129,19 +133,30 @@ class EventFeedbackTest extends TestCase
         $ann = $this->attendee($organisation, $event);
         $feedback->submit($ann, $event, $this->answers($event, 3));
 
-        $results = $feedback->results($event);
-        $this->assertSame(2, $results['responses']);
+        $form = $event->feedbackForms()->sole();
+        $results = $feedback->results($form);
+        $this->assertSame([2, 0], [$results['responses'], $results['unfinished']]);
         $this->assertSame(4.0, $results['overall']);
         $this->assertSame([5 => 1, 4 => 0, 3 => 1, 2 => 0, 1 => 0], $results['questions'][0]['spread']);
         $this->assertSame(2, $results['questions'][4]['yes']);
 
         $this->actingAs($this->memberOf($organisation, 'admin'));
-        $this->get("/events/manage/{$event->uid}/feedback")->assertOk()->assertSee('Loved it')->assertSee($ann->name);
-        $this->get("/events/manage/{$event->uid}/feedback/poster")->assertOk()->assertSee(route('events.feedback.show', $event->uid), false);
-        $this->assertStringContainsString('Loved it', $this->get("/events/manage/{$event->uid}/feedback.csv")->streamedContent());
+        $page = "/events/manage/feedback/{$form->uid}";
+        $this->get("{$page}/results")->assertOk()->assertSee('Loved it')->assertSee($ann->name);
+        $this->get("{$page}/poster")->assertOk()->assertSee(route('events.feedback.form', $form->uid), false);
+        $this->assertStringContainsString('Loved it', $this->get("{$page}/results.csv")->streamedContent());
+        // The addresses it had while an event had one form lead to the event's forms.
+        foreach (['', '/questions', '/poster'] as $old) {
+            $this->get("/events/manage/{$event->uid}/feedback{$old}")->assertRedirect(EventTables::feedbackFormsUrl($event));
+        }
 
         // Members can't see the results.
-        $this->actingAs($ann)->get("/events/manage/{$event->uid}/feedback")->assertForbidden();
+        $this->actingAs($ann)->get("{$page}/results")->assertForbidden();
+        // Another organisation's admin neither.
+        $this->actingAs($this->memberOf($this->makeOrganisation('Beta Club'), 'admin'));
+        foreach (['questions', 'results', 'results.csv', 'poster'] as $name) {
+            $this->get("{$page}/{$name}")->assertNotFound();
+        }
     }
 
     public function test_admins_edit_the_questions(): void
@@ -152,7 +167,8 @@ class EventFeedbackTest extends TestCase
         $this->actingAs($this->memberOf($organisation, 'admin'));
 
         // The questions form (repeater) posts its rows; rows keep their id.
-        $this->putJson("/events/manage/{$event->uid}/feedback/questions", ['questions' => [
+        $form = $event->feedbackForms()->sole();
+        $this->putJson("/events/manage/feedback/{$form->uid}/questions", ['questions' => [
             ['id' => $first->id, 'title' => 'Overall?', 'type' => 'rating', 'required' => true],
             ['title' => 'Bring a friend next time?', 'type' => 'yes_no'],
         ]])->assertOk();
@@ -160,7 +176,7 @@ class EventFeedbackTest extends TestCase
         $this->assertSame(['Overall?', 'Bring a friend next time?'], $event->feedbackQuestions()->pluck('title')->all());
         $this->assertSame($first->id, $event->feedbackQuestions()->first()->id);
 
-        $this->putJson("/events/manage/{$event->uid}/feedback/preset")->assertOk();
+        $this->putJson("/events/manage/feedback/{$form->uid}/preset")->assertOk();
         $this->assertSame(6, $event->feedbackQuestions()->count());
     }
 

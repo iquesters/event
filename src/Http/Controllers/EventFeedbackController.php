@@ -3,19 +3,30 @@
 namespace Iquesters\Event\Http\Controllers;
 
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventFeedbackForm;
 use Iquesters\Event\Support\EventAccess;
 use Iquesters\Event\Support\EventFeedback;
 use Iquesters\Event\Support\EventForms;
+use Iquesters\Event\Support\FeedbackGuard;
 
-/** The attendee's side: the feedback form of an event (also opened from the QR poster). */
+/** The attendee's side on this site: the event's first open feedback form on one page, signed in. */
 class EventFeedbackController extends Controller
 {
     public function __construct(private EventFeedback $feedback) {}
+
+    /** A feedback form's own address, /feedback/{uid}, when this site has no separate public site. */
+    public function open(string $uid): RedirectResponse
+    {
+        $form = EventFeedbackForm::query()->with('event')->where('uid', $uid)->first();
+
+        return redirect()->route('events.feedback.show', $form?->event?->uid ?? $uid);
+    }
 
     public function show(Request $request, string $uid): View
     {
@@ -35,12 +46,12 @@ class EventFeedbackController extends Controller
     {
         $event = $this->find($request, $uid);
         $answers = [];
-        foreach ($event->feedbackQuestions()->pluck('id') as $id) {
+        foreach ($this->feedback->firstOpen($event)?->questions()->pluck('id') ?? [] as $id) {
             $answers[$id] = $request->input('q'.$id);
         }
 
         try {
-            $this->feedback->submit($request->user(), $event, $answers, $request->boolean('anonymous'), $request->boolean('wall'));
+            $this->feedback->submit($request->user(), $event, $answers, $request->boolean('anonymous'), $request->boolean('wall'), FeedbackGuard::visitor($request));
         } catch (\DomainException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         } catch (ValidationException $e) {

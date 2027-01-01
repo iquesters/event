@@ -124,6 +124,18 @@ The rest of *Days and sessions* changes one table each and goes through the enti
 `AgendaTimes` works out what a change of time does to the later sessions in the room; it doesn't touch the database.
 When the whole event moves to another date, its days and sessions move by the same number of days (`EventSchedule::moveWith()`), unless one was started.
 
+## Feedback
+
+| Table | What | Saved by |
+|---|---|---|
+| `event_feedback_forms` | An event's feedback forms: title, open or closed (master data `event_feedback_form_status`) | Business entity `event-feedback-form` (`FeedbackFormRules`) |
+| `event_feedback_questions` | A form's questions (`event_id` too, for the version before) | The questions page; a new form's with the form |
+| `event_feedback_responses` | One time someone answered: `user_id` signed in, else `email`, `phone` as typed (not verified) and `matched_user_id`, the account they belong to. `completed_at` empty: not finished | `Services\FeedbackFlow`; an organiser may only remove one (`FeedbackResponseRules`) |
+| `event_feedback_response_metas` | `name`, `consent_at`, `ip_address`, `user_agent`, `key_hash` (until it is finished) | with the response |
+| `event_feedback_answers` | An answer; all empty: skipped | `Services\FeedbackFlow` |
+
+`FeedbackPerson` decides which name is shown to whom: `known()` for the visitor and the screen, `name()` for the organiser.
+
 ## Forms
 
 The shared forms (event, free registration, cancel, codes, venue, screen, schedule) are saved in

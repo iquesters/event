@@ -18,7 +18,7 @@
         <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">Print / save as PDF</button>
     </div>
 
-    {{-- A4 poster for the venue: the QR code opens the feedback form (sign-in needed). --}}
+    {{-- A4 poster for the venue: the QR code opens the feedback form (no sign-in needed). --}}
     <main class="poster mx-auto bg-white border rounded p-5 d-flex flex-column align-items-center justify-content-between text-center">
         <div>
             <div class="text-muted">{{ $event->organisation?->name }}</div>

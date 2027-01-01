@@ -31,6 +31,21 @@ The button opens `open_url` in the browser, without signing in, with `from=page`
 
 Signed in means the website's session, or an app's `Authorization: Bearer {token}` (Sanctum).
 
+## Feedback (no sign-in needed)
+
+A feedback form, filled in page by page (`PublicFeedbackApiController`, `Services\FeedbackFlow`). Each call saves at once.
+
+| | |
+|---|---|
+| `GET /public/feedback/{uid}` | The form (`{uid}`: also an event, for its first open form): `open`, `reason`; open also `step` (`email`, `phone`, `name` or `questions`: where this person starts), `name` (signed in), `pages` (the fields of each page, and `consent`), `questions` (`id`, `required`, `field`) and `last` (asked with the last question). |
+| `POST /public/feedback/{form}/responses` | The first page: `{email, consent: true}` (signed in: what `step` asks, or nothing). Answers `uid`, `token`, `step`, `name`. |
+| `PATCH /public/feedback/responses/{uid}` | One page: `{phone_code, phone}`, `{name}` or `{email}`. Answers the next `step`, and `name` when it may be said. |
+| `PUT /public/feedback/responses/{uid}/answers/{question}` | `{value}`, or `{skip: true}` when it isn't required. |
+| `POST /public/feedback/responses/{uid}/submit` | `{anonymous, wall}`. Finished: the token no longer works. |
+| `GET /public/feedback/responses/{uid}` | Where they were, with the answers so far. |
+
+The calls for a response need its `token` in the header `X-Feedback-Token` (for 24 hours); without it, 404. A website must pass on the visitor's IP address (`X-Forwarded-For`), or all its visitors share one limit, and their browser (`User-Agent`).
+
 ## My events (sign-in needed)
 
 | | |
@@ -187,4 +202,4 @@ With a session or Bearer token, every event card (lists and one event) says wher
 | `POST /me/events/{uid}/cancel` | Cancel, unpaid: with the time to book on, until payment details are sent (also after *Continue to payment*); off, until they go on to pay. Not once paid or being checked: the reason comes back as a 422. |
 | `GET` / `POST /me/events/{uid}/change` | Paid, until payment details are sent and within the time to book (setting off: until they go on to pay): the registration form again, filled in (no Terms); the change keeps the order and its number at today's prices, and opens it again if they had gone on to pay. The `GET` says `seating` (the app shows the seats step first, the registration's seats already chosen). Answers `{uid, status, order_uid, to_pay, pay_by, message}`; the time to book carries on. |
 | `GET` / `PUT /me/events/{uid}/details` | Correct names, mobiles, meals… until registration closes (people can't be added or removed here). |
-| `GET` / `POST /me/events/{uid}/feedback` | `{open, reason, form}`; send `q{question id}` answers (and `anonymous` when the event allows it). |
+| `GET` / `POST /me/events/{uid}/feedback` | The event's first open feedback form on one page: `{open, reason, form}`; send `q{question id}` answers (and `anonymous` when the event allows it). |

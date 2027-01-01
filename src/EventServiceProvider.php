@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Event as Events;
 use Illuminate\Support\Facades\RateLimiter;
 use Iquesters\Commerce\Events\OrderStatusChanged;
 use Iquesters\Event\Console\ExpireBookings;
+use Iquesters\Event\Console\PruneFeedbackVisitors;
 use Iquesters\Event\Console\SendReminders;
 use Iquesters\Event\Console\TimesToUtc;
 use Iquesters\Event\Enums\Module;
@@ -19,6 +20,7 @@ use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventAgendaChange;
 use Iquesters\Event\Models\EventAgendaSession;
 use Iquesters\Event\Models\EventCrewMember;
+use Iquesters\Event\Models\EventFeedbackForm;
 use Iquesters\Event\Models\EventMealServing;
 use Iquesters\Event\Models\EventPersonCheckIn;
 use Iquesters\Event\Models\EventPlace;
@@ -43,6 +45,8 @@ use Iquesters\Event\Support\EventMoneyHold;
 use Iquesters\Event\Support\EventNotifications;
 use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventTables;
+use Iquesters\Event\Support\FeedbackFormRules;
+use Iquesters\Event\Support\FeedbackResponseRules;
 use Iquesters\Event\Support\MealScanRules;
 use Iquesters\Event\Support\MealServingRules;
 use Iquesters\Foundation\Reporting\DashboardNumbers;
@@ -81,6 +85,9 @@ class EventServiceProvider extends BaseServiceProvider
         Uid::acceptLegacyFor('Iquesters\\Event\\Http\\Controllers', '2026_12_09_000002_event_uids_to_uuid7');
 
         // How often one address may ask for the public events, and count page views of those booked elsewhere: a setting.
+        foreach (['event-feedback-starts' => 'feedback_starts_per_minute', 'event-feedback-steps' => 'feedback_steps_per_minute'] as $limit => $setting) {
+            RateLimiter::for($limit, fn (Request $request) => Limit::perMinute((int) ConfProvider::from(Module::EVENT)->{$setting})->by($limit.'|'.$request->ip()));
+        }
         foreach (['event-public', 'event-booking-views'] as $limit) {
             RateLimiter::for($limit, fn (Request $request) => Limit::perMinute((int) ConfProvider::from(Module::EVENT)->public_requests_per_minute)->by((string) $request->ip()));
         }
@@ -100,6 +107,9 @@ class EventServiceProvider extends BaseServiceProvider
         MasterList::define(EventPersonCheckIn::STATUS_LIST, 'Event check-in status', EventPersonCheckIn::STATUSES, locked: true);
         MasterList::define(EventMealServing::STATUS_LIST, 'Event meal serving status', EventMealServing::STATUSES, locked: true);
 
+        // Is a feedback form open?
+        MasterList::define(EventFeedbackForm::STATUS_LIST, 'Event feedback form status', EventFeedbackForm::STATUSES, locked: true);
+
         // Who may run an agenda, make a new screen link or change days, rooms and sessions, and what is saved then.
         $rules = $this->app->make(RecordRulesRegistry::class);
         $rules->forBusinessEntity(AgendaRun::AGENDA, AgendaRun::class);
@@ -113,6 +123,9 @@ class EventServiceProvider extends BaseServiceProvider
         $rules->forTable('event_meal_servings', MealScanRules::class);
         $rules->forTable('event_meal_serving_items', MealServingRules::class);
         $rules->forBusinessEntity(CheckInRules::CHECK_IN, CheckInRules::class);
+        // Feedback forms; and the feedback given, which an organiser may only remove.
+        $rules->forBusinessEntity(FeedbackFormRules::FORM, FeedbackFormRules::class);
+        $rules->forTable('event_feedback_responses', FeedbackResponseRules::class);
 
         // Check-in and food: "Crew / Food", the way back for someone who came from there.
         Breadcrumbs::for('events.crew.food', fn (Generator $trail, string $uid) => $trail->push('Crew', route('events.crew.show', $uid))->push('Food'));
@@ -154,11 +167,12 @@ class EventServiceProvider extends BaseServiceProvider
         // bookings not paid in time (the time to book, setting booking_minutes) are cancelled.
         // Every five minutes: the reminder of events that start soon (setting reminder_hours).
         if ($this->app->runningInConsole()) {
-            $this->commands([TimesToUtc::class, ExpireBookings::class, SendReminders::class]);
+            $this->commands([TimesToUtc::class, ExpireBookings::class, SendReminders::class, PruneFeedbackVisitors::class]);
         }
         $this->callAfterResolving(Schedule::class, function ($schedule) {
             $schedule->command('event:expire-bookings')->everyMinute()->withoutOverlapping();
             $schedule->command('event:send-reminders')->everyFiveMinutes()->withoutOverlapping();
+            $schedule->command('event:prune-feedback-visitors')->daily()->withoutOverlapping();
         });
 
         // Its messages (registration received, confirmed, cancelled …): sent by notifications, when installed.
@@ -173,6 +187,10 @@ class EventServiceProvider extends BaseServiceProvider
             $components->register(EventTables::EVENT_DETAILS, 'event::records.event.details', 'details', 'Event with its menus, numbers, tickets and agenda');
             $components->register(EventTables::VENUE_ROW, 'event::records.venue.summary', 'summary', 'Venue (status badge, address, how many it holds, zones)');
             $components->register(EventTables::VENUE_DETAILS, 'event::records.venue.details', 'details', 'Venue with its zones and seat plan');
+            $components->register(EventTables::FEEDBACK_FORM_ROW, 'event::records.feedback_form.summary', 'summary', 'Feedback form (status badge, how many answered)');
+            $components->register(EventTables::FEEDBACK_FORM_DETAILS, 'event::records.feedback_form.details', 'details', 'Feedback form with its numbers and links');
+            $components->register(EventTables::FEEDBACK_RESPONSE_ROW, 'event::records.feedback_response.summary', 'summary', 'Feedback given (who, when, finished or not)');
+            $components->register(EventTables::FEEDBACK_RESPONSE_DETAILS, 'event::records.feedback_response.details', 'details', 'Feedback given, with its answers');
             $components->register(EventTables::ATTENDEE_ROW, 'event::records.attendee.summary', 'summary', 'Attendee (name, status badge, order, people)');
         }
 

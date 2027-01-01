@@ -21,10 +21,39 @@
             @if ($event->is_paid)
                 <a href="{{ route('events.manage.codes', $event->uid) }}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-ticket"></i> Free passes and codes</a>
             @endif
+            @if ($reminder)
+                <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#send-reminder"><i class="fas fa-fw fa-bell"></i> Send reminder</button>
+            @endif
             <a href="{{ route('events.manage.check-in', $event->uid) }}" class="btn btn-sm btn-primary"><i class="fas fa-fw fa-qrcode"></i> Check-in</a>
             <a href="{{ route('events.manage.export', $event->uid) }}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-download"></i> Download CSV</a>
         </div>
     </div>
+
+    @if ($reminder)
+        {{-- Asks first: how many get it, how, and when the last one went. --}}
+        <div class="modal fade" id="send-reminder" tabindex="-1" aria-labelledby="send-reminder-title" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title fs-6" id="send-reminder-title">Send reminder</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body small">
+                        @if ($reminder['last'])
+                            <p class="text-muted mb-2">Last sent: {{ \Iquesters\Foundation\Support\LocalTime::at($reminder['last'])->format(\Iquesters\Foundation\Support\LocalTime::style('datetime')) }}</p>
+                        @endif
+                        @if ($reminder['channels'])
+                            <p class="mb-3">{{ $reminder['count'] }} {{ \Illuminate\Support\Str::plural('registration', $reminder['count']) }} will get the reminder by {{ implode(' and ', $reminder['channels']) }}.</p>
+                            {{-- Form schema event-send-reminder; {uid} = the event. --}}
+                            @include('userinterface::components.form', ['id' => \Iquesters\Event\Support\EventForms::SEND_REMINDER, 'entity_uid' => $event->uid, 'formData' => json_encode(['last' => $reminder['last']])])
+                        @else
+                            <p class="mb-0">The message "Reminder before the event" is switched off. Switch it on in the organisation's notification settings first.</p>
+                        @endif
+                    </div>
+                </div>
+            </div>
+        </div>
+    @endif
 
     {{-- Head counts (paid: confirmed only, for the caterer). --}}
     @php($mealTotals = collect($totals['meals'] ?? [])->map(fn ($n, $kind) => $n.' '.\Iquesters\Event\Models\EventRegistration::mealLabel((string) $kind))->implode(' · '))

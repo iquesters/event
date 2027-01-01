@@ -110,7 +110,7 @@ class EventScreenController extends Controller
     /** {uid} = the feedback: show it on the screen or hide it. */
     public function savePost(Request $request, string $uid): JsonResponse
     {
-        $response = EventFeedbackResponse::query()->with(['event', 'user:id,name', 'answers'])->where('uid', $uid)->where('wall', true)->firstOrFail();
+        $response = EventFeedbackResponse::query()->with(['event', 'user', 'matchedUser', 'metas', 'answers'])->where('uid', $uid)->where('wall', true)->firstOrFail();
         abort_unless($response->event && EventAccess::may($request->user(), $response->event, EventCrew::SCREEN) && $this->screens->isOn($response->event), 404);
         $data = $request->validate(['wall_status' => ['required', Rule::in([EventScreens::SHOWN, EventScreens::HIDDEN])]]);
         $this->screens->setStatus($response, $data['wall_status'], (int) $request->user()->id);

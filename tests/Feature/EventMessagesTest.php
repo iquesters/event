@@ -2,6 +2,7 @@
 
 namespace Iquesters\Event\Tests\Feature;
 
+use Illuminate\Testing\TestResponse;
 use Iquesters\Commerce\Services\OrderService;
 use Iquesters\Event\Enums\Module;
 use Iquesters\Event\Models\Event;
@@ -9,10 +10,13 @@ use Iquesters\Event\Models\EventMeta;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Tests\Fakes\FakeNotifications;
 use Iquesters\Event\Tests\TestCase;
+use Iquesters\Foundation\Models\Activity;
 use Iquesters\Foundation\Support\AccountLifecycle;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\Support\MasterList;
 use Iquesters\Foundation\Support\Messages;
+use Iquesters\Notifications\Support\Channels;
+use Iquesters\Notifications\Support\SendingRules;
 use Iquesters\Organisation\Models\Organisation;
 
 /**
@@ -299,6 +303,91 @@ class EventMessagesTest extends TestCase
         ConfProvider::from(Module::EVENT)->update(['reminder_hours' => 48]);
         $this->artisan('event:send-reminders')->assertSuccessful();
         $this->assertCount(2, $this->hooks('event.reminder'));
+    }
+
+    /** Presses "Send reminder"; $last: when the last one went, as the page showed it. */
+    private function sendReminder(Event $event, ?string $last = null, $by = null): TestResponse
+    {
+        return $this->actingAs($by ?? $this->admin)->postJson('/events/manage/'.$event->uid.'/reminder', ['last' => $last]);
+    }
+
+    /** The channels that are switched on, e.g. ['email' => 'Email']. */
+    private function channels(array $on, bool $waits = false): void
+    {
+        require_once __DIR__.'/../Fixtures/NotificationChannels.php';
+        Channels::$on = $on;
+        SendingRules::$waits = $waits;
+    }
+
+    public function test_an_organiser_sends_the_reminder_with_a_button(): void
+    {
+        $event = $this->event(['title' => 'Walk', 'starts_at' => now()->addDays(3)->format('Y-m-d\TH:i')]);
+        $page = '/events/manage/'.$event->uid.'/attendees';
+        $this->channels(['email' => 'Email', 'whatsapp' => 'WhatsApp']);
+
+        // Nobody registered yet: no button, and nothing is sent.
+        $this->actingAs($this->admin)->get($page)->assertOk()->assertDontSee('Send reminder');
+        $this->sendReminder($event)->assertStatus(422);
+
+        $this->registered($event);
+        $this->registered($event);
+        $this->cancelAsPerson($this->registered($event));
+        FakeNotifications::$sent = FakeNotifications::$hooks = [];
+        $this->actingAs($this->admin)->get($page)->assertOk()->assertSee('2 registrations will get the reminder by Email and WhatsApp.')->assertDontSee('Last sent');
+
+        $this->sendReminder($event)->assertOk()->assertJsonPath('message', 'The reminder is on its way to 2 registrations.');
+        $this->assertSame(['event.reminder', 'event.reminder'], $this->sent());
+        // The second click of a double click: the page still shows that none was sent.
+        $this->sendReminder($event)->assertStatus(422);
+        $this->assertCount(1, $this->hooks('event.reminder'));
+
+        // Noted, by the organiser; the automatic one doesn't follow.
+        $meta = EventMeta::query()->where('meta_key', Event::META_REMINDED_AT)->sole();
+        $this->assertSame([$event->id, $this->admin->id], [(int) $meta->ref_parent, (int) $meta->created_by]);
+        $entry = Activity::query()->where('action', 'event.reminder_sent')->sole();
+        $this->assertSame($this->club->id, (int) $entry->organisation_id);
+        $this->travel(60)->hours();
+        $this->artisan('event:send-reminders')->assertSuccessful();
+        $this->assertCount(1, $this->hooks('event.reminder'));
+
+        // Pressed again later, on purpose.
+        $this->actingAs($this->admin)->get($page)->assertOk()->assertSee('Last sent');
+        $this->sendReminder($event, $meta->meta_value)->assertOk();
+        $this->assertCount(2, $this->hooks('event.reminder'));
+
+        // Once it has started there is nothing to remind of.
+        $this->travel(13)->hours();
+        $this->actingAs($this->admin)->get($page)->assertOk()->assertDontSee('Send reminder');
+        $this->sendReminder($event, $event->getMeta(Event::META_REMINDED_AT))->assertStatus(422);
+        $this->assertCount(2, $this->hooks('event.reminder'));
+    }
+
+    public function test_the_reminder_button_sends_nothing_while_it_is_switched_off_or_for_others(): void
+    {
+        $event = $this->event();
+        $this->registered($event);
+        foreach ([[[], false], [['email' => 'Email'], true]] as [$on, $waits]) {
+            $this->channels($on, $waits);
+            $this->actingAs($this->admin)->get('/events/manage/'.$event->uid.'/attendees')->assertOk()->assertSee('is switched off');
+            $this->sendReminder($event)->assertStatus(422);
+        }
+
+        // Not by a member, nor by the admin of another organisation.
+        $this->channels(['email' => 'Email']);
+        $this->assertContains($this->sendReminder($event, null, $this->memberOf($this->club))->getStatusCode(), [403, 404]);
+        $this->assertContains($this->sendReminder($event, null, $this->memberOf($this->makeOrganisation('Beta Club'), 'admin'))->getStatusCode(), [403, 404]);
+        $this->assertSame([], $this->hooks('event.reminder'));
+        $this->assertSame(0, EventMeta::query()->where('meta_key', Event::META_REMINDED_AT)->count());
+    }
+
+    public function test_no_reminder_goes_by_itself_when_the_setting_is_0(): void
+    {
+        ConfProvider::from(Module::EVENT)->update(['reminder_hours' => 0]);
+        $event = $this->event(['starts_at' => now()->addHours(2)->format('Y-m-d\TH:i')]);
+        $this->registered($event);
+        $this->artisan('event:send-reminders')->assertSuccessful();
+        $this->assertSame([], $this->hooks('event.reminder'));
+        $this->assertNull($event->getMeta(Event::META_REMINDED_AT));
     }
 
     public function test_an_event_moved_after_its_reminder_gets_another_one(): void

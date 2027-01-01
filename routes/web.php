@@ -35,6 +35,8 @@ Route::middleware('web')->group(function () use ($ulid) {
     // An event's screen for the hall (Screens): no sign-in, its address is its key.
     Route::get('screen/{key}', [EventScreenController::class, 'show'])->where('key', '[A-Za-z0-9]{32}')->name('events.screen');
     Route::get('screen/{key}/data', [EventScreenController::class, 'data'])->where('key', '[A-Za-z0-9]{32}')->middleware('throttle:30,1,event-screen')->name('events.screen.data');
+    // A feedback form (the QR poster links here): its pages are on the public site; without one, the event's form on one page.
+    Route::get('feedback/{uid}', [EventFeedbackController::class, 'open'])->where('uid', $ulid)->middleware('public.pages:event')->name('events.feedback.form');
     // The agenda screen for the hall (Agenda): likewise. Every screen of a hall asks from the same internet address.
     Route::get('agenda/{key}', [AgendaScreenController::class, 'show'])->where('key', '[A-Za-z0-9]{32}')->name('events.agenda.screen');
     Route::get('agenda/{key}/data', [AgendaScreenController::class, 'data'])->where('key', '[A-Za-z0-9]{32}')->middleware('throttle:120,1,event-agenda-screen')->name('events.agenda.screen.data');
@@ -92,6 +94,8 @@ Route::middleware('web')->group(function () use ($ulid) {
             Route::get('/{uid}/attendees/data', [EventManageController::class, 'attendeesData'])->where('uid', $ulid)->name('attendees.data');
             Route::get('/{uid}/attendees/data/{registration}', [EventManageController::class, 'attendeeRecord'])->where(['uid' => $ulid, 'registration' => $ulid])->name('attendees.record');
             Route::get('/registrations/{uid}/summary', [EventManageController::class, 'registrationSummary'])->where('uid', $ulid)->name('registrations.summary');
+            // The reminder to everyone registered, with a button.
+            Route::post('/{uid}/reminder', [EventManageController::class, 'sendReminder'])->where('uid', $ulid)->middleware('throttle:10,1,event-reminder')->name('reminder');
             Route::get('/{uid}/attendees.csv', [EventManageController::class, 'export'])->where('uid', $ulid)->name('export');
             // Crew: who helps at the event (/list/{table event-crew}?event={uid}; forms event-crew-add, event-crew-edit).
             Route::get('/crew/data', [EventCrewController::class, 'data'])->name('crew.data');
@@ -150,13 +154,23 @@ Route::middleware('web')->group(function () use ($ulid) {
                 Route::get('/sessions/{uid}', 'showSession')->where('uid', $ulid)->name('sessions.show');
             });
 
-            // Feedback: the questions, the results (and CSV), the QR poster.
-            Route::get('/{uid}/feedback', [EventFeedbackManageController::class, 'results'])->where('uid', $ulid)->name('feedback.results');
-            Route::get('/{uid}/feedback.csv', [EventFeedbackManageController::class, 'export'])->where('uid', $ulid)->name('feedback.export');
-            Route::get('/{uid}/feedback/questions', [EventFeedbackManageController::class, 'questions'])->where('uid', $ulid)->name('feedback.questions');
-            Route::put('/{uid}/feedback/questions', [EventFeedbackManageController::class, 'saveQuestions'])->where('uid', $ulid)->name('feedback.questions.save');
-            Route::put('/{uid}/feedback/preset', [EventFeedbackManageController::class, 'preset'])->where('uid', $ulid)->name('feedback.preset');
-            Route::get('/{uid}/feedback/poster', [EventFeedbackManageController::class, 'poster'])->where('uid', $ulid)->name('feedback.poster');
+            // Feedback: an event's forms and the feedback given on one are lists (/list/{table event-feedback-forms}?event={uid},
+            // /list/{table event-feedback-responses}?form={uid}); for one form ({uid}) its questions, results, CSV and QR poster.
+            Route::controller(EventFeedbackManageController::class)->name('feedback.')->where(['uid' => $ulid])->group(function () {
+                Route::get('/feedback/forms/data', 'forms')->name('forms');
+                Route::get('/feedback/forms/data/{uid}', 'form')->name('form');
+                Route::get('/feedback/responses/data', 'responses')->name('responses');
+                Route::get('/feedback/responses/data/{uid}', 'response')->name('response');
+                Route::get('/feedback/{uid}/questions', 'questions')->name('questions');
+                Route::put('/feedback/{uid}/questions', 'saveQuestions')->name('questions.save');
+                Route::put('/feedback/{uid}/preset', 'preset')->name('preset');
+                Route::get('/feedback/{uid}/results', 'results')->name('results');
+                Route::get('/feedback/{uid}/results.csv', 'export')->name('export');
+                Route::get('/feedback/{uid}/poster', 'poster')->name('poster');
+                // {uid} = the event: its forms. Its questions, results and poster had these addresses while it had one form.
+                Route::get('/{uid}/feedback', 'index')->name('index');
+                Route::get('/{uid}/feedback/{page}', 'index')->whereIn('page', ['questions', 'poster'])->name('index.old');
+            });
         });
 
         // Members: their organisations' events. The list checks the public_pages setting itself:
@@ -177,7 +191,7 @@ Route::middleware('web')->group(function () use ($ulid) {
             Route::post('/sessions/{uid}/reserve', [EventAgendaSessionController::class, 'reserve'])->where('uid', $ulid)->middleware('throttle:30,1,event-agenda-session')->name('sessions.reserve');
             Route::delete('/sessions/{uid}/reserve', [EventAgendaSessionController::class, 'unreserve'])->where('uid', $ulid)->name('sessions.unreserve');
             Route::put('/{uid}/days', [EventAgendaSessionController::class, 'days'])->where('uid', $ulid)->name('days');
-            // Feedback (the QR poster links here).
+            // Feedback on one page: the event's first open form (older QR posters link here).
             Route::get('/{uid}/feedback', [EventFeedbackController::class, 'show'])->where('uid', $ulid)->name('feedback.show');
             Route::post('/{uid}/feedback', [EventFeedbackController::class, 'store'])->where('uid', $ulid)->name('feedback.store');
         });

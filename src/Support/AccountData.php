@@ -9,6 +9,7 @@ use Iquesters\Event\Models\EventBookingVisit;
 use Iquesters\Event\Models\EventCrewDuty;
 use Iquesters\Event\Models\EventCrewMember;
 use Iquesters\Event\Models\EventFeedbackResponse;
+use Iquesters\Event\Models\EventFeedbackResponseMeta;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Models\EventRegistrationEdit;
 use Iquesters\Foundation\Activity\ActivityLog;
@@ -120,7 +121,10 @@ final class AccountData
             }
         }
 
-        EventFeedbackResponse::query()->where('user_id', $userId)->update(['anonymous' => true]);
+        // Their feedback stays without what identifies them, also what was typed without signing in.
+        $feedback = EventFeedbackResponse::query()->where(fn ($q) => $q->where('user_id', $userId)->orWhere('matched_user_id', $userId));
+        EventFeedbackResponseMeta::query()->whereIn('ref_parent', (clone $feedback)->select('id'))->delete();
+        $feedback->update(['anonymous' => true, 'email' => null, 'phone' => null, 'matched_user_id' => null]);
         // With their duties; who checked someone in or gave food stays as a number.
         EventCrewMember::query()->where('user_id', $userId)->delete();
     }
@@ -161,8 +165,8 @@ final class AccountData
         EventRegistrationEdit::query()->where('user_id', $from)->update(['user_id' => $to]);
         EventBookingVisit::query()->where('user_id', $from)->update(['user_id' => $to]);
 
-        $keptFeedback = EventFeedbackResponse::query()->where('user_id', $to)->pluck('event_id')->all();
-        EventFeedbackResponse::query()->where('user_id', $from)->whereNotIn('event_id', $keptFeedback)->update(['user_id' => $to]);
+        EventFeedbackResponse::query()->where('user_id', $from)->update(['user_id' => $to]);
+        EventFeedbackResponse::query()->where('matched_user_id', $from)->update(['matched_user_id' => $to]);
 
         self::moveCrew($from, $to);
 

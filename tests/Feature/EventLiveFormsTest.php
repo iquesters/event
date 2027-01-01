@@ -4,6 +4,7 @@ namespace Iquesters\Event\Tests\Feature;
 
 use Illuminate\Support\Facades\DB;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventFeedbackForm;
 use Iquesters\Event\Models\EventFeedbackQuestion;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Support\EventForms;
@@ -74,7 +75,7 @@ class EventLiveFormsTest extends TestCase
 
         // The shared forms whose slugs start the same are still the saved ones.
         $this->assertSame('/events/{uid}/register', $this->asked(EventForms::CANCEL_REGISTRATION)['endpoint']);
-        $this->assertSame('/events/manage/{uid}/feedback/questions', $this->asked(EventForms::QUESTIONS)['endpoint']);
+        $this->assertSame('/events/manage/feedback/{uid}/questions', $this->asked(EventForms::QUESTIONS)['endpoint']);
         // Free now: nothing to register for, but earlier people still correct their details.
         $event->forceFill(['is_paid' => false])->save();
         $this->assertNull($this->openedForm(EventForms::paidRegistrationSlug($event)));
@@ -107,7 +108,8 @@ class EventLiveFormsTest extends TestCase
         }
         $this->assertSame($before->pluck('id')->all(), $fields->pluck('id')->all());
 
-        $question = EventFeedbackQuestion::create(['event_id' => $event->id, 'title' => 'How was it?', 'type' => EventFeedbackQuestion::TYPE_TEXT, 'sort' => 10]);
+        $form = $event->feedbackForms()->create(['title' => 'Feedback', 'status' => EventFeedbackForm::OPEN]);
+        $question = $form->questions()->create(['event_id' => $event->id, 'title' => 'How was it?', 'type' => EventFeedbackQuestion::TYPE_TEXT, 'sort' => 10]);
         $this->assertSame('How was it?', $this->asked(EventForms::feedbackSlug($event))['fields'][0]['label']);
         $question->update(['title' => 'What did you like?']);
         $this->assertSame('What did you like?', $this->asked(EventForms::feedbackSlug($event))['fields'][0]['label']);
@@ -130,7 +132,8 @@ class EventLiveFormsTest extends TestCase
     {
         EventForms::syncAll();
         $event = $this->paidEvent();
-        EventFeedbackQuestion::create(['event_id' => $event->id, 'title' => 'How was it?', 'type' => EventFeedbackQuestion::TYPE_TEXT, 'sort' => 10]);
+        $event->feedbackForms()->create(['title' => 'Feedback', 'status' => EventFeedbackForm::OPEN])
+            ->questions()->create(['event_id' => $event->id, 'title' => 'How was it?', 'type' => EventFeedbackQuestion::TYPE_TEXT, 'sort' => 10]);
         $shared = DB::table('form_schemas')->orderBy('slug')->pluck('slug')->all();
         $migration = require self::MIGRATION;
 

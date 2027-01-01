@@ -235,7 +235,7 @@ class EventScreens
             'slides' => $settings['slides'],
             'wall' => $settings['wall'] ? $this->wallPosts($event) : [],
             'rating' => $summary,
-            'feedback_url' => $settings['qr'] && $event->feedback_enabled ? PublicSite::route('events.feedback.show', $event->uid) : null,
+            'feedback_url' => $settings['qr'] && $event->feedback_enabled && ($form = app(EventFeedback::class)->firstOpen($event)) ? PublicSite::route('events.feedback.form', $form->uid) : null,
         ];
     }
 
@@ -255,7 +255,7 @@ class EventScreens
             ->where('event_id', $event->id)
             ->where('wall', true)
             ->whereNotNull('wall_status')
-            ->with(['user:id,name', 'answers']);
+            ->with(['user', 'matchedUser', 'metas', 'answers']);
     }
 
     /** One comment: its words (the text answers), who (unless anonymous) and their rating. */
@@ -267,7 +267,7 @@ class EventScreens
         return [
             'uid' => $response->uid,
             'text' => $answers->pluck('text')->filter()->map(fn ($t) => trim($t))->implode("\n"),
-            'who' => $response->anonymous ? 'Anonymous' : (string) ($response->user?->name ?? 'Someone'),
+            'who' => $response->anonymous ? FeedbackPerson::ANONYMOUS : (FeedbackPerson::known($response) ?? 'Someone'),
             'rating' => $ratings->isEmpty() ? null : round($ratings->avg(), 1),
         ];
     }

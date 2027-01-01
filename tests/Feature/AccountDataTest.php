@@ -86,6 +86,9 @@ class AccountDataTest extends TestCase
         $pastEvent = $this->makeEvent($organisation, ['title' => 'Last Year', 'starts_at' => now()->subYear(), 'ends_at' => now()->subYear()->addHours(3)]);
         $past = $this->registration($pastEvent, $user->id);
         EventFeedbackResponse::create(['event_id' => $pastEvent->id, 'user_id' => $user->id, 'anonymous' => false]);
+        // Also what they typed without signing in.
+        $typed = EventFeedbackResponse::create(['event_id' => $pastEvent->id, 'matched_user_id' => $user->id, 'email' => $user->email, 'phone' => '+91 98000 00001']);
+        $typed->setMeta(EventFeedbackResponse::IP_ADDRESS, '203.0.113.7');
         $other = $this->registration($pastEvent, $this->makeUser()->id, ['name' => 'Mira Sen']);
 
         AccountLifecycle::erase($user->id);
@@ -102,6 +105,8 @@ class AccountDataTest extends TestCase
         $this->assertSame([[], []], array_column($past->peopleList(), 'member_details'));
         $this->assertSame(['veg', 'non_veg'], array_column($past->peopleList(), 'meal'), 'counts stay');
         $this->assertTrue(EventFeedbackResponse::query()->where('user_id', $user->id)->value('anonymous'));
+        $typed = $typed->fresh();
+        $this->assertSame([true, null, null, null, 0], [$typed->anonymous, $typed->email, $typed->phone, $typed->matched_user_id, $typed->metas()->count()]);
         $this->assertSame('Mira Sen', $other->fresh()->name);
     }
 

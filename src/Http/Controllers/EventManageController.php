@@ -40,6 +40,7 @@ use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventProducts;
 use Iquesters\Event\Support\OrganisationInUse;
 use Iquesters\Event\Support\EventRegistrationEditor;
+use Iquesters\Event\Support\EventReminder;
 use Iquesters\Event\Support\EventTables;
 use Iquesters\Event\Support\EventWords;
 use Iquesters\Event\Support\FeedbackPresets;
@@ -286,7 +287,32 @@ class EventManageController extends Controller
             'totals' => $totals,
             'addFormId' => $event->is_paid ? EventForms::addAttendeeSlug($event) : null,
             'payRoute' => Route::has('payment.pay'),
+            // The button for the reminder to everyone registered.
+            'reminder' => EventReminder::possible($event) ? [
+                'count' => EventReminder::count($event),
+                'channels' => EventReminder::channels($event),
+                'last' => EventReminder::last($event),
+            ] : null,
         ]);
+    }
+
+    /** The button "Send reminder" of the Attendees page (form schema event-send-reminder). */
+    public function sendReminder(Request $request, string $uid): JsonResponse
+    {
+        $event = $this->find($request, $uid);
+        $data = $request->validate(['last' => 'nullable|string|max:30']);
+        if (! EventReminder::possible($event) || ! EventReminder::channels($event)) {
+            return response()->json(['success' => false, 'message' => 'The reminder was not sent: it is switched off, or nobody can get it now.'], 422);
+        }
+        $count = EventReminder::count($event);
+        if (! EventReminder::send($event, $data['last'] ?? null, (int) $request->user()->id)) {
+            return response()->json(['success' => false, 'message' => 'The reminder was already sent a moment ago. It was not sent again.'], 422);
+        }
+        static::logInfo('Reminder sent', ['event' => $event->uid, 'registrations' => $count, 'by' => $request->user()->id]);
+        $message = 'The reminder is on its way to '.$count.' '.Str::plural('registration', $count).'.';
+        session()->flash('success', $message);
+
+        return response()->json(['success' => true, 'message' => $message, 'redirect_url' => route('events.manage.attendees', $event->uid)]);
     }
 
     /** The add-attendee form (event-add-attendee-{uid}) posts here: crew, invited guests, people paying at the desk. */
@@ -635,7 +661,7 @@ class EventManageController extends Controller
         }
 
         if ($event->feedback_enabled) {
-            FeedbackPresets::apply($event); // only when it has no questions yet
+            FeedbackPresets::apply($event); // only when it has no feedback form yet
         }
     }
 

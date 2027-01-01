@@ -20,6 +20,9 @@
 | registration form (a form schema) filled in from their account, the total so far for a paid
 | event, and registering (a paid one makes the order to pay). Sign-in needed.
 |
+| Feedback (Http\Controllers\Api\PublicFeedbackApiController): a form for anyone, saved page by
+| page. No sign-in needed; the calls for a response need its token.
+|
 | Venue and seating: public/events/{uid}/seats is the seat map; me/events/{uid}/seats/hold
 | keeps chosen seats for a few minutes; the register and quote calls take seats: [keys].
 */
@@ -28,6 +31,7 @@ use Illuminate\Support\Facades\Route;
 use Iquesters\Event\Http\Controllers\Api\MyRegistrationsApiController;
 use Iquesters\Event\Http\Controllers\Api\MyScheduleApiController;
 use Iquesters\Event\Http\Controllers\Api\PublicEventApiController;
+use Iquesters\Event\Http\Controllers\Api\PublicFeedbackApiController;
 use Iquesters\Event\Http\Controllers\Api\MyRegistrationActionsApiController;
 use Iquesters\Event\Http\Controllers\Api\RegisterApiController;
 use Iquesters\Foundation\Support\Uid;
@@ -43,6 +47,18 @@ Route::prefix('public')->name('public.')
     });
 // Events booked on another website: our website tells us someone opened the page (all its visitors come from one address).
 Route::post('public/events/{uid}/booking-views', [PublicEventApiController::class, 'bookingView'])->where('uid', Uid::PATTERN)->middleware('throttle:event-booking-views')->name('public.events.booking-views');
+
+// Feedback for anyone who scans the code: a whole hall may come from one address, so its limits are settings of their own.
+Route::prefix('public/feedback')->name('public.feedback.')->controller(PublicFeedbackApiController::class)->where(['uid' => Uid::PATTERN, 'question' => '[0-9]+'])->group(function () {
+    Route::post('{uid}/responses', 'start')->middleware('throttle:event-feedback-starts')->name('start');
+    Route::middleware('throttle:event-feedback-steps')->group(function () {
+        Route::get('{uid}', 'show')->name('show');
+        Route::get('responses/{uid}', 'resume')->name('resume');
+        Route::patch('responses/{uid}', 'details')->name('details');
+        Route::put('responses/{uid}/answers/{question}', 'answer')->name('answer');
+        Route::post('responses/{uid}/submit', 'submit')->name('submit');
+    });
+});
 
 Route::middleware('auth:sanctum')->prefix('me')->name('me.')->group(function () {
     Route::get('registrations', [MyRegistrationsApiController::class, 'index'])->name('registrations.index');

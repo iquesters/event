@@ -5,6 +5,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added (1 Jan): feedback from anyone, page by page
+- **An event can have several feedback forms** (e.g. *Food* and *Whole event*), each open or closed, with its own questions, results, CSV and QR poster: *Feedback > Feedback forms*, the standard list page. What an event had so far becomes its first form.
+- **Nobody needs to sign in.** A form asks the email (with a checkbox to save the details), the mobile, the name, then one question at a time, and saves every page at once, so unfinished feedback is kept too. Someone signed in isn't asked what their account has; the name is asked only when neither the email nor the mobile has an account. The same person can send several.
+- **Each form has its own address, `/feedback/{uid}`**, on the public site (needs shoz-site 0.9 there). Older posters keep working. The form on one page (this module's event page, the app up to 0.9) shows the event's first open form.
+- **Responses**: a list of everyone who answered, registered or guest, finished or not. An organiser can remove a made-up one. *Results* can show only the people registered. A super admin also sees the IP address and the browser.
+- **Protection**: limits for each address (settings `feedback_starts_per_minute`, `feedback_steps_per_minute`, `feedback_lookups_per_hour`), a response is changed only with its own token and not once it is sent, a field only programs fill in, and the name of an account is said only when its email and its mobile are both typed. A comment of someone not signed in always waits for approval before the screen shows it. In the CSV nothing people typed runs as a formula.
+- **The IP address and browser are deleted after `feedback_visitor_days`** (90; `0`: never), every day by `event:prune-feedback-visitors`.
+- New tables `event_feedback_forms`, `event_feedback_form_metas` and `event_feedback_response_metas`; `event_feedback_responses` has `email`, `phone`, `matched_user_id`, `completed_at` and a `user_id` that may be empty. Run the module's seeder after the migration.
+- **Deleting an account** also empties the feedback it gave without signing in. Merging two accounts keeps all feedback of both.
+
+### Added (1 Jan): the reminder with a button
+- **Send reminder on the Attendees page**: an organiser sends the message *Reminder before the event* to everyone registered when they press it, until the event starts. A window asks first: how many registrations get it, by email or WhatsApp, and when the last one went. Where the message is switched off it says so and sends nothing. A double click sends once.
+- **The setting `reminder_hours` can be 0**: then no reminder goes by itself, only with the button. After the button the automatic one doesn't follow.
+
 ### Changed (31 Dec): one size for the cover
 - **The size for a cover is 1920 × 1080 (16:9), and cards show its middle, 1440 × 1080 (4:3).** The form says the suggested size right under the field. Choosing a cover opens a box of that shape: move and zoom the picture, a blue frame marks the middle, and small pictures show how it will look on the event page, the cards, a phone and your lists.
 - **Every place shows a cover in one of these two shapes, always filled**: the event page 4:3, an event's overview 16:9, the organisation's event list 4:3 (they were a square and 3:1). In the banner of the events home page the words are beside the picture, below it on a narrow screen, no longer behind them. A picture of another shape is cut to fill its place.

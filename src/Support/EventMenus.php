@@ -42,9 +42,7 @@ final class EventMenus
                 $published ? self::item('Agenda screen', AgendaLinkRules::url($event), 'tv') : null,
             ] : [],
             'Feedback' => [
-                $feedback ? self::item('Questions', $page('feedback.questions'), 'list-check') : null,
-                $feedback ? self::item('Results', $page('feedback.results'), 'star') : null,
-                $feedback ? self::item('QR poster', $page('feedback.poster'), 'qrcode') : null,
+                $feedback && ($forms = EventTables::feedbackFormsUrl($event)) ? self::item('Feedback forms', $forms, 'comment-dots') : null,
                 EventFeatures::on($event, EventFeatures::SCREENS) ? self::item('Screen and feedback wall', $page('screen'), 'display') : null,
             ],
             'View' => [

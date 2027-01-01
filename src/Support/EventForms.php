@@ -2,12 +2,14 @@
 
 namespace Iquesters\Event\Support;
 
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Iquesters\Commerce\Support\EarlyBird;
 use Iquesters\Event\Contracts\MembershipDetails;
 use Iquesters\Event\Enums\Module;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventFeedbackForm;
 use Iquesters\Event\Models\EventFeedbackQuestion;
 use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Models\EventVenue;
@@ -17,6 +19,7 @@ use Iquesters\Event\Services\EventSchedule;
 use Iquesters\Event\Services\EventSeating;
 use Iquesters\Foundation\Support\Author;
 use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\Foundation\Support\MasterList;
 use Iquesters\Foundation\Support\PersonGender;
 use Iquesters\Foundation\Support\PersonName;
 use Iquesters\Foundation\Support\PersonPhone;
@@ -41,12 +44,23 @@ class EventForms
 
     public const QUESTIONS = 'event-feedback-questions';
 
+    /** Admins: a new feedback form of an event ({uid} = the event), and one that is there. */
+    public const FEEDBACK_FORM_ADD = 'event-feedback-form-add';
+
+    public const FEEDBACK_FORM = 'event-feedback-form-edit';
+
+    /** Admins: one feedback someone gave. */
+    public const FEEDBACK_RESPONSE = 'event-feedback-response';
+
     public const QUESTIONS_PRESET = 'event-feedback-preset';
 
     public const ADMIN_CANCEL_REGISTRATION = 'event-registration-admin-cancel';
 
     /** Admins: let a registrant who went on to pay (no payment details sent) change who comes again. */
     public const UNLOCK_REGISTRATION = 'event-registration-admin-unlock';
+
+    /** Admins: send the reminder to everyone registered ({uid} = the event; Support\EventReminder). */
+    public const SEND_REMINDER = 'event-send-reminder';
 
     /** Admins: a new code (free pass, money off) of a paid event ({uid} = the event). */
     public const CODE_ADD = 'event-code-add';
@@ -100,6 +114,9 @@ class EventForms
         self::upsert(self::DETAILS, 'Event', self::details());
         self::upsert(self::REGISTRATION, 'Event registration', self::registration());
         self::upsert(self::CANCEL_REGISTRATION, 'Cancel event registration', self::cancelRegistration());
+        self::upsert(self::FEEDBACK_FORM_ADD, 'Add a feedback form', self::feedbackForm(true));
+        self::upsert(self::FEEDBACK_FORM, 'Feedback form', self::feedbackForm(false));
+        self::upsert(self::FEEDBACK_RESPONSE, 'Feedback given', self::feedbackResponse());
         self::upsert(self::QUESTIONS, 'Event feedback questions', self::questions());
         self::upsert(self::QUESTIONS_PRESET, 'Event feedback preset', self::questionsPreset());
         self::upsert(self::CODE_ADD, 'Add a code', self::code(true));
@@ -131,6 +148,17 @@ class EventForms
             'modes' => ['edit' => ['allowCancel' => false, 'allowDelete' => false]],
             'disableSnackbar' => true,
             'fields' => [],
+        ]);
+        self::upsert(self::SEND_REMINDER, 'Send the reminder of an event (admin)', [
+            'endpoint' => '/events/manage/{uid}/reminder',
+            'method' => 'POST',
+            'submitButtonLabel' => 'Send',
+            'submittingLabel' => 'Sending',
+            'allowCancel' => false,
+            'modes' => ['edit' => ['allowCancel' => false, 'allowDelete' => false]],
+            'disableSnackbar' => true,
+            // When the last one went, as this page shows it: a double click sends once.
+            'fields' => [['id' => 'last', 'type' => 'hidden']],
         ]);
     }
 
@@ -775,6 +803,34 @@ class EventForms
         ];
     }
 
+    /** A feedback form: its name, and open or closed. Saved through the business entity event-feedback-form (FeedbackFormRules). */
+    public static function feedbackForm(bool $new): array
+    {
+        $name = ['id' => 'title', 'label' => 'Name', 'type' => 'text', 'required' => true, 'maxLength' => 255, 'placeholder' => 'e.g. Food'];
+
+        return [
+            'submitButtonLabel' => $new ? 'Add' : 'Save',
+            ...($new ? [] : ['entity' => 'business-entity/'.FeedbackFormRules::FORM]),
+            'modes' => $new
+                ? ['create' => ['endpoint' => '/api/foundation/v1/business-entity/store/'.FeedbackFormRules::FORM.'?event={uid}', 'method' => 'POST']]
+                : ['edit' => ['method' => 'PUT'], 'view' => ['component' => EventTables::FEEDBACK_FORM_DETAILS, 'allowDelete' => false]],
+            'fields' => $new ? [$name] : [
+                $name,
+                ['id' => 'status', 'label' => 'Status', 'type' => 'select', 'required' => true] + MasterList::from(EventFeedbackForm::STATUS_LIST),
+            ],
+        ];
+    }
+
+    /** Someone's feedback, to read or to remove (FeedbackResponseRules). */
+    public static function feedbackResponse(): array
+    {
+        return [
+            'entity' => 'event_feedback_responses',
+            'modes' => ['view' => ['component' => EventTables::FEEDBACK_RESPONSE_DETAILS, 'allowEdit' => false, 'allowDelete' => true]],
+            'fields' => [],
+        ];
+    }
+
     public static function questions(): array
     {
         $types = [
@@ -784,7 +840,7 @@ class EventForms
         ];
 
         return [
-            'endpoint' => '/events/manage/{uid}/feedback/questions',
+            'endpoint' => '/events/manage/feedback/{uid}/questions',
             'method' => 'PUT',
             'submitButtonLabel' => 'Save questions',
             'allowCancel' => false,
@@ -809,7 +865,7 @@ class EventForms
     public static function questionsPreset(): array
     {
         return [
-            'endpoint' => '/events/manage/{uid}/feedback/preset',
+            'endpoint' => '/events/manage/feedback/{uid}/preset',
             'method' => 'PUT',
             'submitButtonLabel' => "Use the event type's question set",
             'allowCancel' => false,
@@ -818,28 +874,11 @@ class EventForms
         ];
     }
 
-    /** The feedback form (form schema) from the event's questions: q{question id} each, then "anonymous" if allowed. */
+    /** The feedback form on one page (form schema), from the event's first open form: q{question id} each, then the choices. */
     public static function feedback(Event $event): array
     {
-        $fields = [];
-        foreach ($event->feedbackQuestions()->get() as $question) {
-            $field = ['id' => 'q'.$question->id, 'label' => $question->title, 'required' => $question->required];
-            $fields[] = $field + match ($question->type) {
-                EventFeedbackQuestion::TYPE_RATING => ['type' => 'radio', 'options' => array_map(
-                    fn ($n) => ['value' => (string) $n, 'label' => str_repeat('★', $n).str_repeat('☆', 5 - $n)],
-                    range(5, 1)
-                )],
-                EventFeedbackQuestion::TYPE_YES_NO => ['type' => 'radio', 'options' => [['value' => '1', 'label' => 'Yes'], ['value' => '0', 'label' => 'No']]],
-                default => ['type' => 'textarea', 'rows' => 3, 'maxLength' => 2000],
-            };
-        }
-        if ($event->feedback_anonymous) {
-            $fields[] = ['id' => 'anonymous', 'label' => "Don't show my name with my answers", 'type' => 'checkbox'];
-        }
-        // Screens: the live feedback wall shows comments only with the person's yes.
-        if (app(EventScreens::class)->asksForWall($event) && collect($fields)->contains('type', 'textarea')) {
-            $fields[] = ['id' => 'wall', 'label' => 'Show my comment on the screen at the event', 'type' => 'checkbox', 'helperText' => 'With your name, unless you chose not to show it.'];
-        }
+        $questions = app(EventFeedback::class)->firstOpen($event)?->questions()->get() ?? collect();
+        $fields = [...$questions->map(self::feedbackQuestion(...))->all(), ...self::feedbackChoices($event, $questions)];
 
         return [
             'endpoint' => '/events/{uid}/feedback',
@@ -851,6 +890,34 @@ class EventForms
             'disableSnackbar' => true,
             'fields' => $fields,
         ];
+    }
+
+    /** A feedback question as a field: q{its id}. */
+    public static function feedbackQuestion(EventFeedbackQuestion $question): array
+    {
+        return ['id' => 'q'.$question->id, 'label' => $question->title, 'required' => $question->required] + match ($question->type) {
+            EventFeedbackQuestion::TYPE_RATING => ['type' => 'radio', 'options' => array_map(
+                fn ($n) => ['value' => (string) $n, 'label' => str_repeat('★', $n).str_repeat('☆', 5 - $n)],
+                range(5, 1)
+            )],
+            EventFeedbackQuestion::TYPE_YES_NO => ['type' => 'radio', 'options' => [['value' => '1', 'label' => 'Yes'], ['value' => '0', 'label' => 'No']]],
+            default => ['type' => 'textarea', 'rows' => 3, 'maxLength' => 2000],
+        };
+    }
+
+    /** What is asked after the questions: "anonymous" if the event allows it, and whether a comment may go on its screen. */
+    public static function feedbackChoices(Event $event, Collection $questions): array
+    {
+        $fields = [];
+        if ($event->feedback_anonymous) {
+            $fields[] = ['id' => 'anonymous', 'label' => "Don't show my name with my answers", 'type' => 'checkbox'];
+        }
+        // Screens: the live feedback wall shows comments only with the person's yes.
+        if (app(EventScreens::class)->asksForWall($event) && $questions->contains('type', EventFeedbackQuestion::TYPE_TEXT)) {
+            $fields[] = ['id' => 'wall', 'label' => 'Show my comment on the screen at the event', 'type' => 'checkbox', 'helperText' => 'With your name, unless you chose not to show it.'];
+        }
+
+        return $fields;
     }
 
     /** The same data with every object's keys in order, to compare JSON whatever its key order. */

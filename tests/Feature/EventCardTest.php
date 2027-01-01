@@ -54,7 +54,7 @@ class EventCardTest extends TestCase
         $this->assertSame(['Attendees', 'Crew', 'Agenda', 'Feedback', 'View'], array_keys($menus));
         $this->assertContains('Free passes and codes', $menus['Attendees']);
         $this->assertSame(['Days and sessions', 'Run the agenda', 'Agenda screen'], $menus['Agenda']);
-        $this->assertSame(['Questions', 'Results', 'QR poster', 'Screen and feedback wall'], $menus['Feedback']);
+        $this->assertSame(['Feedback forms', 'Screen and feedback wall'], $menus['Feedback']);
 
         $event->update(['status' => Event::STATUS_DRAFT]);
         $menus = $labels();

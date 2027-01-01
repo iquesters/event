@@ -26,6 +26,8 @@ Editing an event uses the same steps; every step is open, so click the one you w
 
 **Attendees** lists who registered, with their guests and notes. **Download CSV** gives the same list for Excel.
 
+**Send reminder** (on the Attendees page, until the event starts) sends the message *Reminder before the event* to everyone who registered, by the ways that are switched on in the organisation's notification settings. A window asks first: it says how many get it, and when it was last sent.
+
 **Check-in** (on the Attendees page) is for the entrance. Open it on a phone, press **Scan Pass** and hold each pass's QR code in view; or type the 6-character code printed under the QR (small letters and spaces are fine) and press **Find**. You see everyone on it by name. Ask who came, and pull the **Check In** slide of each one to its end; a tap does nothing. The others can come later: scan the pass again, they are on top, and below them you see who is in and since when. Only you, as the event's admin, have **Undo**; crew don't. A pass that isn't paid yet, or is for another event, is turned away with the reason. The top shows how many people are in so far.
 
 **Crew** (the event's *Crew* menu) is for people who help at this event. Press **Add crew**, type their email or their WhatsApp number with its country code (e.g. +91 98765 43210) and their name, and tick what they do: *See attendees*, *Check-in*, *Food*, *Run the agenda*, *Screen*. They get an invitation with a link; they sign in with that email or number and see a card for each of their duties. Someone who has no account gets one by signing in. For a number the invitation goes by WhatsApp, only if your organisation has it on: otherwise press **Copy crew link** in the event's links and send it yourself. Open someone in the list to change their duties or remove them (**Delete**; their account stays). After signing in they are on their crew page at once. The menu shows their own events, payments and membership, if they have any. Crew see nothing else of your organisation, and no email, mobile or amount of an attendee. Their access ends 24 hours after the event.
@@ -46,12 +48,14 @@ A public event has its own page at `/e/the-event-name`, which anyone can open, e
 
 ## Feedback and ratings
 
-**For admins:** on the event, switch on **Ask attendees for feedback** (and, if you like, **Attendees may stay anonymous**). The questions start from the event type's set.
+**For admins:** on the event, switch on **Ask attendees for feedback** (and, if you like, **Attendees may stay anonymous**). This makes a first feedback form with the questions of the event's type. The event's *Feedback* menu > **Feedback forms** lists them:
+- **New feedback form:** an event can have several, e.g. *Food* and *Whole event*. Open one to see its numbers and its links; the pencil changes its name, or closes it.
 - **Questions:** change, reorder or remove them; choose rating (1–5 stars), yes / no or text, and whether an answer is required. **Use the … set** puts the type's questions back.
-- **QR poster:** print it (or save it as PDF) and put it up at the venue; scanning it opens the feedback form.
-- **Results:** the overall rating, each question's average and spread, yes / no counts and comments; **CSV** has every response.
+- **QR poster:** print it (or save it as PDF) and put it up at the venue; scanning it opens that form. **Copy link** gives its address.
+- **Responses:** who answered, registered or guest, finished or not. Someone who hid their name is *Anonymous*. The bin removes a feedback, e.g. a made-up one.
+- **Results:** the overall rating, each question's average and spread, yes / no counts and comments, of everyone or **Registered only**; **CSV** has every response.
 
-**For attendees:** once the event has started, open the event and press **Give feedback** (or scan the poster). You can answer once.
+**For visitors:** once the event has started, scan the poster, or open the event and press **Give feedback**. No sign-in is needed: type your email, tick *Save my details with my feedback*, then your mobile, and answer one question at a time. **Skip** passes over a question that isn't required. Every page is saved when you go on.
 
 
 ## Free or paid events
@@ -150,6 +154,6 @@ Tick **Screens** under *Features*. The event's *Feedback* menu gets **Screen and
 
 Every event has a public page at **/e/** + its uid (the event's *View* menu; old links by name still work). When the event is *Everyone (public page)*, anyone can open it.
 
-- **Page look** (event form): a **Cover image** (square works best) and a **Colour** (any colour, from the colour picker). Without a cover, one is drawn in the colour with the title and the date.
+- **Page look** (event form): a **Cover image** (1920 × 1080 px; cards show its middle, 1440 × 1080) and a **Colour** (any colour, from the colour picker). Without a cover, one is drawn in the colour with the title and the date.
 - **Google Maps link** (in person, optional): paste the place's link from Google Maps (Share → Copy link). The page then shows the **map** and **Open in Maps**; without it, neither shows.
 - **Tickets**: each with its price and what's included; a ticket with *How many can be sold* shows how many are **left** (*Sold out* at 0).
