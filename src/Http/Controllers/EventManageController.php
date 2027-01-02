@@ -40,10 +40,12 @@ use Iquesters\Event\Support\EventPaidRegistrar;
 use Iquesters\Event\Support\EventProducts;
 use Iquesters\Event\Support\OrganisationInUse;
 use Iquesters\Event\Support\EventRegistrationEditor;
+use Iquesters\Event\Support\EventMessage;
 use Iquesters\Event\Support\EventReminder;
 use Iquesters\Event\Support\EventTables;
 use Iquesters\Event\Support\EventWords;
 use Iquesters\Event\Support\FeedbackPresets;
+use Iquesters\Event\Support\MessageChannels;
 use Iquesters\Foundation\Activity\ActivityLog;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\Support\Hook;
@@ -293,6 +295,12 @@ class EventManageController extends Controller
                 'channels' => EventReminder::channels($event),
                 'waits_for_queue' => EventReminder::waitsForQueue(),
                 'last' => EventReminder::last($event),
+            ] : null,
+            // The button for a message the organiser writes.
+            'message' => EventMessage::possible($event) ? [
+                'open' => EventMessage::open($event),
+                'waits_for_queue' => MessageChannels::waitForQueue(EventMessage::MESSAGE),
+                'last' => EventMessage::last($event),
             ] : null,
         ]);
     }

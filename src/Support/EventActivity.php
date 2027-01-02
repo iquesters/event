@@ -25,6 +25,7 @@ final class EventActivity
         'event_cancelled' => 'Cancelled an event',
         'event_deleted' => 'Deleted an event',
         'reminder_sent' => 'Sent the reminder of an event to everyone registered',
+        'message_sent' => 'Sent a message to the people registered for an event',
         'registered' => 'Registered for an event',
         'registration_changed' => 'Changed a registration',
         'registration_cancelled' => 'Cancelled a registration',

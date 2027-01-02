@@ -107,6 +107,7 @@ class EventSeeder extends BaseSeeder
     protected array $entities = [
         'events' => ['table_name' => 'events', 'fields' => [], 'parent' => ['organisations', 'organisation_id'], 'api_writes' => false, 'meta_fields' => [
             'reminded_at' => ['meta_key' => 'reminded_at', 'type' => 'datetime', 'label' => 'Reminder sent', 'required' => false, 'nullable' => true],
+            'messaged_at' => ['meta_key' => 'messaged_at', 'type' => 'datetime', 'label' => 'Last message of an organiser', 'required' => false, 'nullable' => true],
         ]],
         'event_registrations' => ['table_name' => 'event_registrations', 'fields' => [], 'person' => 'user_id', 'personal' => ['name', 'email', 'phone', 'gender', 'note', 'cancel_reason'], 'parent' => ['events', 'event_id'], 'api_writes' => false],
         'event_registration_people' => ['table_name' => 'event_registration_people', 'fields' => [], 'personal' => ['name', 'email', 'phone', 'gender', 'age_group', 'relation'], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false],

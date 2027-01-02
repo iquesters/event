@@ -16,13 +16,6 @@ final class EventReminder
 {
     public const MESSAGE = 'event.reminder';
 
-    /** Of iquesters/notifications, by name: this module works without it. */
-    private const CHANNELS = 'Iquesters\Notifications\Support\Channels';
-
-    private const RULES = 'Iquesters\Notifications\Support\SendingRules';
-
-    private const TYPES = 'Iquesters\Notifications\Support\NotificationTypes';
-
     /** Whether there is somebody to remind: published, not started yet, and people registered here. */
     public static function possible(Event $event): bool
     {
@@ -35,33 +28,18 @@ final class EventReminder
         return $event->registrations()->whereIn('status', EventRegistration::ACTIVE_STATUSES)->count();
     }
 
-    /** Messages to everyone go out only with the platform's queue (notifications, setting use_queue): without it no organisation can switch this one on. */
+    /** See MessageChannels::waitForQueue(). */
     public static function waitsForQueue(): bool
     {
-        return ($type = self::type()) !== null && (self::RULES)::waitsForQueue($type);
+        return MessageChannels::waitForQueue(self::MESSAGE);
     }
 
     /** @return string[] how it goes out now, e.g. ["Email", "WhatsApp"]; empty: it is switched off, or waitsForQueue() */
     public static function channels(Event $event): array
     {
-        $type = self::type();
-        if ($type === null || self::waitsForQueue()) {
-            return [];
-        }
-        $labels = [];
-        foreach ((self::CHANNELS)::all() as $key => $channel) {
-            if ((self::CHANNELS)::carries($channel, $type) && (self::RULES)::off(self::MESSAGE, $key, (int) $event->organisation_id) === null) {
-                $labels[] = $channel->label();
-            }
-        }
+        $on = array_filter(MessageChannels::of(self::MESSAGE, (int) $event->organisation_id), fn (array $channel) => $channel['off'] === null);
 
-        return $labels;
-    }
-
-    /** The message, as iquesters/notifications knows it; null without that module. */
-    private static function type(): ?array
-    {
-        return class_exists(self::CHANNELS) && class_exists(self::RULES) && class_exists(self::TYPES) ? app(self::TYPES)->get(self::MESSAGE) : null;
+        return array_column($on, 'label');
     }
 
     /**

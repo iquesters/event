@@ -33,7 +33,7 @@ ConfProvider::from(Module::EVENT)->types();
 
 ## Messages
 
-`EventNotifications` declares them (foundation `Messages`), each on a hook that is fired where it happens (foundation `Hook`). iquesters/notifications (1.5 or newer) sends them; without it nothing is sent. The organisations switch them on and off and change their wording there.
+`EventNotifications` declares them (foundation `Messages`), each on a hook that is fired where it happens (foundation `Hook`). iquesters/notifications (1.6 or newer) sends them; without it nothing is sent. The organisations switch them on and off and change their wording there.
 
 | Hook | What it carries | Messages |
 |---|---|---|
@@ -44,6 +44,7 @@ ConfProvider::from(Module::EVENT)->types();
 | `event.cancelled` (published, not over) | | `event.cancelled`, to everyone registered |
 | `event.moved` (published, not over; another start or place) | `old`: `starts_at`, `times_utc`, `location_type`, `venue`, `address` | `event.moved`, to everyone registered, except those joining online when only the venue changed |
 | `event.reminder` (once an event, `reminder_hours` before; or an organiser presses *Send reminder*) | | `event.reminder`, to everyone registered, off by default |
+| `event.message` (an organiser presses *Send* in *Send message*) | `subject`, `message`, `channels` (e.g. `email`, `whatsapp`), `registrations`: their ids, or null for everyone; a test also `test`: the organiser's name, email, mobile and user id | `event.message`, to those registrations by those channels only; a test only to the organiser |
 | `event.agenda_session.cancelled` (*Cancel* on a session of the agenda) | `session`: `uid`, `title`, `starts_at` | `event.agenda_session.cancelled`, to everyone registered for a published event, off by default. Nothing when it is put back |
 | `event.crew.added` (an admin added someone to the crew) | `contact`: the email or mobile the admin typed | `event.crew.added`, only to that address: the admin can see in *Sent messages* where it went, and the account may have another one. Times in the organiser's zone while the person's own isn't known |
 
@@ -62,6 +63,13 @@ ConfProvider::from(Module::EVENT)->types();
 - A message to everyone goes to each registration's registrant, confirmed or still to pay, read 100 at a time.
 - The reminder needs the scheduler too: `event:send-reminders` runs every five minutes, and notes on the event (`reminded_at` in `event_metas`) that it went; the note goes when the event is moved to a date whose reminder is still to come.
 - The button *Send reminder* on the Attendees page (`POST /events/manage/{uid}/reminder`, `Support\EventReminder`) sends the same message and makes the same note, so it doesn't go by itself afterwards. It can be pressed again later; a double click sends once. It asks the notifications module which channels are on for the organisation, and sends nothing where none is.
+- The button *Send message* there (form schema `event-message`, `Support\EventMessage`, `EventMessageController`) sends what an organiser writes. Its wording around that text names the event and is the app's own (`platform`): no organisation can change it. It is on at first for email and WhatsApp, and like every message to everyone it needs the platform's queue.
+  - `GET /events/manage/{uid}/message/channels`: the ways to choose from; one that is off is `disabled`, with the reason as its `hint`.
+  - `GET /events/manage/{uid}/message/people`: everyone registered and not cancelled, by name (`value` is the registration's uid).
+  - `POST /events/manage/{uid}/message/preview`: the message as the first person gets it, as HTML (`html`), and how many get it. Sends and saves nothing. 120 a minute.
+  - `POST /events/manage/{uid}/message`: `by` (channels), `to` (`everyone`, `chosen` with `people`, or `me`: a test), `subject` (needed for email, up to 150 letters), `message` and `last` (when the last one went, as the page showed it: a double click sends once). 10 a minute, tests included.
+  - The text has at most 600 letters as soon as a channel other than email is chosen (`EventMessage::SHORT_MAX`), else 5000 (`EventMessage::MAX`).
+  - It is noted on the event (`messaged_at` in `event_metas`) and in the activity log (`event.message_sent`: how many registrations, which channels, never the text). A test is not noted there.
 
 ## Access
 

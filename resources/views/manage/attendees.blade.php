@@ -24,6 +24,9 @@
             @if ($reminder)
                 <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#send-reminder"><i class="fas fa-fw fa-bell"></i> Send reminder</button>
             @endif
+            @if ($message)
+                <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#send-message"><i class="fas fa-fw fa-envelope"></i> Send message</button>
+            @endif
             <a href="{{ route('events.manage.check-in', $event->uid) }}" class="btn btn-sm btn-primary"><i class="fas fa-fw fa-qrcode"></i> Check-in</a>
             <a href="{{ route('events.manage.export', $event->uid) }}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-fw fa-download"></i> Download CSV</a>
         </div>
@@ -50,6 +53,34 @@
                             <p class="mb-0">Messages to everyone can't be sent yet: the platform's message queue is off. Only its administrator can switch it on.</p>
                         @else
                             <p class="mb-0">The message "Reminder before the event" is switched off. Switch it on in the organisation's notification settings first.</p>
+                        @endif
+                    </div>
+                </div>
+            </div>
+        </div>
+    @endif
+
+    @if ($message)
+        {{-- The organiser's own words, to everyone or to some, with a preview. --}}
+        <div class="modal fade" id="send-message" tabindex="-1" aria-labelledby="send-message-title" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title fs-6" id="send-message-title">Send message</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    {{-- No padding below the form: its Send bar stays at the bottom while scrolling. --}}
+                    <div class="modal-body small{{ $message['open'] ? ' pb-0' : '' }}">
+                        @if ($message['last'])
+                            <p class="text-muted mb-2">Last sent: {{ \Iquesters\Foundation\Support\LocalTime::at($message['last'])->format(\Iquesters\Foundation\Support\LocalTime::style('datetime')) }}</p>
+                        @endif
+                        @if ($message['open'])
+                            {{-- Form schema event-message; {uid} = the event. --}}
+                            @include('userinterface::components.form', ['id' => \Iquesters\Event\Support\EventForms::MESSAGE, 'entity_uid' => $event->uid, 'formData' => json_encode(['last' => $message['last'], 'by' => array_slice($message['open'], 0, 1)])])
+                        @elseif ($message['waits_for_queue'])
+                            <p class="mb-0">Messages to everyone can't be sent yet: the platform's message queue is off. Only its administrator can switch it on.</p>
+                        @else
+                            <p class="mb-0">Messages are switched off. Switch Email or WhatsApp on in the organisation's notification settings first.</p>
                         @endif
                     </div>
                 </div>

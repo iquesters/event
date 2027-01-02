@@ -5,6 +5,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added (2 Jan): a message in the organiser's own words
+- **Send message on the Attendees page**: an organiser writes a subject and a text, chooses Email, WhatsApp or both, and sends it to everyone registered or to people they pick from a list with a search box. It can also go once the event has started or is over.
+- **The event is always named in it**: its name, date and link (in the email also the place) are part of the message *Message from the organiser* (`event.message`), whose wording an organisation can't change.
+- **A preview while it is written**: how many people get it, how many of them have an email and a mobile, and the email and the WhatsApp message as the first of them gets them.
+- **\*Bold\* and \_italic\_ as in a WhatsApp chat**, line breaks and links in the email. WhatsApp takes no line breaks inside a text, so its lines become one paragraph there; it starts on a line of its own.
+- **A test first**: *Only me, as a test* sends it to the organiser's own email and mobile, with *[Test]* before the subject. The window stays open, to send it to the others then.
+- **A double click sends once**, and someone who cancelled meanwhile doesn't get it. The window shows when the last one went (`event_metas`, key `messaged_at`); the activity log keeps how many registrations and which ways, never the text. The reminder isn't touched: it still goes by itself.
+- With WhatsApp the text has at most 600 letters, else 5000. A way that is off for the organisation is greyed out with the reason; while the platform's message queue is off, nothing can be sent.
+- Needs user-interface 2.18 and, where it is installed, notifications 1.6. After the update run the seeders of this module and of notifications.
+
 ### Added (1 Jan): feedback from anyone, page by page
 - **An event can have several feedback forms** (e.g. *Food* and *Whole event*), each open or closed, with its own questions, results, CSV and QR poster: *Feedback > Feedback forms*, the standard list page. What an event had so far becomes its first form.
 - **Nobody needs to sign in.** A form asks the email (with a checkbox: the person agrees to the Terms and Privacy Notice and knows that the details are collected on behalf of the organiser), the mobile, the name, then one question at a time, and saves every page at once, so unfinished feedback is kept too. Someone signed in isn't asked what their account has; the name isn't asked either when the email and the mobile are both the same account's. Only one of them has an account: the name is asked as for everyone else, so nobody can find out who has one. The same person can send several.

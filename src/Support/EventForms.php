@@ -65,6 +65,9 @@ class EventForms
     /** Admins: send the reminder to everyone registered ({uid} = the event; Support\EventReminder). */
     public const SEND_REMINDER = 'event-send-reminder';
 
+    /** Admins: write to everyone registered or to some of them ({uid} = the event; Support\EventMessage). */
+    public const MESSAGE = 'event-message';
+
     /** Admins: a new code (free pass, money off) of a paid event ({uid} = the event). */
     public const CODE_ADD = 'event-code-add';
 
@@ -162,6 +165,29 @@ class EventForms
             'disableSnackbar' => true,
             // When the last one went, as this page shows it: a double click sends once.
             'fields' => [['id' => 'last', 'type' => 'hidden']],
+        ]);
+        self::upsert(self::MESSAGE, 'Write to the people of an event (admin)', [
+            'endpoint' => '/events/manage/{uid}/message',
+            'method' => 'POST',
+            'submitButtonLabel' => 'Send',
+            'submittingLabel' => 'Sending',
+            'allowCancel' => false,
+            'modes' => ['edit' => ['allowCancel' => false, 'allowDelete' => false]],
+            'fields' => [
+                // Who may see them asks for them: this schema is public. The page ticks the first one that is on.
+                ['id' => 'by', 'label' => 'Send by', 'type' => 'checkbox', 'required' => true, 'inline' => true, 'size' => 12, 'optionsFrom' => ['url' => '/events/manage/{uid}/message/channels']],
+                ['id' => 'to', 'label' => 'Send to', 'type' => 'radio', 'required' => true, 'inline' => true, 'size' => 12, 'options' => [
+                    ['value' => EventMessage::TO_ME, 'label' => 'Only me, as a test'],
+                    ['value' => EventMessage::TO_EVERYONE, 'label' => 'Everyone registered'],
+                    ['value' => EventMessage::TO_CHOSEN, 'label' => 'People I choose'],
+                ]],
+                ['id' => 'people', 'label' => 'People', 'type' => 'checkbox', 'required' => true, 'searchable' => true, 'size' => 12, 'optionsFrom' => ['url' => '/events/manage/{uid}/message/people'], 'showWhen' => ['field' => 'to', 'equals' => EventMessage::TO_CHOSEN]],
+                ['id' => 'subject', 'label' => 'Email subject', 'type' => 'text', 'required' => true, 'maxLength' => 150, 'size' => 12, 'placeholder' => 'e.g. See you tomorrow', 'showWhen' => ['field' => 'by', 'equals' => EventMessage::EMAIL]],
+                ['id' => 'message', 'label' => 'Your message', 'type' => 'textarea', 'required' => true, 'rows' => 4, 'maxLength' => EventMessage::MAX, 'size' => 12, 'placeholder' => 'e.g. Be ready for tomorrow! Please bring your pass.', 'helperText' => 'Write *bold* and _italic_ like this. The event\'s name, date and link are always added. WhatsApp takes up to '.EventMessage::SHORT_MAX.' letters and shows your lines as one paragraph.'],
+                ['id' => 'preview', 'label' => 'Preview', 'type' => 'preview', 'url' => '/events/manage/{uid}/message/preview', 'size' => 12],
+                // When the last one went, as this page shows it: a double click sends once.
+                ['id' => 'last', 'type' => 'hidden'],
+            ],
         ]);
     }
 
