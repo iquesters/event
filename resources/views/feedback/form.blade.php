@@ -19,8 +19,8 @@
                     <p class="small mb-2">{{ $closedReason }}</p>
                     <a href="{{ route('events.show', $event->uid) }}" class="small">Back to the event</a>
                 @else
-                    {{-- The event's feedback form (form schema event-feedback-{uid}, built from its questions). --}}
-                    @include('userinterface::components.form', ['id' => $formId, 'entity_uid' => $event->uid])
+                    {{-- The feedback form (form schema event-feedback-{uid}, built from its questions). --}}
+                    @include('userinterface::components.form', ['id' => $formId, 'entity_uid' => $uid])
                 @endif
             </div>
         </div>

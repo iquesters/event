@@ -3,6 +3,7 @@
 namespace Iquesters\Event\Support;
 
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventFeedbackForm;
 use Iquesters\Foundation\Support\Accounts;
 use Iquesters\Foundation\Support\Author;
 use Illuminate\Support\Facades\DB;
@@ -50,6 +51,19 @@ class EventTables
     public const CREW = 'event-crew';
 
     public const CREW_ATTENDEES = 'event-crew-attendees';
+
+    /** An event's feedback forms, each opened with its links; and the feedback given on one form. */
+    public const FEEDBACK_FORMS = 'event-feedback-forms';
+
+    public const FEEDBACK_FORM_ROW = 'feedback_form.summary';
+
+    public const FEEDBACK_FORM_DETAILS = 'feedback_form.details';
+
+    public const FEEDBACK_RESPONSES = 'event-feedback-responses';
+
+    public const FEEDBACK_RESPONSE_ROW = 'feedback_response.summary';
+
+    public const FEEDBACK_RESPONSE_DETAILS = 'feedback_response.details';
 
     public static function attendees(): array
     {
@@ -243,6 +257,53 @@ class EventTables
         ];
     }
 
+    public static function feedbackForms(): array
+    {
+        return [
+            'entity' => 'event_feedback_forms',
+            'history' => true,
+            // One event's: /list/{table}?event={uid} (feedbackFormsUrl()), also for the form that adds one.
+            'data_url' => '/events/manage/feedback/forms/data',
+            'create' => ['form' => EventForms::FEEDBACK_FORM_ADD, 'label' => 'New feedback form', 'uid_from' => 'event'],
+            'row_component' => self::FEEDBACK_FORM_ROW,
+            'record' => [['form' => EventForms::FEEDBACK_FORM, 'mode' => 'view']],
+            'dt-options' => [
+                'columns' => [
+                    ['data' => 'title', 'title' => 'Name', 'visible' => true, 'link' => true, 'form-schema-uid' => EventForms::FEEDBACK_FORM, 'orderable' => false],
+                    ['data' => 'status_label', 'title' => 'Status', 'visible' => true, 'orderable' => false],
+                    ['data' => 'finished_label', 'title' => 'Finished', 'visible' => true, 'orderable' => false],
+                    ['data' => 'unfinished_label', 'title' => 'Not finished', 'visible' => true, 'orderable' => false],
+                ],
+                'options' => ['pageLength' => 50, 'order' => [], 'responsive' => true],
+            ],
+            'default_view_mode' => 'inbox',
+        ];
+    }
+
+    public static function feedbackResponses(): array
+    {
+        return [
+            'entity' => 'event_feedback_responses',
+            // One form's: /list/{table}?form={uid} (feedbackResponsesUrl()).
+            'data_url' => '/events/manage/feedback/responses/data',
+            'row_component' => self::FEEDBACK_RESPONSE_ROW,
+            'record' => [['form' => EventForms::FEEDBACK_RESPONSE, 'mode' => 'view']],
+            'dt-options' => [
+                'columns' => [
+                    ['data' => 'name', 'title' => 'Name', 'visible' => true, 'link' => true, 'form-schema-uid' => EventForms::FEEDBACK_RESPONSE, 'orderable' => false],
+                    ['data' => 'email', 'title' => 'Email', 'visible' => true, 'orderable' => false],
+                    ['data' => 'phone', 'title' => 'Mobile', 'visible' => true, 'orderable' => false],
+                    ['data' => 'who_label', 'title' => 'Registered', 'visible' => true, 'orderable' => false],
+                    ['data' => 'verified_label', 'title' => 'Verified', 'visible' => true, 'orderable' => false],
+                    ['data' => 'status_label', 'title' => 'Status', 'visible' => true, 'orderable' => false],
+                    ['data' => 'sent_at', 'title' => 'When', 'visible' => true, 'orderable' => false],
+                ],
+                'options' => ['pageLength' => 25, 'order' => [], 'responsive' => true],
+            ],
+            'default_view_mode' => 'inbox',
+        ];
+    }
+
     /** The attendees as crew see them (CrewPageController::row()): nothing to contact anyone, no amounts. */
     public static function crewAttendees(): array
     {
@@ -278,6 +339,32 @@ class EventTables
         $table = self::ensureCrew();
 
         return $table ? url("/list/{$table->uid}").'?event='.$event->uid : null;
+    }
+
+    public static function ensureFeedbackForms()
+    {
+        return self::ensure(self::FEEDBACK_FORMS, 'Feedback forms', 'What an event asks people afterwards', self::feedbackForms());
+    }
+
+    public static function ensureFeedbackResponses()
+    {
+        return self::ensure(self::FEEDBACK_RESPONSES, 'Responses', 'Who gave feedback on a form', self::feedbackResponses());
+    }
+
+    /** The list page with the feedback forms of one event; null without the screens module. */
+    public static function feedbackFormsUrl(Event $event): ?string
+    {
+        $table = self::ensureFeedbackForms();
+
+        return $table ? url("/list/{$table->uid}").'?event='.$event->uid : null;
+    }
+
+    /** The list page with the feedback given on one form; null without the screens module. */
+    public static function feedbackResponsesUrl(EventFeedbackForm $form): ?string
+    {
+        $table = self::ensureFeedbackResponses();
+
+        return $table ? url("/list/{$table->uid}").'?form='.$form->uid : null;
     }
 
     public static function ensureCrewAttendees()

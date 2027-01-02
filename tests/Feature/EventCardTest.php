@@ -54,12 +54,27 @@ class EventCardTest extends TestCase
         $this->assertSame(['Attendees', 'Crew', 'Agenda', 'Feedback', 'View'], array_keys($menus));
         $this->assertContains('Free passes and codes', $menus['Attendees']);
         $this->assertSame(['Days and sessions', 'Run the agenda', 'Agenda screen'], $menus['Agenda']);
-        $this->assertSame(['Questions', 'Results', 'QR poster', 'Screen and feedback wall'], $menus['Feedback']);
+        $this->assertSame(['Feedback forms', 'Screen and feedback wall'], $menus['Feedback']);
 
         $event->update(['status' => Event::STATUS_DRAFT]);
         $menus = $labels();
         $this->assertArrayNotHasKey('View', $menus);
         $this->assertNotContains('Agenda screen', $menus['Agenda']);
+    }
+
+    public function test_another_module_adds_its_page_to_a_menu(): void
+    {
+        $event = $this->makeEvent($this->makeOrganisation('Club'), ['feedback_enabled' => false]);
+        $entry = fn (string $label) => fn (Event $of) => $of->title === 'With photos' ? ['label' => $label, 'url' => 'https://example.test/'.$of->uid, 'icon' => 'images'] : null;
+        EventMenus::add('Feedback', 'test-photos', $entry('Photos'));
+        EventMenus::add('Feedback', 'test-photos', $entry('Photo screen'));
+        try {
+            $this->assertArrayNotHasKey('Feedback', EventMenus::of($event));
+            $event->title = 'With photos';
+            $this->assertSame([['label' => 'Photo screen', 'url' => 'https://example.test/'.$event->uid, 'icon' => 'images']], EventMenus::of($event)['Feedback']);
+        } finally {
+            EventMenus::add('Feedback', 'test-photos', fn () => null);
+        }
     }
 
     public function test_an_event_booked_on_another_website_has_no_places_here(): void

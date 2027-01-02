@@ -167,7 +167,7 @@
                             <a href="{{ route('events.manage.edit', $event->uid) }}" class="btn btn-sm btn-outline-secondary flex-fill">Edit</a>
                             <a href="{{ route('events.manage.attendees', $event->uid) }}" class="btn btn-sm btn-outline-secondary flex-fill">Attendees</a>
                             @if ($event->feedback_enabled)
-                                <a href="{{ route('events.manage.feedback.results', $event->uid) }}" class="btn btn-sm btn-outline-secondary flex-fill">Feedback</a>
+                                <a href="{{ route('events.manage.feedback.index', $event->uid) }}" class="btn btn-sm btn-outline-secondary flex-fill">Feedback</a>
                             @endif
                         </div>
                     @endif

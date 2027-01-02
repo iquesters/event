@@ -24,7 +24,8 @@ use Iquesters\Foundation\Support\PublicSite;
  *                                 (not paid in time), deletion (of their account) or system
  *   event.cancelled               a published event that isn't over
  *   event.moved                   the same, to another date or place: old (the columns as they were)
- *   event.reminder                a published event starts soon (Console\SendReminders)
+ *   event.reminder                a published event starts soon (Console\SendReminders), or an organiser
+ *                                 sends the reminder (EventReminder)
  *   event.agenda_session.cancelled       a session of the event: session (its uid, title and starts_at)
  *   event.crew.added              someone was added to an event's crew: contact (the email or mobile the admin typed)
  */

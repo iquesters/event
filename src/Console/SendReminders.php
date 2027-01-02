@@ -11,7 +11,8 @@ use Iquesters\Foundation\Support\Hook;
 
 /**
  * Every five minutes (scheduled by the module): each published event that starts within the
- * next hours (event setting reminder_hours) fires event.reminder, once.
+ * next hours (event setting reminder_hours; 0: none) fires event.reminder, once. Not one an
+ * organiser has sent already (Support\EventReminder).
  *
  *     php artisan event:send-reminders
  */
@@ -23,7 +24,11 @@ class SendReminders extends Command
 
     public function handle(): int
     {
-        $soon = now()->addHours((int) ConfProvider::from(Module::EVENT)->reminder_hours);
+        $hours = (int) ConfProvider::from(Module::EVENT)->reminder_hours;
+        if ($hours < 1) {
+            return self::SUCCESS;
+        }
+        $soon = now()->addHours($hours);
         $events = Event::query()
             ->where('status', Event::STATUS_PUBLISHED)
             ->whereBetween('starts_at', [now(), $soon])

@@ -396,6 +396,12 @@ class Event extends Model
         return $this->hasMany(EventAgendaSession::class)->orderBy('starts_at')->orderBy('id');
     }
 
+    /** Its feedback forms; an event can have several. */
+    public function feedbackForms(): HasMany
+    {
+        return $this->hasMany(EventFeedbackForm::class)->orderBy('sort')->orderBy('id');
+    }
+
     public function feedbackQuestions(): HasMany
     {
         return $this->hasMany(EventFeedbackQuestion::class)->orderBy('sort')->orderBy('id');

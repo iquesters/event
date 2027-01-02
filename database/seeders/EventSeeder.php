@@ -7,6 +7,8 @@ use Iquesters\Event\Http\Controllers\EventManageController;
 use Iquesters\Event\Models\EventAgendaChange;
 use Iquesters\Event\Models\EventAgendaSession;
 use Iquesters\Event\Models\EventCrewMember;
+use Iquesters\Event\Models\EventFeedbackForm;
+use Iquesters\Event\Models\EventFeedbackResponse;
 use Iquesters\Event\Models\EventMealServing;
 use Iquesters\Event\Models\EventPersonCheckIn;
 use Iquesters\Event\Models\EventRegistration;
@@ -143,8 +145,15 @@ class EventSeeder extends BaseSeeder
         'event_meal_servings' => ['table_name' => 'event_meal_servings', 'fields' => [], 'parent' => ['event_registrations', 'registration_id'], 'api_writes' => false, 'lists' => ['status' => EventMealServing::STATUS_LIST]],
         'event_meal_serving_items' => ['table_name' => 'event_meal_serving_items', 'fields' => [], 'parent' => ['event_meal_servings', 'meal_serving_id'], 'api_writes' => false, 'lists' => ['status' => EventMealServing::STATUS_LIST]],
         'event_screen_slides' => ['table_name' => 'event_screen_slides', 'fields' => [], 'parent' => ['events', 'event_id'], 'api_writes' => false],
+        'event_feedback_forms' => ['table_name' => 'event_feedback_forms', 'fields' => [], 'parent' => ['events', 'event_id'], 'api_writes' => false, 'lists' => ['status' => EventFeedbackForm::STATUS_LIST]],
         'event_feedback_questions' => ['table_name' => 'event_feedback_questions', 'fields' => [], 'parent' => ['events', 'event_id'], 'api_writes' => false],
-        'event_feedback_responses' => ['table_name' => 'event_feedback_responses', 'fields' => [], 'person' => 'user_id', 'parent' => ['events', 'event_id'], 'api_writes' => false],
+        'event_feedback_responses' => ['table_name' => 'event_feedback_responses', 'fields' => [], 'person' => 'user_id', 'personal' => ['email', 'phone', EventFeedbackResponse::NAME, EventFeedbackResponse::IP_ADDRESS, EventFeedbackResponse::USER_AGENT], 'parent' => ['events', 'event_id'], 'api_writes' => false, 'meta_fields' => [
+            EventFeedbackResponse::NAME => ['meta_key' => EventFeedbackResponse::NAME, 'type' => 'string', 'label' => 'Name', 'required' => false, 'nullable' => true],
+            EventFeedbackResponse::CONSENT_AT => ['meta_key' => EventFeedbackResponse::CONSENT_AT, 'type' => 'datetime', 'label' => 'Agreed that the details are saved', 'required' => false, 'nullable' => true],
+            EventFeedbackResponse::IP_ADDRESS => ['meta_key' => EventFeedbackResponse::IP_ADDRESS, 'type' => 'string', 'label' => 'IP address', 'required' => false, 'nullable' => true],
+            EventFeedbackResponse::USER_AGENT => ['meta_key' => EventFeedbackResponse::USER_AGENT, 'type' => 'string', 'label' => 'Browser', 'required' => false, 'nullable' => true],
+            EventFeedbackResponse::KEY_HASH => ['meta_key' => EventFeedbackResponse::KEY_HASH, 'type' => 'string', 'label' => 'Key (hash), until it is finished', 'required' => false, 'nullable' => true],
+        ]],
         'event_feedback_answers' => ['table_name' => 'event_feedback_answers', 'fields' => [], 'personal' => ['text'], 'parent' => ['event_feedback_responses', 'event_feedback_response_id'], 'api_writes' => false],
         'event_booking_visits' => ['table_name' => 'event_booking_visits', 'fields' => [], 'person' => 'user_id', 'personal' => ['ip_address', 'user_agent'], 'parent' => ['events', 'event_id'], 'api_writes' => false],
         'event_venues' => ['table_name' => 'event_venues', 'fields' => [], 'parent' => ['organisations', 'organisation_id'], 'api_writes' => false],
@@ -173,6 +182,7 @@ class EventSeeder extends BaseSeeder
         MasterList::seed(EventAgendaSession::STATUS_LIST, EventAgendaChange::ACTION_LIST, EventAgendaChange::STATUS_LIST);
         // The crew's duties, and the statuses of check-ins and of the food counter.
         MasterList::seed(EventCrew::DUTY_LIST, EventCrewMember::STATUS_LIST, EventPersonCheckIn::STATUS_LIST, EventMealServing::STATUS_LIST);
+        MasterList::seed(EventFeedbackForm::STATUS_LIST);
         $this->syncBusinessEntities();
         // The module's form schemas (rebuilt on every seed).
         EventForms::syncAll();
@@ -189,6 +199,9 @@ class EventSeeder extends BaseSeeder
         // The crew, and their own attendee list.
         EventTables::ensureCrew();
         EventTables::ensureCrewAttendees();
+        // An event's feedback forms, and the feedback given on one.
+        EventTables::ensureFeedbackForms();
+        EventTables::ensureFeedbackResponses();
     }
 
     /** The business entities the agenda, the crew and check-ins are saved through (database/business-entities). */

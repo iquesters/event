@@ -10,6 +10,7 @@ use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventFeedbackResponse;
 use Iquesters\Event\Models\EventScreenSlide;
 use Iquesters\Foundation\Support\PublicSite;
+use Iquesters\Foundation\Support\UserModel;
 use Iquesters\Foundation\System\Traits\Loggable;
 
 /**
@@ -141,11 +142,27 @@ class EventScreens
     /** The screen's address, made the first time it is asked for. */
     public function url(Event $event): string
     {
+        return route('events.screen', $this->key($event));
+    }
+
+    /** The key in the address of the event's screens, also of other modules (/screen/{key}/…). */
+    public function key(Event $event): string
+    {
         if (! $event->screen_key) {
-            $event->forceFill(['screen_key' => Str::random(32)])->save();
+            // Asked for twice at the same moment: the first key made is the one both get.
+            Event::query()->whereKey($event->id)->whereNull('screen_key')->toBase()->update(['screen_key' => Str::random(32)]);
+            $event->setAttribute('screen_key', Event::query()->whereKey($event->id)->value('screen_key'))->syncOriginalAttribute('screen_key');
         }
 
-        return route('events.screen', $event->screen_key);
+        return $event->screen_key;
+    }
+
+    /** The event whose screen has this key: a published one with the pack ticked; null: there is no such screen. */
+    public function byKey(string $key): ?Event
+    {
+        $event = self::installed() ? Event::query()->with('organisation')->where('screen_key', $key)->first() : null;
+
+        return $event && $event->status !== Event::STATUS_DRAFT && $this->isOn($event) ? $event : null;
     }
 
     /** The settings form's values. */
@@ -223,7 +240,7 @@ class EventScreens
     public function data(Event $event): array
     {
         $settings = $this->settings($event);
-        $summary = $settings['rating'] ? app(EventFeedback::class)->summary($event) : null;
+        $ratings = $settings['rating'] ? app(EventFeedback::class)->forScreen($event) : ['rating' => null, 'questions' => []];
 
         return [
             'title' => $event->title,
@@ -234,12 +251,12 @@ class EventScreens
             'seconds' => $settings['seconds'],
             'slides' => $settings['slides'],
             'wall' => $settings['wall'] ? $this->wallPosts($event) : [],
-            'rating' => $summary,
-            'feedback_url' => $settings['qr'] && $event->feedback_enabled ? PublicSite::route('events.feedback.show', $event->uid) : null,
+            ...$ratings,
+            'feedback_url' => $settings['qr'] && $event->feedback_enabled && ($form = app(EventFeedback::class)->firstOpen($event)) ? PublicSite::route('events.feedback.form', $form->uid) : null,
         ];
     }
 
-    /** @return array<int, array{uid: string, text: string, who: string, rating: ?float}> the newest comments on the screen */
+    /** @return array<int, array{uid: string, text: string, who: string, named: bool, picture: ?string, rating: ?float}> the newest comments on the screen */
     public function wallPosts(Event $event): array
     {
         return $this->posts($event)->where('wall_status', self::SHOWN)->latest('id')->take(self::WALL_SIZE)->get()
@@ -255,19 +272,22 @@ class EventScreens
             ->where('event_id', $event->id)
             ->where('wall', true)
             ->whereNotNull('wall_status')
-            ->with(['user:id,name', 'answers']);
+            ->with([...(method_exists(UserModel::name(), 'metas') ? ['user.metas', 'matchedUser.metas'] : ['user', 'matchedUser']), 'metas', 'answers']);
     }
 
-    /** One comment: its words (the text answers), who (unless anonymous) and their rating. */
+    /** One comment: its words (the text answers), who and their picture (when they said so) and their rating. */
     public function post(EventFeedbackResponse $response): array
     {
         $answers = $response->answers;
         $ratings = $answers->pluck('rating')->filter();
+        $named = ! $response->anonymous && $response->wall_name;
 
         return [
             'uid' => $response->uid,
             'text' => $answers->pluck('text')->filter()->map(fn ($t) => trim($t))->implode("\n"),
-            'who' => $response->anonymous ? 'Anonymous' : (string) ($response->user?->name ?? 'Someone'),
+            'who' => $named ? (FeedbackPerson::known($response) ?? 'Someone') : FeedbackPerson::ANONYMOUS,
+            'named' => $named,
+            'picture' => $named ? FeedbackPerson::picture($response) : null,
             'rating' => $ratings->isEmpty() ? null : round($ratings->avg(), 1),
         ];
     }

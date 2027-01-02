@@ -72,6 +72,75 @@ class StoppedMigrationsTest extends TestCase
         }
     }
 
+    public function test_feedback_forms(): void
+    {
+        $forms = $this->migration('2027_01_02_000001_event_feedback_forms');
+        $forms->down();
+        $event = $this->oldRow('events', []);
+        $this->oldRow('event_feedback_questions', ['event_id' => $event]);
+        foreach ([5, 6] as $user) {
+            $this->oldRow('event_feedback_responses', ['event_id' => $event, 'user_id' => $user, 'created_at' => '2026-12-01 10:00:00']);
+        }
+        $users = fn () => DB::table('event_feedback_responses')->where('event_id', $event)->orderBy('id')->pluck('user_id')->map(fn ($id) => (int) $id)->all();
+
+        // Stopped after the columns, between two indexes, and before the last table change.
+        foreach (['/modify `user_id`/', '/add index `event_feedback_responses_user_id_index`/', '/drop index `event_feedback_responses_event_id_user_id_unique`/'] as $at) {
+            $this->stopAndRunAgain($forms, $at);
+            $form = DB::table('event_feedback_forms')->where('event_id', $event)->sole();
+            $this->assertSame([$form->id], DB::table('event_feedback_questions')->where('event_id', $event)->pluck('event_feedback_form_id')->all());
+            $this->assertSame([5, 6], $users());
+            $this->assertSame(2, DB::table('event_feedback_responses')->where('event_feedback_form_id', $form->id)->where('completed_at', '2026-12-01 10:00:00')->count());
+            $this->assertFalse(Schema::hasIndex('event_feedback_responses', ['event_id', 'user_id'], 'unique'));
+            $this->assertContains(['event_feedback_form_id'], array_column(Schema::getForeignKeys('event_feedback_responses'), 'columns'));
+
+            // Back: a guest's and a second one of the same person have no place there.
+            foreach ([null, 5] as $user) {
+                $this->oldRow('event_feedback_responses', ['event_id' => $event, 'event_feedback_form_id' => $form->id, 'user_id' => $user]);
+            }
+            $this->stopAndRunAgain($forms, '/drop index `event_feedback_responses_user_id_index`/', 'down');
+            $this->assertSame([5, 6], $users());
+            $this->assertTrue(Schema::hasIndex('event_feedback_responses', ['event_id', 'user_id'], 'unique'));
+            $this->assertFalse(Schema::hasTable('event_feedback_forms') || Schema::hasColumn('event_feedback_responses', 'email'));
+        }
+        $forms->up();
+    }
+
+    public function test_going_back_keeps_the_finished_feedback_of_a_person(): void
+    {
+        $event = $this->oldRow('events', []);
+        $ids = array_map(fn (array $row) => $this->oldRow('event_feedback_responses', ['event_id' => $event, 'user_id' => $row[0], 'completed_at' => $row[1]]), [
+            [5, null], [5, '2027-01-03 10:00:00'], [5, '2027-01-03 11:00:00'], [6, null], [6, null],
+        ]);
+        $forms = $this->migration('2027_01_02_000001_event_feedback_forms');
+        $forms->down();
+        $this->assertSame([$ids[1], $ids[3]], DB::table('event_feedback_responses')->where('event_id', $event)->orderBy('id')->pluck('id')->all());
+        $forms->up();
+    }
+
+    public function test_rating_looks_and_names_on_the_screen_on_old_rows(): void
+    {
+        $event = $this->oldRow('events', []);
+        $rating = $this->oldRow('event_feedback_questions', ['event_id' => $event, 'type' => 'rating']);
+        $text = $this->oldRow('event_feedback_questions', ['event_id' => $event, 'type' => 'text']);
+        $comment = $this->oldRow('event_feedback_responses', ['event_id' => $event, 'user_id' => 5, 'wall' => true]);
+        $looks = $this->migration('2027_01_02_000002_add_rating_style_to_event_feedback_questions');
+        $names = $this->migration('2027_01_02_000003_add_wall_name_to_event_feedback_responses');
+
+        $looks->down();
+        $names->down();
+        $this->assertFalse(Schema::hasColumn('event_feedback_questions', 'rating_style') || Schema::hasColumn('event_feedback_responses', 'wall_name'));
+        // The version before would say the name.
+        $this->assertSame(1, (int) DB::table('event_feedback_responses')->where('id', $comment)->value('anonymous'));
+
+        $this->stopAndRunAgain($looks, '/^update `event_feedback_questions`/');
+        $this->assertSame([$rating => 'stars', $text => null], DB::table('event_feedback_questions')->where('event_id', $event)->orderBy('id')->pluck('rating_style', 'id')->all());
+
+        // Twice: the second time there is nothing to do. Nobody was asked about their picture.
+        $names->up();
+        $names->up();
+        $this->assertSame([1, 0], [(int) DB::table('event_feedback_responses')->where('id', $comment)->value('wall'), (int) DB::table('event_feedback_responses')->where('id', $comment)->value('wall_name')]);
+    }
+
     private function migration(string $name): object
     {
         return require __DIR__."/../../database/migrations/{$name}.php";

@@ -107,9 +107,13 @@ class MyRegistrationActionsApiTest extends TestCase
         $first = $form[0]['id'];
         $this->postJson(self::API.$event->uid.'/feedback', [$first => 9] + $answers)->assertStatus(422)->assertJsonValidationErrors($first, 'response_schema.errors');
         $this->postJson(self::API.$event->uid.'/feedback', $answers)->assertOk();
-        $this->assertTrue(EventFeedbackResponse::firstOrFail()->anonymous);
+        $this->assertTrue(EventFeedbackResponse::firstOrFail()->isFinished());
+        $this->assertNotContains('anonymous', array_column($form, 'id'), 'not asked any more');
 
+        // They may send another; with its form closed nobody can.
+        $this->getJson(self::API.$event->uid.'/feedback')->assertJsonPath('response_schema.data.open', true);
+        $event->feedbackForms()->sole()->update(['status' => 'closed']);
         $this->getJson(self::API.$event->uid.'/feedback')->assertJsonPath('response_schema.data.open', false)
-            ->assertJsonPath('response_schema.data.reason', 'Thank you, you have given your feedback.');
+            ->assertJsonPath('response_schema.data.reason', 'Feedback is not open for this event.');
     }
 }

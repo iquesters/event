@@ -1,0 +1,39 @@
+{
+    "name": "Event feedback form",
+    "slug": "event-feedback-form",
+    "desc": "A feedback form of an event, with the questions it starts with: added and changed by the event's admins",
+    "output": "api",
+    "definition": {
+        "version": 2,
+        "parts": [
+            {
+                "alias": "form",
+                "entity": "event_feedback_forms",
+                "label": "Feedback form",
+                "fields": [
+                    {"field": "event_id"},
+                    {"field": "title"},
+                    {"field": "status"},
+                    {"field": "sort"}
+                ],
+                "meta_fields": []
+            },
+            {
+                "alias": "questions",
+                "entity": "event_feedback_questions",
+                "label": "Questions",
+                "link": {"type": "has_many", "to": "form", "mode": "compose", "foreign_key": "event_feedback_form_id"},
+                "fields": [
+                    {"field": "event_id"},
+                    {"field": "type"},
+                    {"field": "rating_style"},
+                    {"field": "title"},
+                    {"field": "description"},
+                    {"field": "required"},
+                    {"field": "sort"}
+                ],
+                "meta_fields": []
+            }
+        ]
+    }
+}
