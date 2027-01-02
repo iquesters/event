@@ -193,7 +193,7 @@ Route::middleware('web')->group(function () use ($ulid) {
             Route::put('/{uid}/days', [EventAgendaSessionController::class, 'days'])->where('uid', $ulid)->name('days');
             // Feedback on one page: the event's first open form (older QR posters link here).
             Route::get('/{uid}/feedback', [EventFeedbackController::class, 'show'])->where('uid', $ulid)->name('feedback.show');
-            Route::post('/{uid}/feedback', [EventFeedbackController::class, 'store'])->where('uid', $ulid)->name('feedback.store');
+            Route::post('/{uid}/feedback', [EventFeedbackController::class, 'store'])->where('uid', $ulid)->middleware('throttle:event-feedback-starts')->name('feedback.store');
         });
     });
 });

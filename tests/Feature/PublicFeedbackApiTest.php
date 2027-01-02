@@ -284,8 +284,9 @@ class PublicFeedbackApiTest extends TestCase
         // Signed in: any account may answer, only one registered for the event goes on at once.
         $rahul = $this->account('rahul@example.test', '+919800000001', 'Rahul Sen');
         Sanctum::actingAs($rahul);
-        foreach (['' => EventScreens::WAITING, 'cancelled' => EventScreens::WAITING, 'registered' => EventScreens::SHOWN] as $registration => $expected) {
-            if ($registration) {
+        // And only their first one: nobody fills the wall.
+        foreach (['' => EventScreens::WAITING, 'cancelled' => EventScreens::WAITING, 'registered' => EventScreens::SHOWN, 'again' => EventScreens::WAITING] as $registration => $expected) {
+            if ($registration && $registration !== 'again') {
                 $this->event->registrations()->updateOrCreate(['user_id' => $rahul->id], ['status' => $registration]);
             }
             $signedIn = $this->start();

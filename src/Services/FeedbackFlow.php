@@ -4,6 +4,7 @@ namespace Iquesters\Event\Services;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -173,20 +174,17 @@ class FeedbackFlow
             throw ValidationException::withMessages($open->mapWithKeys(fn ($id) => ['q'.$id => 'Please answer this question.'])->all());
         }
 
-        $event = $response->event;
-        $wallStatus = $answers->contains(fn (EventFeedbackAnswer $a) => filled($a->text)) ? app(EventScreens::class)->wallStatusFor($event, $wall) : null;
-        // Anyone can open this form. Only somebody signed in and registered goes on at once where the
-        // event wants that; an organiser always looks first at the comment of anyone else.
-        if ($wallStatus !== null && ! ($response->user && app(EventFeedback::class)->attended($response->user, $event))) {
-            $wallStatus = EventScreens::WAITING;
-        }
-        $this->save($response, [
-            'wall' => $wallStatus !== null,
-            'wall_name' => $wallStatus !== null && $wallName,
-            'wall_status' => $wallStatus,
-            'completed_at' => now(),
-        ]);
-        $response->removeMeta(EventFeedbackResponse::KEY_HASH);
+        $wallStatus = $answers->contains(fn (EventFeedbackAnswer $a) => filled($a->text)) ? app(EventScreens::class)->wallStatusFor($response->event, $wall) : null;
+        DB::transaction(function () use ($response, $wallStatus, $wallName) {
+            $wallStatus = $this->feedback->checkedFirst($wallStatus, $response->form, $response->user);
+            $this->save($response, [
+                'wall' => $wallStatus !== null,
+                'wall_name' => $wallStatus !== null && $wallName,
+                'wall_status' => $wallStatus,
+                'completed_at' => now(),
+            ]);
+            $response->removeMeta(EventFeedbackResponse::KEY_HASH);
+        });
         static::logInfo('Feedback finished', ['form' => $response->form->uid, 'response' => $response->uid]);
     }
 

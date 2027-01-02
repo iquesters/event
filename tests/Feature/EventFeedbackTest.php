@@ -331,7 +331,9 @@ class EventFeedbackTest extends TestCase
         $this->assertSame(10, $feedback->results($form)['responses']);
         // Another form of the event counts by itself.
         $food = $event->feedbackForms()->create(['title' => 'Food', 'status' => EventFeedbackForm::OPEN]);
-        EventFeedbackResponse::create(['user_id' => $asha->id, 'event_id' => $event->id, 'event_feedback_form_id' => $food->id, 'completed_at' => now()->addHour()]);
-        $this->assertSame(3, $feedback->summary($event)['responses']);
+        $lunch = EventFeedbackResponse::create(['user_id' => $asha->id, 'event_id' => $event->id, 'event_feedback_form_id' => $food->id, 'completed_at' => now()->addHour()]);
+        $this->assertSame(2, $feedback->summary($event)['responses'], 'no rating in it');
+        $lunch->answers()->create(['event_feedback_question_id' => $question, 'rating' => 3]);
+        $this->assertSame(['average' => 4.0, 'responses' => 3], $feedback->summary($event));
     }
 }

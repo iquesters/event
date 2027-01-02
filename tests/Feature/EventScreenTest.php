@@ -145,6 +145,12 @@ class EventScreenTest extends TestCase
         $this->assertSame(EventScreens::SHOWN, EventFeedbackResponse::query()->sole()->wall_status);
         $this->assertSame('Superb', $this->screen(app(EventScreens::class)->url($event->fresh()))['wall'][0]['text']);
 
+        // Their next one waits: nobody fills the wall.
+        $this->postJson('/events/'.$event->uid.'/feedback', $this->answers($event, 'Superb again', ['wall' => true]))->assertOk();
+        $again = EventFeedbackResponse::query()->latest('id')->first();
+        $this->assertSame(EventScreens::WAITING, $again->wall_status);
+        $again->delete();
+
         // Another organisation's admin can't approve.
         $stranger = $this->memberOf($this->makeOrganisation('Beta Club'), 'admin');
         $this->actingAs($stranger)->putJson('/events/manage/screen/posts/'.EventFeedbackResponse::query()->sole()->uid, ['wall_status' => 'hidden'])->assertNotFound();

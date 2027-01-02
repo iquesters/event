@@ -3,6 +3,7 @@
 namespace Iquesters\Event\Support;
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -100,6 +101,7 @@ class EventFeedback
         $wallStatus = $hasComment ? app(EventScreens::class)->wallStatusFor($event, $wall) : null;
 
         return DB::transaction(function () use ($user, $event, $form, $questions, $answers, $anonymous, $wallStatus, $visitor, $wallName) {
+            $wallStatus = $this->checkedFirst($wallStatus, $form, $user);
             $response = EventFeedbackResponse::create([
                 'event_id' => $event->id,
                 'event_feedback_form_id' => $form->id,
@@ -122,6 +124,23 @@ class EventFeedback
 
             return $response;
         });
+    }
+
+    /**
+     * Anyone can open a form, and again and again. So where comments go on the screen at once, only the first one of
+     * somebody signed in and registered does, for each form; an organiser looks at any other first. To be called first
+     * in the transaction that saves it: their registration is locked, so two sent at the same moment come one by one.
+     */
+    public function checkedFirst(?string $wallStatus, EventFeedbackForm $form, ?Authenticatable $user): ?string
+    {
+        if ($wallStatus !== EventScreens::SHOWN) {
+            return $wallStatus;
+        }
+        $registered = $user !== null && $this->registration($user, $form->event_id)->lockForUpdate()->value('id') !== null;
+
+        return $registered && $form->responses()->where('user_id', $user->getAuthIdentifier())->whereIn('wall_status', [EventScreens::SHOWN, EventScreens::HIDDEN])->doesntExist()
+            ? EventScreens::SHOWN
+            : EventScreens::WAITING;
     }
 
     /** @return list<string> what an answer to this question may be */
@@ -257,9 +276,10 @@ class EventFeedback
     /** @param  int[]  $counted */
     private function overall(array $counted): ?array
     {
-        $average = EventFeedbackAnswer::query()->whereIn('event_feedback_response_id', $counted)->avg('rating');
+        $ratings = EventFeedbackAnswer::query()->whereIn('event_feedback_response_id', $counted)->whereNotNull('rating')
+            ->toBase()->selectRaw('avg(rating) as average, count(distinct event_feedback_response_id) as given')->first();
 
-        return $average === null ? null : ['average' => round((float) $average, 1), 'responses' => count($counted)];
+        return (int) $ratings->given === 0 ? null : ['average' => round((float) $ratings->average, 1), 'responses' => (int) $ratings->given];
     }
 
     private function isOn(Event $event): bool
@@ -268,12 +288,16 @@ class EventFeedback
     }
 
     /** Registered for the event with this account. */
-    public function attended(Authenticatable $user, Event $event): bool
+    private function attended(Authenticatable $user, Event $event): bool
+    {
+        return $this->registration($user, $event->id)->exists();
+    }
+
+    private function registration(Authenticatable $user, int $eventId): Builder
     {
         return EventRegistration::query()
-            ->where('event_id', $event->id)
+            ->where('event_id', $eventId)
             ->where('user_id', $user->getAuthIdentifier())
-            ->where('status', EventRegistration::STATUS_REGISTERED)
-            ->exists();
+            ->where('status', EventRegistration::STATUS_REGISTERED);
     }
 }
