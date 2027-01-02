@@ -198,8 +198,9 @@ class EventFeedback
 
     /**
      * The overall rating of all the event's forms and how many gave one, for its page and its screen
-     * (null: nothing yet). Only of people registered for it: anyone can answer, under any email, so
-     * somebody could push what the hall sees. Results has everyone.
+     * (null: nothing yet). Only of people registered for it, and for each form only the newest of each
+     * person: anyone can answer, under any email and again, so somebody could push what the hall sees.
+     * Results has everything.
      */
     public function summary(Event $event): ?array
     {
@@ -230,13 +231,24 @@ class EventFeedback
         ];
     }
 
-    /** @return int[] the finished responses of people registered for the event */
+    /**
+     * One finished response to each form of each person registered for the event: their newest one given
+     * signed in, else the newest with their email or mobile (which anyone can type).
+     *
+     * @return int[]
+     */
     private function counted(Event $event): array
     {
-        $people = FeedbackPerson::at($event);
+        $given = $event->feedbackResponses()->finished()->reorder()->orderByRaw('user_id is not null')->orderBy('completed_at')->orderBy('id')
+            ->get(['id', 'event_feedback_form_id', 'user_id', 'matched_user_id', 'email', 'phone']);
+        if ($given->isEmpty()) {
+            return [];
+        }
+        $people = FeedbackPerson::at($event, $given);
 
-        return $event->feedbackResponses()->finished()->get(['id', 'user_id', 'matched_user_id', 'email', 'phone'])
-            ->filter(fn (EventFeedbackResponse $response) => $people->isRegistered($response))->modelKeys();
+        return $given->filter($people->isRegistered(...))
+            ->keyBy(fn (EventFeedbackResponse $response) => $response->event_feedback_form_id.' '.$people->registered($response))
+            ->pluck('id')->values()->all();
     }
 
     /** @param  int[]  $counted */
@@ -252,7 +264,8 @@ class EventFeedback
         return $event->feedback_enabled && $event->status === Event::STATUS_PUBLISHED;
     }
 
-    private function attended(Authenticatable $user, Event $event): bool
+    /** Registered for the event with this account. */
+    public function attended(Authenticatable $user, Event $event): bool
     {
         return EventRegistration::query()
             ->where('event_id', $event->id)

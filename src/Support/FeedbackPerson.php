@@ -3,6 +3,7 @@
 namespace Iquesters\Event\Support;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Iquesters\Event\Models\Event;
@@ -22,36 +23,62 @@ final class FeedbackPerson
     public const ANONYMOUS = 'Anonymous';
 
     private function __construct(
-        /** @var array<int, true> */
+        /** @var array<int, string> the person registered (registration and place in it) of each account */
         private readonly array $users,
-        /** @var array<string, true> */
+        /** @var array<string, string> */
         private readonly array $emails,
-        /** @var array<string, true> */
+        /** @var array<string, string> */
         private readonly array $phones,
     ) {}
 
-    /** For an event's organiser: who is registered for it. */
-    public static function at(Event $event): self
+    /**
+     * For an event's organiser: who is registered for it. With $given only as far as these responses
+     * need it: reading a phone number is slow and the hall's screen asks every few seconds, so only
+     * numbers with the same last digits are read.
+     *
+     * @param  Collection<int, EventFeedbackResponse>|null  $given
+     */
+    public static function at(Event $event, ?Collection $given = null): self
     {
         $registered = DB::table('event_registrations')->where('event_id', $event->id)->where('status', EventRegistration::STATUS_REGISTERED);
-        $rows = (clone $registered)->get(['user_id', 'email', 'phone']);
+        $rows = (clone $registered)->selectRaw('id as registration_id, 0 as position, user_id, email, phone')->get();
         if (Schema::hasTable('event_registration_people')) {
-            $rows = $rows->concat(DB::table('event_registration_people')->whereIn('registration_id', (clone $registered)->select('id'))->get(['email', 'phone']));
+            $rows = $rows->concat(DB::table('event_registration_people')->whereIn('registration_id', (clone $registered)->select('id'))
+                ->selectRaw('registration_id, position, null as user_id, email, phone')->get());
+        }
+        $ends = $given?->pluck('phone')->filter()->mapWithKeys(fn ($phone) => [self::end($phone) => true]);
+
+        $users = $emails = $phones = [];
+        foreach ($rows as $row) {
+            // Who registered is in both tables (place 0): one person.
+            $person = $row->registration_id.'.'.$row->position;
+            if ($row->user_id) {
+                $users[(int) $row->user_id] ??= $person;
+            }
+            if (filled($row->email)) {
+                $emails[mb_strtolower(trim($row->email))] ??= $person;
+            }
+            if (filled($row->phone) && ($ends === null || $ends->has(self::end($row->phone)))) {
+                $phones[self::digits($row->phone)] ??= $person;
+            }
         }
 
-        return new self(
-            $rows->pluck('user_id')->filter()->mapWithKeys(fn ($id) => [(int) $id => true])->all(),
-            $rows->pluck('email')->filter()->mapWithKeys(fn ($email) => [mb_strtolower(trim($email)) => true])->all(),
-            $rows->pluck('phone')->filter()->mapWithKeys(fn ($phone) => [self::digits($phone) => true])->all(),
-        );
+        return new self($users, $emails, $phones);
     }
 
     public function isRegistered(EventFeedbackResponse $response): bool
     {
-        return isset($this->users[(int) $response->user_id])
-            || isset($this->users[(int) $response->matched_user_id])
-            || ($response->email !== null && isset($this->emails[$response->email]))
-            || ($response->phone !== null && isset($this->phones[self::digits($response->phone)]));
+        return $this->registered($response) !== null;
+    }
+
+    /** Which person registered gave it, always the same for one person; null: nobody registered. */
+    public function registered(EventFeedbackResponse $response): ?string
+    {
+        return $this->users[(int) $response->user_id]
+            ?? $this->emails[(string) $response->email]
+            ?? ($response->phone !== null ? $this->phones[self::digits($response->phone)] ?? null : null)
+            ?? $this->users[(int) $response->matched_user_id]
+            ?? null;
     }
 
     /** For the organiser: the person's name, else the email or mobile typed. */
@@ -123,6 +150,12 @@ final class FeedbackPerson
         $digits = self::digits($phone);
 
         return array_values(array_unique(array_filter([$phone, Phone::format(...Phone::split($phone)), '+'.$digits, $digits])));
+    }
+
+    /** Its last digits: the same however the number is written. */
+    private static function end(string $phone): string
+    {
+        return substr(preg_replace('/\D/', '', $phone), -6);
     }
 
     /** "+91 98000 00001" and "+919800000001" are the same number; one without a country code is read as the site's own. */

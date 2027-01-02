@@ -23,6 +23,9 @@ goes in a metas table (key and value).
 | The agenda screen's link | `events.agenda_key` |
 | Tickets | `event_tickets`: one row a ticket, with its commerce product (`product_id`), price, limit, who it is for, early-bird price and end (UTC), zone (`EventProducts::ticketRows()`) |
 
+Another module can have its own screen for the hall at `/screen/{key}/…`: `EventScreens::key()` and `byKey()` give the key (`events.screen_key`) and its event, `event::screen.base` and `event::screen.tools` the shared style and script.
+It adds its page to one of the event's menus in its service provider, with `EventMenus::add($menu, $key, $entry)`; `$entry` gets the event and gives `label`, `url` and `icon`, or null when it isn't for this event.
+
 ## Registrations
 
 | What | Where |

@@ -121,10 +121,7 @@ class EventScreenController extends Controller
     /** The screen of a published event with the pack ticked; anything else looks missing. */
     private function byKey(string $key): Event
     {
-        $event = EventScreens::installed() ? Event::query()->with('organisation')->where('screen_key', $key)->first() : null;
-        abort_unless($event && $event->status !== Event::STATUS_DRAFT && $this->screens->isOn($event), 404);
-
-        return $event;
+        return $this->screens->byKey($key) ?? abort(404);
     }
 
     private function event(Request $request, string $uid): Event

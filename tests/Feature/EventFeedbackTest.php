@@ -313,7 +313,24 @@ class EventFeedbackTest extends TestCase
         $this->assertSame(['average' => 4.0, 'responses' => 1], $feedback->summary($event));
         $this->assertSame(4, $feedback->results($form)['responses']);
         // Typed by someone registered, without signing in.
-        $event->registrations()->create(['user_id' => $this->makeUser()->id, 'email' => 'Asha@example.test', 'status' => 'registered']);
+        $asha = $this->makeUser();
+        $event->registrations()->create(['user_id' => $asha->id, 'email' => 'Asha@example.test', 'phone' => '+91 98000 00001', 'status' => 'registered']);
+        $first = fn () => array_intersect_key(collect($feedback->forScreen($event)['questions'])->firstWhere('id', $question), ['average' => 0, 'responses' => 0]);
+        $this->assertSame(['average' => 2.5, 'responses' => 2], $first());
         $this->assertSame(2, $feedback->summary($event)['responses']);
+
+        // Again and again, by email, by mobile however it is written, or signed in: one person, one counts. Their
+        // newest one signed in, also when somebody types their email afterwards.
+        foreach ([[['email' => 'asha@example.test'], 1], [['email' => 'other@example.test', 'phone' => '+919800000001'], 2], [['user_id' => $asha->id], 5], [['email' => 'asha@example.test'], 1]] as $i => [$who, $rating]) {
+            EventFeedbackResponse::create($who + ['event_id' => $event->id, 'event_feedback_form_id' => $form->id, 'completed_at' => now()->addMinutes($i + 1)])
+                ->answers()->create(['event_feedback_question_id' => $question, 'rating' => $rating]);
+        }
+        $this->assertSame(['average' => 4.5, 'responses' => 2], $first());
+        $this->assertSame(2, $feedback->summary($event)['responses']);
+        $this->assertSame(8, $feedback->results($form)['responses']);
+        // Another form of the event counts by itself.
+        $food = $event->feedbackForms()->create(['title' => 'Food', 'status' => EventFeedbackForm::OPEN]);
+        EventFeedbackResponse::create(['user_id' => $asha->id, 'event_id' => $event->id, 'event_feedback_form_id' => $food->id, 'completed_at' => now()->addHour()]);
+        $this->assertSame(3, $feedback->summary($event)['responses']);
     }
 }

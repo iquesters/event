@@ -255,7 +255,7 @@ class PublicFeedbackApiTest extends TestCase
         $this->getJson(self::API.$this->event->uid)->assertNotFound();
     }
 
-    public function test_a_comment_of_someone_not_signed_in_always_waits_for_approval(): void
+    public function test_only_a_comment_of_someone_signed_in_and_registered_goes_on_without_approval(): void
     {
         $this->event->forceFill(['feature_screens' => true, 'screen_wall' => true, 'screen_approve' => false])->save();
         $mine = $this->start();
@@ -265,11 +265,18 @@ class PublicFeedbackApiTest extends TestCase
         $this->send($mine, 'POST', '/submit', ['wall' => true])->assertOk();
         $this->assertSame(EventScreens::WAITING, $this->response($mine)->wall_status);
 
-        Sanctum::actingAs($this->account('rahul@example.test', '+919800000001', 'Rahul Sen'));
-        $signedIn = $this->start();
-        $this->answerAll($signedIn);
-        $this->send($signedIn, 'POST', '/submit', ['wall' => true])->assertOk();
-        $this->assertSame(EventScreens::SHOWN, $this->response($signedIn)->wall_status);
+        // Signed in: any account may answer, only one registered for the event goes on at once.
+        $rahul = $this->account('rahul@example.test', '+919800000001', 'Rahul Sen');
+        Sanctum::actingAs($rahul);
+        foreach (['' => EventScreens::WAITING, 'cancelled' => EventScreens::WAITING, 'registered' => EventScreens::SHOWN] as $registration => $expected) {
+            if ($registration) {
+                $this->event->registrations()->updateOrCreate(['user_id' => $rahul->id], ['status' => $registration]);
+            }
+            $signedIn = $this->start();
+            $this->answerAll($signedIn);
+            $this->send($signedIn, 'POST', '/submit', ['wall' => true])->assertOk();
+            $this->assertSame($expected, $this->response($signedIn)->wall_status, $registration);
+        }
     }
 
     public function test_a_comment_is_on_the_screen_with_the_name_and_the_picture_only_when_asked_for(): void

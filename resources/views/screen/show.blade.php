@@ -7,18 +7,7 @@
     <title>{{ $event->title }}</title>
     <link rel="icon" href="{{ \Iquesters\UserInterface\Support\Assets::faviconUrl() }}">
     <style>
-        /* --u: a hundredth of the screen's longer side, less when it isn't 16:9. Everything is measured in it. */
-        :root { --u: min(1vw, 1.7778vh); --bg: #0b1020; --text: #f8fafc; --muted: #a5b0c8; --star: #fbbf24; --star-off: rgba(255, 255, 255, .22); --panel: #18203a;
-            --card-text: #f8fafc; --card-muted: #a5b0c8; --card-light: rgba(255, 255, 255, .3); --card-shadow: rgba(0, 0, 0, .45); --card: #2b3a6e; --side: #141c3a; --card-1: #1f4f6b; --side-1: #0d2937; --card-2: #4a3274; --side-2: #24163d; }
-        [data-theme="light"] { --bg: #f5f7fb; --text: #111827; --muted: #5b6478; --star: #e09a00; --star-off: #d6dae4; --panel: #fff; --card-text: #111827; --card-muted: #5b6478; --card-light: rgba(255, 255, 255, .9); --card-shadow: rgba(17, 24, 39, .28); --card: #dfe6f8; --side: #a9b6d8; --card-1: #d8eef0; --side-1: #9cc4c8; --card-2: #f8ead0; --side-2: #d8bf92; }
-        * { box-sizing: border-box; }
-        html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
-        .screen { position: relative; isolation: isolate; display: grid; grid-template: "about side" auto "stage side" minmax(0, 1fr) "foot foot" auto / minmax(0, 1fr) auto; height: 100vh; padding: calc(var(--u) * 2.2) calc(var(--u) * 3.6) calc(var(--u) * 1.3); gap: calc(var(--u) * 3.4) calc(var(--u) * 4.4); }
-        .about { grid-area: about; display: flex; align-items: center; gap: calc(var(--u) * 2.2); min-width: 0; }
-        .cover { flex: none; width: calc(var(--u) * 17); aspect-ratio: 16 / 9; object-fit: cover; border-radius: calc(var(--u) * 1.4); box-shadow: 0 0 0 calc(var(--u) * .18) rgba(255, 255, 255, .28), 0 calc(var(--u) * .8) calc(var(--u) * 2.4) rgba(0, 0, 0, .3); }
-        h1 { margin: 0; font-size: calc(var(--u) * 3); line-height: 1.12; font-weight: 700; letter-spacing: -.025em; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-        .when { margin-top: calc(var(--u) * .6); font-size: calc(var(--u) * 1.35); font-weight: 600; }
-        .org { margin-top: calc(var(--u) * .25); color: var(--muted); font-size: calc(var(--u) * 1.25); font-weight: 500; }
+        @include('event::screen.base')
         /* Five stars, filled up to the rating (--r). */
         .stars { display: inline-block; height: 1em; width: 5.4em; background: linear-gradient(90deg, var(--star) calc(var(--r, 0) * 20%), var(--star-off) 0); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 1.9l3 6.3 6.9.9-5.1 4.8 1.3 6.9L12 17.5l-6.1 3.3 1.3-6.9L2.1 9.1l6.9-.9z' stroke='%23000' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E") 0 0 / 20% 100% repeat-x; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 1.9l3 6.3 6.9.9-5.1 4.8 1.3 6.9L12 17.5l-6.1 3.3 1.3-6.9L2.1 9.1l6.9-.9z' stroke='%23000' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E") 0 0 / 20% 100% repeat-x; }
         .rating { flex: none; display: flex; align-items: center; justify-content: center; gap: calc(var(--u) * .8); padding: calc(var(--u) * 1.1) calc(var(--u) * .8); border-radius: calc(var(--u) * 1.6); background: var(--panel-solid, var(--panel)); white-space: nowrap; }
@@ -35,7 +24,6 @@
         .rating .score { font-size: calc(var(--u) * 2.7); line-height: 1; font-weight: 700; letter-spacing: -.03em; }
         .rating .stars { display: block; font-size: calc(var(--u) * 1); }
         .rating .count { margin-top: calc(var(--u) * .4); color: var(--muted); font-size: calc(var(--u) * .95); font-weight: 500; }
-        .stage { grid-area: stage; position: relative; min-height: 0; margin-bottom: calc(var(--u) * 1.2); }
         .scene { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; opacity: 0; transition: opacity .8s ease; }
         .scene.on { opacity: 1; }
         .slide h2 { font-size: calc(var(--u) * 4.2); font-weight: 700; letter-spacing: -.025em; margin: 0 0 calc(var(--u) * 1.4); line-height: 1.1; }
@@ -44,15 +32,12 @@
            their side and their underside, which is the front repeated step by step behind itself (--lean: to which side). */
         .wall { justify-content: flex-start; }
         .wall-title { flex: none; margin: 0 0 calc(var(--u) * .9); font-size: calc(var(--u) * 1.4); font-weight: 600; letter-spacing: -.01em; }
-        .flow { position: relative; flex: 1; min-height: 0; margin: 0 calc(var(--u) * -3.6); overflow: hidden; -webkit-mask-image: linear-gradient(transparent, #000 10%, #000 86%, transparent); mask-image: linear-gradient(transparent, #000 10%, #000 86%, transparent); }
-        .space { position: absolute; inset: 0 3vw 0 3.1vw; perspective: 72vw; }
         .post { position: absolute; top: 0; padding: calc(var(--u) * 1.1) calc(var(--u) * .5) calc(var(--u) * 1); transform-style: preserve-3d; will-change: transform; transition: opacity .7s ease; }
         .post.gone { opacity: 0; }
         /* On the block's edge, at another place on each (--x, --y), in front of it. */
         .post .emoji { position: absolute; left: var(--x); top: var(--y); margin: calc(var(--u) * -1.35) 0 0 calc(var(--u) * -1.35); font-size: calc(var(--u) * 2.7); transform: translateZ(calc(var(--u) * 1.4)); }
         .bubble { position: relative; transform-style: preserve-3d; background: linear-gradient(165deg, var(--card-light), transparent 46%) var(--front); color: var(--card-text); border-radius: calc(var(--u) * 1.3); padding: calc(var(--u) * 1) calc(var(--u) * 1.3) calc(var(--u) * .9);
-            box-shadow: inset 0 calc(var(--u) * .09) 0 var(--card-light), inset 0 calc(var(--u) * -.1) calc(var(--u) * .2) rgba(0, 0, 0, .18), calc(var(--u) * 0.055 * var(--lean)) calc(var(--u) * 0.075) 0 var(--depth), calc(var(--u) * 0.110 * var(--lean)) calc(var(--u) * 0.150) 0 var(--depth), calc(var(--u) * 0.165 * var(--lean)) calc(var(--u) * 0.225) 0 var(--depth), calc(var(--u) * 0.220 * var(--lean)) calc(var(--u) * 0.300) 0 var(--depth), calc(var(--u) * 0.275 * var(--lean)) calc(var(--u) * 0.375) 0 var(--depth), calc(var(--u) * 0.330 * var(--lean)) calc(var(--u) * 0.450) 0 var(--depth), calc(var(--u) * 0.385 * var(--lean)) calc(var(--u) * 0.525) 0 var(--depth), calc(var(--u) * 0.440 * var(--lean)) calc(var(--u) * 0.600) 0 var(--depth), calc(var(--u) * 0.495 * var(--lean)) calc(var(--u) * 0.675) 0 var(--depth), calc(var(--u) * 0.550 * var(--lean)) calc(var(--u) * 0.750) 0 var(--depth), calc(var(--u) * 0.605 * var(--lean)) calc(var(--u) * 0.825) 0 var(--depth), calc(var(--u) * 0.660 * var(--lean)) calc(var(--u) * 0.900) 0 var(--depth), calc(var(--u) * 0.715 * var(--lean)) calc(var(--u) * 0.975) 0 var(--depth), calc(var(--u) * .9 * var(--lean)) calc(var(--u) * 2.3) calc(var(--u) * 2) var(--card-shadow); }
-        .tone-0 { --front: var(--card); --depth: var(--side); } .tone-1 { --front: var(--card-1); --depth: var(--side-1); } .tone-2 { --front: var(--card-2); --depth: var(--side-2); }
+            box-shadow: var(--solid); }
         .post .text { margin: 0; font-size: calc(var(--u) * 1.12); line-height: 1.45; font-weight: 500; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; white-space: pre-line; }
         .post .who { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--u) * .8); margin-top: calc(var(--u) * .55); }
         .post .person { display: flex; align-items: center; gap: calc(var(--u) * .6); min-width: 0; }
@@ -64,13 +49,6 @@
         .stream { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
         .stream > * { position: absolute; bottom: 0; opacity: 0; will-change: transform, opacity; }
         .stream .star { width: 1em; height: 1em; background: var(--star); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 1.9l3 6.3 6.9.9-5.1 4.8 1.3 6.9L12 17.5l-6.1 3.3 1.3-6.9L2.1 9.1l6.9-.9z' stroke='%23000' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 1.9l3 6.3 6.9.9-5.1 4.8 1.3 6.9L12 17.5l-6.1 3.3 1.3-6.9L2.1 9.1l6.9-.9z' stroke='%23000' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat; }
-        /* A new comment: a party popper in both lower corners, over everything but the QR code, for a few seconds. */
-        .party { position: absolute; inset: 0; z-index: 3; overflow: hidden; pointer-events: none; }
-        .party > * { position: absolute; left: 0; top: 0; will-change: transform, opacity; }
-        .party .popper { font-size: calc(var(--u) * 7); line-height: 1; }
-        .party .paper { width: calc(var(--u) * .95); height: calc(var(--u) * 1.45); border-radius: calc(var(--u) * .16); }
-        .party .paper.dot { height: calc(var(--u) * .95); border-radius: 50%; }
-        .party .paper.ribbon { width: calc(var(--u) * .45); height: calc(var(--u) * 2.9); border-radius: calc(var(--u) * .2); }
         /* The rating, the questions and the QR code: the same width, the same gap. */
         .side { grid-area: side; display: flex; flex-direction: column; justify-content: center; gap: calc(var(--u) * 1.6); width: calc(var(--u) * 15.8); }
         /* Some questions and their ratings; one after the other turns over to another question. --panel-solid: faces rise behind it. */
@@ -90,11 +68,8 @@
         aside .qr > * { width: 100% !important; height: auto !important; display: block; }
         aside .hint { margin-top: calc(var(--u) * .7); font-size: calc(var(--u) * 1.2); line-height: 1.2; font-weight: 700; letter-spacing: -.01em; }
         aside .link { margin-top: calc(var(--u) * .3); color: #6a6270; font-size: calc(var(--u) * .68); line-height: 1.35; overflow-wrap: anywhere; }
-        footer { grid-area: foot; display: flex; justify-content: flex-end; align-items: center; min-height: calc(var(--u) * 2.4); color: var(--muted); font-size: calc(var(--u) * 1.2); }
-        .empty { font-size: calc(var(--u) * 3); font-weight: 700; text-wrap: balance; }
         /* A screen that stands upright: the comments in two columns, the ratings and the QR code side by side below them. */
         @media (orientation: portrait) {
-            :root { --u: min(1.7778vw, 1vh); }
             .screen { grid-template: "about about" auto "stage stage" minmax(0, 1fr) "rating qr" minmax(0, auto) "ask qr" minmax(0, auto) "foot foot" auto / minmax(0, 1fr) auto; gap: calc(var(--u) * 1.6); padding: calc(var(--u) * 3) calc(var(--u) * 3) calc(var(--u) * 1.3); }
             .side { display: contents; }
             .stage { margin: calc(var(--u) * 1.6) 0 calc(var(--u) * .6); }
@@ -166,15 +141,10 @@
     // again, so nothing jumps. A failed ask keeps the last data showing. Slides and the wall take turns.
     const DATA_URL = @json($dataUrl);
     const FACES = @json(\Iquesters\Event\Support\RatingStyle::FACES);
-    const $ = (id) => document.getElementById(id);
+    @include('event::screen.tools')
     let data = null, scenes = [], shown = null, left = 0, qrFor = null, slidesFor = null, slides = [];
 
-    const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
     const set = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
-    /** The screen stands upright. */
-    const tall = matchMedia('(orientation: portrait)');
-    /** --u in pixels. */
-    const unit = () => tall.matches ? Math.min(innerWidth * .017778, innerHeight / 100) : Math.min(innerWidth / 100, innerHeight * .017778);
 
     /** The face of a rating; "turn" counts through its faces, so cards beside each other differ. */
     const face = (box, rating, turn = 0) => {
@@ -384,44 +354,6 @@
 
         return {
             of(posts) { ratings = posts.map((p) => p.rating).filter((r) => r >= HAPPY); on = posts.length > 0; },
-        };
-    })();
-
-    // ---- The party poppers: paper flies out of both lower corners to the middle and falls down.
-    const party = (() => {
-        const box = $('party'), COLOURS = ['#FFC93C', '#FF5A7A', '#4CD4A9', '#5AB8FF', '#FFFFFF', '#FF9F45', '#C58BFF'], between = (a, b) => a + Math.random() * (b - a);
-        let last = -Infinity;
-
-        function paper(right) {
-            const n = el('span', 'paper ' + ['', '', 'dot', 'ribbon'][Math.floor(Math.random() * 4)]), u = unit();
-            n.style.background = COLOURS[Math.floor(Math.random() * COLOURS.length)];
-            box.append(n);
-            // Thrown, slowed down by the air, pulled down.
-            const way = right ? -1 : 1, from = [right ? innerWidth - 7 * u : 7 * u, innerHeight - 7 * u], angle = between(28, 82) * Math.PI / 180, speed = between(55, 150) * u;
-            const spin = [between(-900, 900), between(-900, 900), between(-500, 500)], seconds = between(2.6, 4.2), frames = [];
-            for (let f = 0; f <= 12; f++) {
-                const t = f / 12 * seconds, air = (1 - Math.exp(-2.1 * t)) / 2.1;
-                const x = from[0] + way * Math.cos(angle) * speed * air + Math.sin(t * 4 + spin[2]) * u, y = from[1] - Math.sin(angle) * speed * air + 7.5 * u * t * t;
-                frames.push({ transform: `translate3d(${x}px, ${y}px, 0) rotateX(${spin[0] * t / seconds}deg) rotateY(${spin[1] * t / seconds}deg) rotateZ(${spin[2] * t / seconds}deg)`, opacity: f < 10 ? 1 : (12 - f) / 2 });
-            }
-            n.animate(frames, { duration: seconds * 1000, easing: 'linear' }).onfinish = () => n.remove();
-        }
-
-        function popper(right) {
-            // The emoji opens to the upper right; the one on the right is mirrored.
-            const n = el('span', 'popper', '🎉'), u = unit(), x = right ? innerWidth - 8.4 * u : 1.2 * u, y = innerHeight - 8.6 * u, at = (dx, dy, scale, turn) => `translate3d(${x + (right ? -dx : dx) * u}px, ${y + dy * u}px, 0) scale(${right ? -scale : scale}, ${scale}) rotate(${turn}deg)`;
-            box.append(n);
-            n.animate([
-                { transform: at(-9, 9, .6, 30), opacity: 0 }, { transform: at(0, 0, 1, 0), opacity: 1, offset: .1 }, { transform: at(-.8, .8, .88, -6), opacity: 1, offset: .15 },
-                { transform: at(.5, -.5, 1.18, 5), opacity: 1, offset: .19 }, { transform: at(0, 0, 1, 0), opacity: 1, offset: .26 }, { transform: at(0, 0, 1, 0), opacity: 1, offset: .82 }, { transform: at(-9, 9, .7, 20), opacity: 0 },
-            ], { duration: 3200, easing: 'ease-out' }).onfinish = () => n.remove();
-        }
-
-        /** Several new comments at once: one blast. */
-        return () => {
-            if (performance.now() - last < 5000 || document.hidden) return;
-            last = performance.now();
-            [false, true].forEach((right) => { popper(right); setTimeout(() => { for (let i = 0; i < 75; i++) paper(right); }, 560); });
         };
     })();
 

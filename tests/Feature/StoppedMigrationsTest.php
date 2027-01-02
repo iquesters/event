@@ -105,6 +105,28 @@ class StoppedMigrationsTest extends TestCase
         $forms->up();
     }
 
+    public function test_rating_looks_and_names_on_the_screen_on_old_rows(): void
+    {
+        $event = $this->oldRow('events', []);
+        $rating = $this->oldRow('event_feedback_questions', ['event_id' => $event, 'type' => 'rating']);
+        $text = $this->oldRow('event_feedback_questions', ['event_id' => $event, 'type' => 'text']);
+        $comment = $this->oldRow('event_feedback_responses', ['event_id' => $event, 'user_id' => 5, 'wall' => true]);
+        $looks = $this->migration('2027_01_02_000002_add_rating_style_to_event_feedback_questions');
+        $names = $this->migration('2027_01_02_000003_add_wall_name_to_event_feedback_responses');
+
+        $looks->down();
+        $names->down();
+        $this->assertFalse(Schema::hasColumn('event_feedback_questions', 'rating_style') || Schema::hasColumn('event_feedback_responses', 'wall_name'));
+
+        $this->stopAndRunAgain($looks, '/^update `event_feedback_questions`/');
+        $this->assertSame([$rating => 'stars', $text => null], DB::table('event_feedback_questions')->where('event_id', $event)->orderBy('id')->pluck('rating_style', 'id')->all());
+
+        // Twice: the second time there is nothing to do. Nobody was asked about their picture.
+        $names->up();
+        $names->up();
+        $this->assertSame([1, 0], [(int) DB::table('event_feedback_responses')->where('id', $comment)->value('wall'), (int) DB::table('event_feedback_responses')->where('id', $comment)->value('wall_name')]);
+    }
+
     private function migration(string $name): object
     {
         return require __DIR__."/../../database/migrations/{$name}.php";

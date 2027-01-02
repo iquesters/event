@@ -2,10 +2,12 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
-/** Whether a comment stands on the event's screen with the person's name. So far the form said it does. */
+/**
+ * Whether a comment stands on the event's screen with the person's name and picture. Not so for the
+ * comments there are already: those people were asked about their name only, never about their picture.
+ */
 return new class extends Migration
 {
     public function up(): void
@@ -15,8 +17,6 @@ return new class extends Migration
                 $table->boolean('wall_name')->default(false)->after('wall');
             });
         }
-        // By itself: it may have stopped just after the column was made.
-        DB::table('event_feedback_responses')->where('wall', true)->update(['wall_name' => true]);
     }
 
     public function down(): void

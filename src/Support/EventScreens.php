@@ -142,11 +142,27 @@ class EventScreens
     /** The screen's address, made the first time it is asked for. */
     public function url(Event $event): string
     {
+        return route('events.screen', $this->key($event));
+    }
+
+    /** The key in the address of the event's screens, also of other modules (/screen/{key}/…). */
+    public function key(Event $event): string
+    {
         if (! $event->screen_key) {
-            $event->forceFill(['screen_key' => Str::random(32)])->save();
+            // Asked for twice at the same moment: the first key made is the one both get.
+            Event::query()->whereKey($event->id)->whereNull('screen_key')->toBase()->update(['screen_key' => Str::random(32)]);
+            $event->setAttribute('screen_key', Event::query()->whereKey($event->id)->value('screen_key'))->syncOriginalAttribute('screen_key');
         }
 
-        return route('events.screen', $event->screen_key);
+        return $event->screen_key;
+    }
+
+    /** The event whose screen has this key: a published one with the pack ticked; null: there is no such screen. */
+    public function byKey(string $key): ?Event
+    {
+        $event = self::installed() ? Event::query()->with('organisation')->where('screen_key', $key)->first() : null;
+
+        return $event && $event->status !== Event::STATUS_DRAFT && $this->isOn($event) ? $event : null;
     }
 
     /** The settings form's values. */
