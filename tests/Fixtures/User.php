@@ -16,4 +16,12 @@ class User extends Authenticatable
     protected $guarded = [];
 
     protected $guard_name = 'web';
+
+    /** @var array<int, string> the pictures of accounts in a test (user-management has pictureUrl()) */
+    public static array $pictures = [];
+
+    public function pictureUrl(): ?string
+    {
+        return self::$pictures[$this->getKey()] ?? null;
+    }
 }

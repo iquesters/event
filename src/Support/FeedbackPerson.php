@@ -70,15 +70,27 @@ final class FeedbackPerson
     {
         $name = match (true) {
             $response->user_id !== null => $response->user?->name,
-            self::isBoth($response) => $response->matchedUser->name,
+            self::isOneAccount($response) => $response->matchedUser->name,
             default => $response->getMeta(EventFeedbackResponse::NAME),
         };
 
         return filled($name) ? (string) $name : null;
     }
 
-    /** Is this account the one of the email and of the mobile typed? */
-    private static function isBoth(EventFeedbackResponse $response): bool
+    /** The picture of the account known() names, if it has one. */
+    public static function picture(EventFeedbackResponse $response): ?string
+    {
+        $account = match (true) {
+            $response->user_id !== null => $response->user,
+            self::isOneAccount($response) => $response->matchedUser,
+            default => null,
+        };
+
+        return $account && method_exists($account, 'pictureUrl') ? $account->pictureUrl() : null;
+    }
+
+    /** Are the email and the mobile typed both the same account's? */
+    public static function isOneAccount(EventFeedbackResponse $response): bool
     {
         $account = $response->matched_user_id ? $response->matchedUser : null;
 
@@ -93,9 +105,8 @@ final class FeedbackPerson
      */
     public static function account(Event $event, string $email, string $phone): ?Model
     {
-        $digits = self::digits($phone);
         $accounts = UserModel::query()->where('email', $email)
-            ->orWhereIn('phone', array_unique([$phone, '+'.$digits, $digits]))
+            ->orWhereIn('phone', self::spellings($phone))
             ->limit(5)->get();
         if ($accounts->count() > 1) {
             $registered = EventRegistration::query()->where('event_id', $event->id)->where('status', EventRegistration::STATUS_REGISTERED)
@@ -104,6 +115,14 @@ final class FeedbackPerson
         }
 
         return $accounts->first();
+    }
+
+    /** @return string[] how this number may be stored */
+    public static function spellings(string $phone): array
+    {
+        $digits = self::digits($phone);
+
+        return array_values(array_unique(array_filter([$phone, Phone::format(...Phone::split($phone)), '+'.$digits, $digits])));
     }
 
     /** "+91 98000 00001" and "+919800000001" are the same number; one without a country code is read as the site's own. */

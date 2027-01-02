@@ -72,6 +72,39 @@ class StoppedMigrationsTest extends TestCase
         }
     }
 
+    public function test_feedback_forms(): void
+    {
+        $forms = $this->migration('2027_01_02_000001_event_feedback_forms');
+        $forms->down();
+        $event = $this->oldRow('events', []);
+        $this->oldRow('event_feedback_questions', ['event_id' => $event]);
+        foreach ([5, 6] as $user) {
+            $this->oldRow('event_feedback_responses', ['event_id' => $event, 'user_id' => $user, 'created_at' => '2026-12-01 10:00:00']);
+        }
+        $users = fn () => DB::table('event_feedback_responses')->where('event_id', $event)->orderBy('id')->pluck('user_id')->map(fn ($id) => (int) $id)->all();
+
+        // Stopped after the columns, between two indexes, and before the last table change.
+        foreach (['/modify `user_id`/', '/add index `event_feedback_responses_user_id_index`/', '/drop index `event_feedback_responses_event_id_user_id_unique`/'] as $at) {
+            $this->stopAndRunAgain($forms, $at);
+            $form = DB::table('event_feedback_forms')->where('event_id', $event)->sole();
+            $this->assertSame([$form->id], DB::table('event_feedback_questions')->where('event_id', $event)->pluck('event_feedback_form_id')->all());
+            $this->assertSame([5, 6], $users());
+            $this->assertSame(2, DB::table('event_feedback_responses')->where('event_feedback_form_id', $form->id)->where('completed_at', '2026-12-01 10:00:00')->count());
+            $this->assertFalse(Schema::hasIndex('event_feedback_responses', ['event_id', 'user_id'], 'unique'));
+            $this->assertContains(['event_feedback_form_id'], array_column(Schema::getForeignKeys('event_feedback_responses'), 'columns'));
+
+            // Back: a guest's and a second one of the same person have no place there.
+            foreach ([null, 5] as $user) {
+                $this->oldRow('event_feedback_responses', ['event_id' => $event, 'event_feedback_form_id' => $form->id, 'user_id' => $user]);
+            }
+            $this->stopAndRunAgain($forms, '/drop index `event_feedback_responses_user_id_index`/', 'down');
+            $this->assertSame([5, 6], $users());
+            $this->assertTrue(Schema::hasIndex('event_feedback_responses', ['event_id', 'user_id'], 'unique'));
+            $this->assertFalse(Schema::hasTable('event_feedback_forms') || Schema::hasColumn('event_feedback_responses', 'email'));
+        }
+        $forms->up();
+    }
+
     private function migration(string $name): object
     {
         return require __DIR__."/../../database/migrations/{$name}.php";

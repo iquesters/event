@@ -89,6 +89,14 @@ class AccountDataTest extends TestCase
         // Also what they typed without signing in.
         $typed = EventFeedbackResponse::create(['event_id' => $pastEvent->id, 'matched_user_id' => $user->id, 'email' => $user->email, 'phone' => '+91 98000 00001']);
         $typed->setMeta(EventFeedbackResponse::IP_ADDRESS, '203.0.113.7');
+        // And what was never matched: closed after the first page, or looked up too often.
+        $user->forceFill(['phone' => '+919800000044'])->save();
+        $unmatched = [
+            EventFeedbackResponse::create(['event_id' => $pastEvent->id, 'email' => mb_strtolower($user->email)]),
+            EventFeedbackResponse::create(['event_id' => $pastEvent->id, 'email' => 'another@example.test', 'phone' => '+91 98000 00044']),
+        ];
+        $unmatched[1]->setMeta(EventFeedbackResponse::NAME, 'Asha Roy');
+        $someone = EventFeedbackResponse::create(['event_id' => $pastEvent->id, 'email' => 'mira@example.test', 'phone' => '+91 98000 00045']);
         $other = $this->registration($pastEvent, $this->makeUser()->id, ['name' => 'Mira Sen']);
 
         AccountLifecycle::erase($user->id);
@@ -107,6 +115,11 @@ class AccountDataTest extends TestCase
         $this->assertTrue(EventFeedbackResponse::query()->where('user_id', $user->id)->value('anonymous'));
         $typed = $typed->fresh();
         $this->assertSame([true, null, null, null, 0], [$typed->anonymous, $typed->email, $typed->phone, $typed->matched_user_id, $typed->metas()->count()]);
+        foreach ($unmatched as $response) {
+            $response = $response->fresh();
+            $this->assertSame([true, null, null, 0], [$response->anonymous, $response->email, $response->phone, $response->metas()->count()]);
+        }
+        $this->assertSame('mira@example.test', $someone->fresh()->email);
         $this->assertSame('Mira Sen', $other->fresh()->name);
     }
 

@@ -28,7 +28,7 @@ use Iquesters\Foundation\System\Http\ApiResponse;
  *   GET   /public/feedback/responses/{uid}                   where they were (the page was opened again)
  *   PATCH /public/feedback/responses/{uid}                   mobile, name (or the email again)
  *   PUT   /public/feedback/responses/{uid}/answers/{question}  {value} or {skip: true}
- *   POST  /public/feedback/responses/{uid}/submit            {anonymous?, wall?}
+ *   POST  /public/feedback/responses/{uid}/submit            {wall?}
  *
  * The calls for a response need its token in the header X-Feedback-Token.
  */
@@ -45,22 +45,25 @@ class PublicFeedbackApiController extends Controller
             return ApiResponse::notFound('This feedback form was not found.');
         }
         $user = $this->viewer($request);
-        $reason = $this->feedback->formClosedReason($form);
+        $closed = $this->feedback->formClosed($form);
         $questions = $form->questions()->get();
 
         return ApiResponse::success([
             'form' => $form->uid,
             'title' => $form->title,
-            'event' => ['uid' => $form->event->uid, 'title' => $form->event->title, 'organisation' => $form->event->organisation?->name],
-            'open' => $reason === null,
-            'reason' => $reason,
-        ] + ($reason !== null ? [] : [
+            'event' => ['uid' => $form->event->uid, 'title' => $form->event->title, 'organisation' => $form->event->organisation?->name, 'cover_url' => $form->event->coverUrl()],
+            'open' => $closed === null,
+            'reason_title' => $closed['title'] ?? null,
+            'reason' => $closed['text'] ?? null,
+        ] + ($closed !== null ? [] : [
             'step' => $this->flow->step($user),
             'name' => $user?->name,
-            'pages' => $this->flow->fields(),
+            'pages' => $this->flow->fields($form),
             'questions' => $questions->map(fn (EventFeedbackQuestion $q) => [
                 'id' => $q->id,
                 'type' => $q->type,
+                // How a rating looks: stars, emoji, numbers or words (its options have the labels).
+                'rating_style' => $q->type === EventFeedbackQuestion::TYPE_RATING ? $q->ratingStyle() : null,
                 'required' => $q->required,
                 'field' => ['id' => 'value'] + EventForms::feedbackQuestion($q),
             ])->all(),
@@ -111,7 +114,7 @@ class PublicFeedbackApiController extends Controller
     public function submit(Request $request, string $uid): JsonResponse
     {
         return $this->mine($request, $uid, function (EventFeedbackResponse $response) use ($request) {
-            $this->flow->submit($response, $request->boolean('anonymous'), $request->boolean('wall'));
+            $this->flow->submit($response, $request->boolean('wall'), $request->boolean('wall_name'));
 
             return ApiResponse::success(null, 'Thank you for your feedback.');
         });

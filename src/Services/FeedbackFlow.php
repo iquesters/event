@@ -26,8 +26,9 @@ use Iquesters\Foundation\System\Traits\Loggable;
 /**
  * A feedback form filled in page by page by anyone: email (with the checkbox), mobile, name,
  * then a question on each page, and Submit. Each page is saved at once, so a feedback nobody
- * finished is kept too. What we know already isn't asked: someone signed in, or an email or
- * mobile of an account.
+ * finished is kept too. What we know already isn't asked: someone signed in, or an email and a
+ * mobile that are both the same account's. Only one of them is an account's: the name is asked as
+ * for everyone else, or the next page would say who has an account.
  *
  * The activity log has none of this: it would say who gave an anonymous feedback.
  */
@@ -58,7 +59,7 @@ class FeedbackFlow
         return match (true) {
             blank($response?->email) && blank($user?->email) => self::EMAIL,
             blank($response?->phone) && blank($user?->phone) => self::PHONE,
-            $user === null && ! $response->matched_user_id && blank($response->getMeta(EventFeedbackResponse::NAME)) => self::NAME,
+            $user === null && ! FeedbackPerson::isOneAccount($response) && blank($response->getMeta(EventFeedbackResponse::NAME)) => self::NAME,
             default => self::QUESTIONS,
         };
     }
@@ -108,7 +109,7 @@ class FeedbackFlow
         $typed = $this->typed($field, $request->all());
 
         if ($field === self::NAME) {
-            if ($response->matched_user_id) {
+            if (FeedbackPerson::isOneAccount($response)) {
                 throw new \DomainException('Nothing to save.');
             }
 
@@ -160,7 +161,7 @@ class FeedbackFlow
      * @throws \DomainException
      * @throws ValidationException the required questions without an answer, under q{id}
      */
-    public function submit(EventFeedbackResponse $response, bool $anonymous, bool $wall): void
+    public function submit(EventFeedbackResponse $response, bool $wall, bool $wallName): void
     {
         $this->mustBeOpen($response->form);
         if ($this->step($response->user, $response) !== self::QUESTIONS) {
@@ -179,8 +180,8 @@ class FeedbackFlow
             $wallStatus = EventScreens::WAITING;
         }
         $this->save($response, [
-            'anonymous' => $anonymous && $event->feedback_anonymous,
             'wall' => $wallStatus !== null,
+            'wall_name' => $wallStatus !== null && $wallName,
             'wall_status' => $wallStatus,
             'completed_at' => now(),
         ]);
@@ -188,9 +189,11 @@ class FeedbackFlow
         static::logInfo('Feedback finished', ['form' => $response->form->uid, 'response' => $response->uid]);
     }
 
-    /** The fields (a form schema's) of the pages before the questions. */
-    public function fields(): array
+    /** The fields (a form schema's) of the pages before the questions. The site makes "Terms" and "Privacy Notice" links. */
+    public function fields(EventFeedbackForm $form): array
     {
+        $organisation = $form->event->organisation?->name;
+
         return [
             self::EMAIL => [['id' => 'email', 'label' => 'Email', 'type' => 'email', 'required' => true, 'maxLength' => 255]],
             self::PHONE => [
@@ -198,7 +201,7 @@ class FeedbackFlow
                 ['id' => 'phone', 'label' => (string) ConfProvider::from(Module::EVENT)->mobile_label, 'type' => 'tel', 'required' => true, 'maxLength' => 25, 'codeField' => 'phone_code'],
             ],
             self::NAME => [['id' => 'name', 'label' => 'Your name', 'type' => 'text', 'required' => true, 'maxLength' => 120]],
-            'consent' => [['id' => 'consent', 'label' => 'Save my details with my feedback', 'type' => 'checkbox', 'required' => true]],
+            'consent' => [['id' => 'consent', 'label' => 'I agree to the Terms and Privacy Notice.'.($organisation ? " My details are collected on behalf of {$organisation}." : ''), 'type' => 'checkbox', 'required' => true]],
         ];
     }
 
@@ -232,8 +235,8 @@ class FeedbackFlow
 
     private function mustBeOpen(EventFeedbackForm $form): void
     {
-        if ($reason = $this->feedback->formClosedReason($form)) {
-            throw new \DomainException($reason);
+        if ($closed = $this->feedback->formClosed($form)) {
+            throw new \DomainException($closed['text']);
         }
     }
 }

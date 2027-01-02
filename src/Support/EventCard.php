@@ -137,7 +137,7 @@ final class EventCard
             ...array_map(fn (string $pack) => EventFeatures::PACKS[$pack][0] ?? null, EventFeatures::of($event)),
             $event->is_paid && $event->paid('with_membership', false) ? 'Membership included' : null,
             $event->is_paid && $event->paid('ask_donation', false) ? 'Asks for a donation' : null,
-            $event->feedback_enabled ? ($event->feedback_anonymous ? 'Feedback (may be anonymous)' : 'Feedback') : null,
+            $event->feedback_enabled ? 'Feedback' : null,
         ]));
     }
 }

@@ -2,14 +2,20 @@
 
 namespace Iquesters\Event\Tests\Feature;
 
+use Iquesters\Event\Enums\Module;
 use Iquesters\Event\Models\Event;
+use Iquesters\Event\Models\EventFeedbackForm;
 use Iquesters\Event\Models\EventFeedbackQuestion;
 use Iquesters\Event\Models\EventFeedbackResponse;
 use Iquesters\Event\Support\EventFeedback;
+use Iquesters\Event\Support\EventForms;
 use Iquesters\Event\Support\EventRegistrar;
 use Iquesters\Event\Support\EventTables;
+use Iquesters\Event\Support\FeedbackCard;
+use Iquesters\Event\Support\FeedbackPerson;
 use Iquesters\Event\Support\FeedbackPresets;
 use Iquesters\Event\Tests\TestCase;
+use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Organisation\Models\Organisation;
 
 class EventFeedbackTest extends TestCase
@@ -180,6 +186,113 @@ class EventFeedbackTest extends TestCase
         $this->assertSame(6, $event->feedbackQuestions()->count());
     }
 
+    public function test_a_form_has_at_most_as_many_questions_as_the_super_admin_sets(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $form = $this->startedEvent($organisation)->feedbackForms()->sole();
+        $page = "/events/manage/feedback/{$form->uid}/questions";
+        $this->actingAs($this->memberOf($organisation, 'admin'));
+        $rows = fn (int $n) => ['questions' => array_map(fn ($i) => ['title' => "Question {$i}", 'type' => 'yes_no'], range(1, $n))];
+
+        $this->get($page)->assertOk()->assertSee('about 7 questions')->assertSee('at most 30');
+        $this->putJson($page, $rows(31))->assertJsonValidationErrors(['questions' => 'at most 30 questions']);
+        $this->putJson($page, $rows(9))->assertOk();
+
+        ConfProvider::from(Module::EVENT)->update(['feedback_max_questions' => 8]);
+        // The form keeps its nine and can be changed, but it gets no tenth.
+        $this->putJson($page, $rows(9))->assertOk();
+        $this->putJson($page, $rows(10))->assertJsonValidationErrors(['questions' => 'at most 9 questions']);
+        $this->putJson($page, $rows(8))->assertOk();
+        $this->putJson($page, $rows(9))->assertJsonValidationErrors(['questions' => 'at most 8 questions']);
+    }
+
+    public function test_the_organiser_chooses_how_a_rating_looks(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $event = $this->startedEvent($organisation);
+        $form = $event->feedbackForms()->sole();
+        $page = "/events/manage/feedback/{$form->uid}";
+        $this->actingAs($this->memberOf($organisation, 'admin'));
+        $this->assertSame(['stars', null], [$event->feedbackQuestions()->first()->rating_style, $event->feedbackQuestions()->get()->last()->rating_style]);
+
+        $this->putJson("{$page}/questions", ['questions' => [
+            ['title' => 'Overall', 'type' => 'rating.emoji', 'required' => true],
+            ['title' => 'Food', 'type' => 'rating.words', 'required' => true],
+            ['title' => 'Venue', 'type' => 'rating.numbers', 'required' => true],
+            // A page opened before the looks came.
+            ['title' => 'Music', 'type' => 'rating', 'required' => true],
+            ['title' => 'Again?', 'type' => 'yes_no'],
+        ]])->assertOk();
+        $this->assertSame(['emoji', 'words', 'numbers', 'stars', null], $form->questions()->pluck('rating_style')->all());
+        $this->assertSame(['rating', 'rating', 'rating', 'rating', 'yes_no'], $form->questions()->pluck('type')->all());
+        $this->putJson("{$page}/questions", ['questions' => [['title' => 'Overall', 'type' => 'rating.hearts']]])->assertUnprocessable();
+        $this->get("{$page}/questions")->assertOk()->assertSee('rating.emoji', false);
+
+        // People see the labels of the look, best first; the value stays 5 to 1.
+        $options = fn (string $title) => array_column(EventForms::feedbackQuestion($form->questions()->firstWhere('title', $title))['options'], 'label', 'value');
+        $this->assertSame([5 => '😍', 4 => '🙂', 3 => '😐', 2 => '🙁', 1 => '😡'], $options('Overall'));
+        $this->assertSame([5 => 'Excellent', 4 => 'Very good', 3 => 'Good', 2 => 'Fair', 1 => 'Poor'], $options('Food'));
+        $this->assertSame([5 => '5', 4 => '4', 3 => '3', 2 => '2', 1 => '1'], $options('Venue'));
+        $this->getJson('/api/event/v1/public/feedback/'.$form->uid)->assertOk()
+            ->assertJsonPath('response_schema.data.questions.0.rating_style', 'emoji')
+            ->assertJsonPath('response_schema.data.questions.4.rating_style', null);
+
+        $answers = $form->questions()->get()->mapWithKeys(fn ($q) => [$q->id => $q->type === 'rating' ? 4 : true])->all();
+        $response = app(EventFeedback::class)->submit($this->attendee($organisation, $event), $event, $answers);
+        $this->assertSame(4.0, app(EventFeedback::class)->results($form)['overall']);
+        $this->get("{$page}/results")->assertOk()->assertSee('😍')->assertSee('Excellent');
+        $this->assertSame(['🙂', 'Very good', '4', '★★★★☆', 'Yes'], array_column(FeedbackCard::openedResponse($response->fresh(), FeedbackPerson::at($event), false)['answers_list'], 'answer'));
+    }
+
+    public function test_a_question_has_a_description_under_it(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $event = $this->startedEvent($organisation);
+        $form = $event->feedbackForms()->sole();
+        $page = "/events/manage/feedback/{$form->uid}/questions";
+        $this->actingAs($this->memberOf($organisation, 'admin'));
+
+        $this->putJson($page, ['questions' => [
+            ['title' => 'Food', 'description' => '  Taste, choice and waiting time. ', 'type' => 'rating.stars', 'required' => true],
+            ['title' => 'Again?', 'description' => '  ', 'type' => 'yes_no'],
+        ]])->assertOk();
+        $this->assertSame(['Taste, choice and waiting time.', null], $form->questions()->pluck('description')->all());
+        $this->putJson($page, ['questions' => [['title' => 'Food', 'description' => str_repeat('x', 256), 'type' => 'rating.stars']]])->assertUnprocessable();
+        $this->get($page)->assertOk()->assertSee('Taste, choice and waiting time.');
+
+        $questions = $this->getJson('/api/event/v1/public/feedback/'.$form->uid)->assertOk()->json('response_schema.data.questions');
+        $this->assertSame(['Taste, choice and waiting time.', null], [$questions[0]['field']['helperText'] ?? null, $questions[1]['field']['helperText'] ?? null]);
+        // Taken out again.
+        $this->putJson($page, ['questions' => [['id' => $questions[0]['id'], 'title' => 'Food', 'type' => 'rating.stars', 'required' => true]]])->assertOk();
+        $this->assertNull($form->questions()->sole()->description);
+    }
+
+    public function test_each_forms_address_opens_that_form(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $event = $this->startedEvent($organisation);
+        $food = $event->feedbackForms()->create(['title' => 'Food', 'status' => EventFeedbackForm::OPEN, 'sort' => 20]);
+        $taste = $food->questions()->create(['event_id' => $event->id, 'title' => 'Taste', 'type' => EventFeedbackQuestion::TYPE_RATING, 'sort' => 10]);
+        $this->actingAs($this->attendee($organisation, $event));
+        $page = "/events/{$food->uid}/feedback";
+
+        $this->get("/feedback/{$food->uid}")->assertRedirect(route('events.feedback.show', $food->uid));
+        $this->get($page)->assertOk()->assertSee('id="event-feedback-'.strtolower($food->uid).'"', false);
+        $this->assertSame(['Taste'], array_column($this->openedForm(EventForms::feedbackSlug($food))['fields'], 'label'));
+        $this->postJson($page, ['q'.$taste->id => '4'])->assertOk();
+        $this->assertSame($food->id, EventFeedbackResponse::query()->sole()->event_feedback_form_id);
+
+        // Closed: it says so and takes nothing, although the event's other form is open.
+        $food->update(['status' => EventFeedbackForm::CLOSED]);
+        $this->get($page)->assertOk()->assertSee('is not taking feedback for this event any more')->assertDontSee('id="event-feedback-', false);
+        $this->postJson($page, ['q'.$taste->id => '4'])->assertUnprocessable();
+        $this->assertSame(1, EventFeedbackResponse::query()->count());
+
+        // Not for someone who can't see the event.
+        $event->forceFill(['status' => Event::STATUS_DRAFT])->save();
+        $this->get($page)->assertNotFound();
+    }
+
     public function test_the_event_page_shows_the_rating_once_it_is_over(): void
     {
         $organisation = $this->makeOrganisation();
@@ -188,5 +301,19 @@ class EventFeedbackTest extends TestCase
         app(EventFeedback::class)->submit($user, $event, $this->answers($event, 4));
 
         $this->actingAs($user)->get("/events/{$event->uid}")->assertOk()->assertSee('4')->assertSee('from 1 response');
+
+        // Anyone may answer, under any email: only people registered count here, Results has everyone.
+        $form = $event->feedbackForms()->sole();
+        $question = $form->questions()->value('id');
+        foreach ([['email' => 'made.up@example.test'], ['user_id' => $this->makeUser()->id], ['email' => 'asha@example.test']] as $who) {
+            EventFeedbackResponse::create($who + ['event_id' => $event->id, 'event_feedback_form_id' => $form->id, 'completed_at' => now()])
+                ->answers()->create(['event_feedback_question_id' => $question, 'rating' => 1]);
+        }
+        $feedback = app(EventFeedback::class);
+        $this->assertSame(['average' => 4.0, 'responses' => 1], $feedback->summary($event));
+        $this->assertSame(4, $feedback->results($form)['responses']);
+        // Typed by someone registered, without signing in.
+        $event->registrations()->create(['user_id' => $this->makeUser()->id, 'email' => 'Asha@example.test', 'status' => 'registered']);
+        $this->assertSame(2, $feedback->summary($event)['responses']);
     }
 }

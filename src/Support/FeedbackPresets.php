@@ -12,6 +12,9 @@ use Iquesters\Event\Models\EventFeedbackQuestion;
  */
 class FeedbackPresets
 {
+    /** How many questions we recommend: people leave long forms unfinished. */
+    public const RECOMMENDED = 7;
+
     private const COMMON_END = [
         [EventFeedbackQuestion::TYPE_YES_NO, 'Would you come to the next one?'],
         [EventFeedbackQuestion::TYPE_TEXT, 'Anything we should do better?'],
@@ -72,6 +75,7 @@ class FeedbackPresets
         return array_map(fn (array $question, int $i) => [
             'event_id' => $event->id,
             'type' => $question[0],
+            'rating_style' => $question[0] === EventFeedbackQuestion::TYPE_RATING ? RatingStyle::STARS : null,
             'title' => $question[1],
             // Ratings and yes / no are quick: required; text stays optional.
             'required' => $question[0] !== EventFeedbackQuestion::TYPE_TEXT,

@@ -291,6 +291,7 @@ class EventManageController extends Controller
             'reminder' => EventReminder::possible($event) ? [
                 'count' => EventReminder::count($event),
                 'channels' => EventReminder::channels($event),
+                'waits_for_queue' => EventReminder::waitsForQueue(),
                 'last' => EventReminder::last($event),
             ] : null,
         ]);
@@ -706,7 +707,6 @@ class EventManageController extends Controller
             'registration_opens_at' => $event->inputTime('registration_opens_at'),
             'registration_closes_at' => $event->inputTime('registration_closes_at'),
             'feedback_enabled' => $event->feedback_enabled,
-            'feedback_anonymous' => $event->feedback_anonymous,
             'registered' => ($event->registered_count ?? 0).($event->capacity ? ' / '.$event->capacity : ''),
             'limit_places' => $event->capacity !== null,
             ...BookingLink::row($event, auth()->user()),
@@ -770,7 +770,6 @@ class EventManageController extends Controller
             'registration_opens_at' => ['nullable', 'date', 'before_or_equal:starts_at', ...($request->filled('registration_closes_at') ? ['before:registration_closes_at'] : [])],
             'registration_closes_at' => ['nullable', 'date', 'before_or_equal:starts_at'],
             'feedback_enabled' => ['nullable', 'boolean'],
-            'feedback_anonymous' => ['nullable', 'boolean'],
             'is_paid' => ['nullable', 'boolean'],
             'limit_places' => ['nullable', 'boolean'],
             // The page's look.
@@ -843,7 +842,7 @@ class EventManageController extends Controller
             throw ValidationException::withMessages($problems->all());
         }
 
-        foreach (['registration_open', 'feedback_enabled', 'feedback_anonymous', 'is_paid'] as $flag) {
+        foreach (['registration_open', 'feedback_enabled', 'is_paid'] as $flag) {
             $data[$flag] = $request->boolean($flag);
         }
         // Places: a number only when limited (the tick box; older clients send just the number).

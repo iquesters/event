@@ -96,13 +96,16 @@ class EventConf extends BaseConf
 
     /**
      * For how many feedbacks from one address in an hour it is looked up whether the email or
-     * mobile has an account (then the name isn't asked). After that everyone is asked their name,
+     * mobile has an account (both the same one's: the name isn't asked). After that everyone is asked their name,
      * so nobody can find out who has an account.
      */
     protected int $feedback_lookups_per_hour;
 
     /** After how many days the IP address and browser of a feedback are deleted. 0: never. */
     protected int $feedback_visitor_days;
+
+    /** How many questions a feedback form may have, in every organisation. */
+    protected int $feedback_max_questions;
 
     protected function prepareDefault(BaseConf $default_values)
     {
@@ -128,6 +131,7 @@ class EventConf extends BaseConf
         $default_values->feedback_steps_per_minute = 1500;
         $default_values->feedback_lookups_per_hour = 300;
         $default_values->feedback_visitor_days = 90;
+        $default_values->feedback_max_questions = 30;
     }
 
     protected function rules(): array
@@ -153,6 +157,8 @@ class EventConf extends BaseConf
             'feedback_steps_per_minute' => 'integer|min:10|max:100000',
             'feedback_lookups_per_hour' => 'integer|min:0|max:100000',
             'feedback_visitor_days' => 'integer|min:0|max:3650',
+            // At least as many as we recommend (FeedbackPresets::RECOMMENDED).
+            'feedback_max_questions' => 'integer|min:7|max:100',
         ];
     }
 

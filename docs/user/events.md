@@ -26,7 +26,7 @@ Editing an event uses the same steps; every step is open, so click the one you w
 
 **Attendees** lists who registered, with their guests and notes. **Download CSV** gives the same list for Excel.
 
-**Send reminder** (on the Attendees page, until the event starts) sends the message *Reminder before the event* to everyone who registered, by the ways that are switched on in the organisation's notification settings. A window asks first: it says how many get it, and when it was last sent.
+**Send reminder** (on the Attendees page, until the event starts) sends the message *Reminder before the event* to everyone who registered, by the ways that are switched on in the organisation's notification settings. A window asks first: it says how many get it, and when it was last sent. If it says that the platform's message queue is off, only the platform's administrator can switch it on.
 
 **Check-in** (on the Attendees page) is for the entrance. Open it on a phone, press **Scan Pass** and hold each pass's QR code in view; or type the 6-character code printed under the QR (small letters and spaces are fine) and press **Find**. You see everyone on it by name. Ask who came, and pull the **Check In** slide of each one to its end; a tap does nothing. The others can come later: scan the pass again, they are on top, and below them you see who is in and since when. Only you, as the event's admin, have **Undo**; crew don't. A pass that isn't paid yet, or is for another event, is turned away with the reason. The top shows how many people are in so far.
 
@@ -48,14 +48,14 @@ A public event has its own page at `/e/the-event-name`, which anyone can open, e
 
 ## Feedback and ratings
 
-**For admins:** on the event, switch on **Ask attendees for feedback** (and, if you like, **Attendees may stay anonymous**). This makes a first feedback form with the questions of the event's type. The event's *Feedback* menu > **Feedback forms** lists them:
+**For admins:** on the event, switch on **Ask attendees for feedback**. This makes a first feedback form with the questions of the event's type. The event's *Feedback* menu > **Feedback forms** lists them:
 - **New feedback form:** an event can have several, e.g. *Food* and *Whole event*. Open one to see its numbers and its links; the pencil changes its name, or closes it.
-- **Questions:** change, reorder or remove them; choose rating (1–5 stars), yes / no or text, and whether an answer is required. **Use the … set** puts the type's questions back.
+- **Questions:** change, reorder or remove them; add a **Description** if people need a hint, it is shown under the question; choose a rating shown as **stars**, **emoji**, **numbers** (1 to 5) or **words** (Poor to Excellent), yes / no or text, and whether an answer is required. We recommend about 7 questions; a super admin sets how many a form can have at most (30). **Use the … set** puts the type's questions back.
 - **QR poster:** print it (or save it as PDF) and put it up at the venue; scanning it opens that form. **Copy link** gives its address.
 - **Responses:** who answered, registered or guest, finished or not. Someone who hid their name is *Anonymous*. The bin removes a feedback, e.g. a made-up one.
-- **Results:** the overall rating, each question's average and spread, yes / no counts and comments, of everyone or **Registered only**; **CSV** has every response.
+- **Results:** the overall rating, each question's average and spread, yes / no counts and comments, of everyone or **Registered only**; **CSV** has every response. The rating on the event's page and on the screen in the hall counts only people registered for the event.
 
-**For visitors:** once the event has started, scan the poster, or open the event and press **Give feedback**. No sign-in is needed: type your email, tick *Save my details with my feedback*, then your mobile, and answer one question at a time. **Skip** passes over a question that isn't required. Every page is saved when you go on.
+**For visitors:** once the event has started, scan the poster, or open the event and press **Give feedback**. No sign-in is needed: type your email, tick *I agree to the Terms and Privacy Notice*, then your mobile, and answer one question at a time. **Skip** passes over a question that isn't required. Every page is saved when you go on.
 
 
 ## Free or paid events
@@ -143,8 +143,8 @@ If nobody presses anything, sessions are *Now* and *Over* by the clock. In a roo
 Tick **Screens** under *Features*. The event's *Feedback* menu gets **Screen and feedback wall**:
 
 - **The screen's address**: open it on the hall's computer or TV (press F11 for full screen). It needs no sign-in, so share it only with the people running the hall; *Make a new address* stops the old one.
-- **What it shows**: a welcome line, your **slides** (programme, lunch, thank-yous), the **live feedback wall**, the **rating so far** and a **QR code** to give feedback. It goes round them by itself and picks up new comments every few seconds.
-- **The wall**: when people give feedback they can tick *Show my comment on the screen*. With *Approve each comment* (on by default) a comment waits in the table below until you press **Show** in its row; **Hide** takes any comment off the screen again. Anonymous feedback shows as "Anonymous". Feedback must be on for the event.
+- **What it shows**: the event's picture, name, date and organiser (your welcome line takes the place of the name), your **slides** (programme, lunch, thank-yous), the **live feedback wall**, the **rating so far** and a **QR code** to give feedback. It goes round the slides and the wall by itself. On the wall the comments float up and come round again, each with its stars and a face for the rating; a new one comes in within a few seconds. Stars and the happy faces of the ratings rise from the foot of the screen, and party poppers go off for a new comment. The newest 30 comments go round. Above the QR code are three questions with their ratings; every few seconds one of them turns over to another question. The screen can be wide or stand upright: it arranges itself.
+- **The wall**: when people give feedback they can tick *Show my comment on the screen*. With *Approve each comment* (on by default) a comment waits in the table below until you press **Show** in its row; **Hide** takes any comment off the screen again. The name and the picture of their account stand there only when they also tick *With my name and profile image*, else "Anonymous"; you still see who it was under *Responses*. Feedback must be on for the event.
 
 ## Where and places
 

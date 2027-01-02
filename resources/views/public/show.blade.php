@@ -26,7 +26,9 @@
         $cancelled = $event->status === \Iquesters\Event\Models\Event::STATUS_CANCELLED;
     @endphp
     <style>
-        :root { --theme-from: {{ $from }}; --theme-to: {{ $to }}; }
+        /* The cover: 16:9, 4:3 on phones, as the cover field's small pictures show it. */
+        :root { --theme-from: {{ $from }}; --theme-to: {{ $to }}; --cover: 16 / 9; }
+        @media (max-width: 575.98px) { :root { --cover: 4 / 3; } }
         body {
             font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
             color: #1f2330;
@@ -67,7 +69,7 @@
         {{-- The cover and who organises it --}}
         <div class="col-12 col-lg-5">
             <div class="sticky-lg d-grid gap-3">
-                @include('event::partials.cover', ['event' => $event, 'ratio' => '4 / 3'])
+                @include('event::partials.cover', ['event' => $event, 'ratio' => 'var(--cover)'])
                 <div class="glass p-3">
                     <div class="section-label mb-2">Hosted by</div>
                     <a href="{{ $organisationUrl ?? '#' }}" class="d-flex align-items-center gap-2 text-decoration-none text-reset {{ $organisationUrl ? '' : 'pe-none' }}">

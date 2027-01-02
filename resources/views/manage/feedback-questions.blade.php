@@ -3,6 +3,8 @@
 @section('page-title', \Iquesters\Foundation\Helpers\MetaHelper::make([$form->title, 'Questions', $event->title]))
 @section('meta-description', \Iquesters\Foundation\Helpers\MetaHelper::description('The questions attendees answer'))
 
+@use('Iquesters\Event\Support\FeedbackPresets')
+
 @section('content')
 <div class="d-grid gap-3">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
@@ -22,6 +24,7 @@
     {{-- The questions (form schema event-feedback-questions, a repeater). --}}
     <div class="card border-0 shadow-sm">
         <div class="card-body">
+            <p class="small text-muted mb-3"><i class="fas fa-fw fa-lightbulb text-warning"></i> We recommend about {{ FeedbackPresets::RECOMMENDED }} questions: more people finish a short form. A form can have at most {{ $most }}.</p>
             @include('userinterface::components.form', [
                 'id' => \Iquesters\Event\Support\EventForms::QUESTIONS,
                 'entity_uid' => $form->uid,
@@ -29,6 +32,11 @@
             ])
         </div>
     </div>
+
+    {{-- A question's description is the second line of its row, as wide as the row. --}}
+    <style>
+        @media (min-width: 768px) { [data-repeater-for="questions"] .lab-repeater-row > .row > :nth-child(4) { flex: 0 0 100%; order: 1; } }
+    </style>
 
     {{-- Start again from the event type's set (form schema event-feedback-preset). --}}
     <div class="card border-0 shadow-sm">

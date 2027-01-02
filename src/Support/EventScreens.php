@@ -10,6 +10,7 @@ use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventFeedbackResponse;
 use Iquesters\Event\Models\EventScreenSlide;
 use Iquesters\Foundation\Support\PublicSite;
+use Iquesters\Foundation\Support\UserModel;
 use Iquesters\Foundation\System\Traits\Loggable;
 
 /**
@@ -223,7 +224,7 @@ class EventScreens
     public function data(Event $event): array
     {
         $settings = $this->settings($event);
-        $summary = $settings['rating'] ? app(EventFeedback::class)->summary($event) : null;
+        $ratings = $settings['rating'] ? app(EventFeedback::class)->forScreen($event) : ['rating' => null, 'questions' => []];
 
         return [
             'title' => $event->title,
@@ -234,12 +235,12 @@ class EventScreens
             'seconds' => $settings['seconds'],
             'slides' => $settings['slides'],
             'wall' => $settings['wall'] ? $this->wallPosts($event) : [],
-            'rating' => $summary,
+            ...$ratings,
             'feedback_url' => $settings['qr'] && $event->feedback_enabled && ($form = app(EventFeedback::class)->firstOpen($event)) ? PublicSite::route('events.feedback.form', $form->uid) : null,
         ];
     }
 
-    /** @return array<int, array{uid: string, text: string, who: string, rating: ?float}> the newest comments on the screen */
+    /** @return array<int, array{uid: string, text: string, who: string, named: bool, picture: ?string, rating: ?float}> the newest comments on the screen */
     public function wallPosts(Event $event): array
     {
         return $this->posts($event)->where('wall_status', self::SHOWN)->latest('id')->take(self::WALL_SIZE)->get()
@@ -255,19 +256,22 @@ class EventScreens
             ->where('event_id', $event->id)
             ->where('wall', true)
             ->whereNotNull('wall_status')
-            ->with(['user', 'matchedUser', 'metas', 'answers']);
+            ->with([...(method_exists(UserModel::name(), 'metas') ? ['user.metas', 'matchedUser.metas'] : ['user', 'matchedUser']), 'metas', 'answers']);
     }
 
-    /** One comment: its words (the text answers), who (unless anonymous) and their rating. */
+    /** One comment: its words (the text answers), who and their picture (when they said so) and their rating. */
     public function post(EventFeedbackResponse $response): array
     {
         $answers = $response->answers;
         $ratings = $answers->pluck('rating')->filter();
+        $named = ! $response->anonymous && $response->wall_name;
 
         return [
             'uid' => $response->uid,
             'text' => $answers->pluck('text')->filter()->map(fn ($t) => trim($t))->implode("\n"),
-            'who' => $response->anonymous ? FeedbackPerson::ANONYMOUS : (FeedbackPerson::known($response) ?? 'Someone'),
+            'who' => $named ? (FeedbackPerson::known($response) ?? 'Someone') : FeedbackPerson::ANONYMOUS,
+            'named' => $named,
+            'picture' => $named ? FeedbackPerson::picture($response) : null,
             'rating' => $ratings->isEmpty() ? null : round($ratings->avg(), 1),
         ];
     }

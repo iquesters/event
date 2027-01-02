@@ -22,8 +22,9 @@ ConfProvider::from(Module::EVENT)->types();
 | `crew_per_event_max` | `20` | The most crew one event can have |
 | `feedback_starts_per_minute` | `120` | How many feedbacks can be started from one IP address in a minute. A whole hall may be on one Wi-Fi |
 | `feedback_steps_per_minute` | `1500` | How often a feedback form can be opened and its pages saved from one IP address in a minute |
-| `feedback_lookups_per_hour` | `300` | For how many feedbacks from one IP address in an hour it is looked up whether the email or mobile has an account. After that everyone is asked their name. `0`: never looked up |
+| `feedback_lookups_per_hour` | `300` | For how many feedbacks from one IP address in an hour it is looked up whether the email or mobile has an account (both the same one's: the name isn't asked). After that everyone is asked their name. `0`: never looked up |
 | `feedback_visitor_days` | `90` | After how many days the IP address and browser of a feedback are deleted. `0`: never |
+| `feedback_max_questions` | `30` | How many questions a feedback form may have, in every organisation (7 to 100). A form that has more already can still be changed |
 | `crew_access_hours_after` | `24` | How many hours after an event ends its crew can still open its pages (no end time: after the day it starts) |
 
 **Emails of the time to book** (with iquesters/notifications): the *please pay* and *changed* emails get `{{deadline}}`, until when the places are held in the person's own time (empty without a time to book, so they read as before); not paid in time sends *Time's up* (`event.registration.expired`) with the order reference. Run `php artisan db:seed --class="Iquesters\Notifications\Database\Seeders\NotificationsSeeder"` (or open the Templates page once) so the platform's wording picks up `{{deadline}}`; an organisation's own changed wording keeps theirs.

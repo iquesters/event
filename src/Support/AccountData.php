@@ -16,6 +16,7 @@ use Iquesters\Foundation\Activity\ActivityLog;
 use Iquesters\Foundation\Support\AccountLifecycle;
 use Iquesters\Foundation\Support\Hook;
 use Iquesters\Foundation\Support\LocalTime;
+use Iquesters\Foundation\Support\UserModel;
 use Iquesters\Foundation\System\Traits\Loggable;
 
 /**
@@ -121,8 +122,12 @@ final class AccountData
             }
         }
 
-        // Their feedback stays without what identifies them, also what was typed without signing in.
-        $feedback = EventFeedbackResponse::query()->where(fn ($q) => $q->where('user_id', $userId)->orWhere('matched_user_id', $userId));
+        // Their feedback stays without what identifies them, also what was typed without signing in
+        // (their email or mobile may stand in one that was never matched to the account).
+        $account = UserModel::query()->find($userId);
+        $feedback = EventFeedbackResponse::query()->where(fn ($q) => $q->where('user_id', $userId)->orWhere('matched_user_id', $userId)
+            ->when(filled($account?->email), fn ($q) => $q->orWhere('email', mb_strtolower(trim((string) $account->email))))
+            ->when(filled($account?->phone), fn ($q) => $q->orWhereIn('phone', FeedbackPerson::spellings((string) $account->phone))));
         EventFeedbackResponseMeta::query()->whereIn('ref_parent', (clone $feedback)->select('id'))->delete();
         $feedback->update(['anonymous' => true, 'email' => null, 'phone' => null, 'matched_user_id' => null]);
         // With their duties; who checked someone in or gave food stays as a number.

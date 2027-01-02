@@ -12,7 +12,7 @@ goes in a metas table (key and value).
 | Child age, *ask for a donation*, *registering is joining* | `events.child_age`, `ask_donation`, `with_membership` (`Event::paid($key)`) |
 | Food | `events.meal_mode` (off, included, paid), `meal_price`, `meal_required`, `meal_product_id` (`EventMeals`) |
 | Feature packs | `events.feature_schedule`, `feature_venue`, `feature_sponsors`, `feature_on_site`, `feature_screens`, `feature_engagement`, `feature_online`, `feature_merchandise`, `feature_stay` (`EventFeatures`) |
-| The screen | `events.screen_message`, `screen_wall`, `screen_approve`, `screen_rating`, `screen_qr`, `screen_seconds`, `screen_theme` (`EventScreens`) |
+| The screen | `events.screen_message`, `screen_wall`, `screen_approve`, `screen_rating`, `screen_qr`, `screen_seconds`, `screen_theme` (`EventScreens`). Its look: `screen/show`; an app's own colours, background, QR code and faces go into an override of `screen/look` |
 | The screen's slides | `event_screen_slides` (title, text, sort) |
 | Booked on another website | `events.booking_mode` (`own`, `external`), `booking_url`, `booking_label`, `booking_price_text` (`BookingLink`) |
 | Its page views and clicks | `event_booking_visits`: one row each, `kind` `view` or `forward`, with the place, device and booking site then; `visitor` is a code of that day. A click also has `user_id` (signed in) or `ip_address` and `user_agent` (a guest); a view has none of the three (`BookingVisits`). Personal data: in *Download my data*, and never shown to an organisation's admins |
@@ -129,8 +129,8 @@ When the whole event moves to another date, its days and sessions move by the sa
 | Table | What | Saved by |
 |---|---|---|
 | `event_feedback_forms` | An event's feedback forms: title, open or closed (master data `event_feedback_form_status`) | Business entity `event-feedback-form` (`FeedbackFormRules`) |
-| `event_feedback_questions` | A form's questions (`event_id` too, for the version before) | The questions page; a new form's with the form |
-| `event_feedback_responses` | One time someone answered: `user_id` signed in, else `email`, `phone` as typed (not verified) and `matched_user_id`, the account they belong to. `completed_at` empty: not finished | `Services\FeedbackFlow`; an organiser may only remove one (`FeedbackResponseRules`) |
+| `event_feedback_questions` | A form's questions (`event_id` too, for the version before). `description`: shown under the question. `rating_style`: how a rating looks, `stars`, `emoji`, `numbers` or `words` (`RatingStyle`); the answer is 1 to 5 in each | The questions page; a new form's with the form |
+| `event_feedback_responses` | One time someone answered: `user_id` signed in, else `email`, `phone` as typed (not verified) and `matched_user_id`, the account they belong to. `completed_at` empty: not finished. `wall`: the comment may go on the event's screen, `wall_name`: with the name | `Services\FeedbackFlow`; an organiser may only remove one (`FeedbackResponseRules`) |
 | `event_feedback_response_metas` | `name`, `consent_at`, `ip_address`, `user_agent`, `key_hash` (until it is finished) | with the response |
 | `event_feedback_answers` | An answer; all empty: skipped | `Services\FeedbackFlow` |
 

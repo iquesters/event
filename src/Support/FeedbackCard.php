@@ -2,7 +2,6 @@
 
 namespace Iquesters\Event\Support;
 
-use Illuminate\Support\Str;
 use Iquesters\Event\Models\EventFeedbackForm;
 use Iquesters\Event\Models\EventFeedbackQuestion;
 use Iquesters\Event\Models\EventFeedbackResponse;
@@ -86,7 +85,7 @@ final class FeedbackCard
     private static function answer(EventFeedbackQuestion $question, object $answer): string
     {
         return match ($question->type) {
-            EventFeedbackQuestion::TYPE_RATING => Str::repeat('★', (int) $answer->rating).Str::repeat('☆', 5 - (int) $answer->rating),
+            EventFeedbackQuestion::TYPE_RATING => RatingStyle::label($question->ratingStyle(), (int) $answer->rating),
             EventFeedbackQuestion::TYPE_YES_NO => $answer->yes ? 'Yes' : 'No',
             default => (string) $answer->text,
         };

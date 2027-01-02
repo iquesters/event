@@ -26,13 +26,22 @@ class EventFeedback
 
     private const NOT_STARTED = 'You can give feedback once the event has started.';
 
-    /** Why nobody can fill in this form now, or null when they can. */
-    public function formClosedReason(EventFeedbackForm $form): ?string
+    /**
+     * Why nobody can fill in this form now, as a title and a sentence for its page; null when they can.
+     *
+     * @return array{title: string, text: string}|null
+     */
+    public function formClosed(EventFeedbackForm $form): ?array
     {
+        $closed = [
+            'title' => 'Feedback is closed',
+            'text' => ($form->event->organisation?->name ?? 'The organiser').' is not taking feedback for this event any more. Thank you for wanting to share yours.',
+        ];
+
         return match (true) {
-            ! $this->isOn($form->event) || ! $form->isOpen() => self::CLOSED,
-            ! $form->event->hasStarted() => self::NOT_STARTED,
-            ! $form->questions()->exists() => self::CLOSED,
+            ! $this->isOn($form->event) || ! $form->isOpen() => $closed,
+            ! $form->event->hasStarted() => ['title' => 'Feedback is not open yet', 'text' => self::NOT_STARTED],
+            ! $form->questions()->exists() => $closed,
             default => null,
         };
     }
@@ -44,21 +53,23 @@ class EventFeedback
             ?->setRelation('event', $event);
     }
 
-    /** On one page: why the user can't give feedback now, or null when they can. */
-    public function closedReason(?Authenticatable $user, Event $event): ?string
+    /** On one page: why the user can't give feedback now, or null when they can. Without a form: the event's first open one. */
+    public function closedReason(?Authenticatable $user, Event $event, ?EventFeedbackForm $form = null): ?string
     {
+        $form ??= $this->firstOpen($event);
+
         return match (true) {
             ! $this->isOn($event) => self::CLOSED,
             ! $event->hasStarted() => self::NOT_STARTED,
             $user === null => 'Sign in to give feedback.',
             ! $this->attended($user, $event) => 'Only people registered for this event can give feedback.',
-            $this->firstOpen($event) === null => self::CLOSED,
-            default => null,
+            $form === null => self::CLOSED,
+            default => $this->formClosed($form)['text'] ?? null,
         };
     }
 
     /**
-     * The form on one page: every answer at once, to the event's first open form.
+     * The form on one page: every answer at once, to this form, else the event's first open one.
      *
      * @param  array<int|string, mixed>  $answers  question id => rating (1-5) | "1"/"0" | text
      * @param  bool  $wall  they agreed to show their comment on the event's screen (Screens)
@@ -67,13 +78,13 @@ class EventFeedback
      * @throws \DomainException when feedback is closed for the user
      * @throws ValidationException
      */
-    public function submit(Authenticatable $user, Event $event, array $answers, bool $anonymous = false, bool $wall = false, array $visitor = []): EventFeedbackResponse
+    public function submit(Authenticatable $user, Event $event, array $answers, bool $anonymous = false, bool $wall = false, array $visitor = [], bool $wallName = false, ?EventFeedbackForm $form = null): EventFeedbackResponse
     {
-        if ($reason = $this->closedReason($user, $event)) {
+        $form ??= $this->firstOpen($event);
+        if ($reason = $this->closedReason($user, $event, $form)) {
             throw new \DomainException($reason);
         }
 
-        $form = $this->firstOpen($event);
         $questions = $form->questions()->get();
         $rules = [];
         $attributes = [];
@@ -88,14 +99,14 @@ class EventFeedback
         $hasComment = $questions->where('type', EventFeedbackQuestion::TYPE_TEXT)->contains(fn ($q) => trim((string) ($answers[$q->id] ?? '')) !== '');
         $wallStatus = $hasComment ? app(EventScreens::class)->wallStatusFor($event, $wall) : null;
 
-        return DB::transaction(function () use ($user, $event, $form, $questions, $answers, $anonymous, $wallStatus, $visitor) {
+        return DB::transaction(function () use ($user, $event, $form, $questions, $answers, $anonymous, $wallStatus, $visitor, $wallName) {
             $response = EventFeedbackResponse::create([
                 'event_id' => $event->id,
                 'event_feedback_form_id' => $form->id,
                 'user_id' => $user->getAuthIdentifier(),
                 'anonymous' => $anonymous && $event->feedback_anonymous,
                 'completed_at' => now(),
-            ] + ($wallStatus ? ['wall' => true, 'wall_status' => $wallStatus] : []));
+            ] + ($wallStatus ? ['wall' => true, 'wall_name' => $wallName, 'wall_status' => $wallStatus] : []));
             $response->setMetas($visitor);
 
             foreach ($questions as $question) {
@@ -185,17 +196,55 @@ class EventFeedback
         ];
     }
 
-    /** The overall rating of all the event's forms and how many finished, for the event page (null: nothing yet). */
+    /**
+     * The overall rating of all the event's forms and how many gave one, for its page and its screen
+     * (null: nothing yet). Only of people registered for it: anyone can answer, under any email, so
+     * somebody could push what the hall sees. Results has everyone.
+     */
     public function summary(Event $event): ?array
     {
-        $average = EventFeedbackAnswer::query()
-            ->join('event_feedback_responses as r', 'r.id', '=', 'event_feedback_answers.event_feedback_response_id')
-            ->where('r.event_id', $event->id)
-            ->whereNotNull('r.completed_at')
-            ->whereNotNull('event_feedback_answers.rating')
-            ->avg('event_feedback_answers.rating');
+        return $this->overall($this->counted($event));
+    }
 
-        return $average === null ? null : ['average' => round((float) $average, 1), 'responses' => $event->feedbackResponses()->finished()->count()];
+    /**
+     * For the event's screen: the summary, and the rating of each question that has one, counted the same way.
+     *
+     * @return array{rating: ?array, questions: list<array{id: int, title: string, average: float, responses: int}>}
+     */
+    public function forScreen(Event $event): array
+    {
+        $counted = $this->counted($event);
+        $ratings = EventFeedbackAnswer::query()->whereIn('event_feedback_response_id', $counted)->whereNotNull('rating')
+            ->groupBy('event_feedback_question_id')->selectRaw('event_feedback_question_id, avg(rating) as average, count(*) as given')
+            ->toBase()->get()->keyBy('event_feedback_question_id');
+
+        return [
+            'rating' => $this->overall($counted),
+            'questions' => EventFeedbackQuestion::query()->whereKey($ratings->keys())->orderBy('id')->get(['id', 'title'])
+                ->map(fn (EventFeedbackQuestion $question) => [
+                    'id' => $question->id,
+                    'title' => $question->title,
+                    'average' => round((float) $ratings[$question->id]->average, 1),
+                    'responses' => (int) $ratings[$question->id]->given,
+                ])->all(),
+        ];
+    }
+
+    /** @return int[] the finished responses of people registered for the event */
+    private function counted(Event $event): array
+    {
+        $people = FeedbackPerson::at($event);
+
+        return $event->feedbackResponses()->finished()->get(['id', 'user_id', 'matched_user_id', 'email', 'phone'])
+            ->filter(fn (EventFeedbackResponse $response) => $people->isRegistered($response))->modelKeys();
+    }
+
+    /** @param  int[]  $counted */
+    private function overall(array $counted): ?array
+    {
+        $average = EventFeedbackAnswer::query()->whereIn('event_feedback_response_id', $counted)->avg('rating');
+
+        return $average === null ? null : ['average' => round((float) $average, 1), 'responses' => count($counted)];
     }
 
     private function isOn(Event $event): bool

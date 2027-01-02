@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
+use Iquesters\Event\Enums\Module;
 use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventFeedbackForm;
 use Iquesters\Event\Models\EventFeedbackQuestion;
@@ -19,7 +20,9 @@ use Iquesters\Event\Support\EventTables;
 use Iquesters\Event\Support\FeedbackCard;
 use Iquesters\Event\Support\FeedbackPerson;
 use Iquesters\Event\Support\FeedbackPresets;
+use Iquesters\Event\Support\RatingStyle;
 use Iquesters\Foundation\Activity\ActivityLog;
+use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\Support\LocalTime;
 use Iquesters\Foundation\Support\PublicSite;
 use Iquesters\Foundation\System\Http\ApiResponse;
@@ -100,10 +103,17 @@ class EventFeedbackManageController extends Controller
             'event' => $form->event,
             'form' => $form,
             'responses' => $form->responses()->count(),
+            'most' => $this->mostQuestions(),
             // The repeater's rows (each keeps its id).
             'formData' => ['questions' => $form->questions()->get()
-                ->map(fn ($q) => ['id' => $q->id, 'title' => $q->title, 'type' => $q->type, 'required' => $q->required])->all()],
+                ->map(fn ($q) => ['id' => $q->id, 'title' => $q->title, 'description' => $q->description, 'type' => RatingStyle::answer($q), 'required' => $q->required])->all()],
         ]);
+    }
+
+    /** How many questions a form may have (the super admin's setting, for every organisation). */
+    private function mostQuestions(): int
+    {
+        return (int) ConfProvider::from(Module::EVENT)->feedback_max_questions;
     }
 
     /** The event type's question set again (replaces the questions). */
@@ -125,14 +135,17 @@ class EventFeedbackManageController extends Controller
     public function saveQuestions(Request $request, string $uid): JsonResponse
     {
         $form = $this->find($request, $uid);
+        // A form that has more already (the limit was higher) can still be changed, not grown.
+        $most = max($this->mostQuestions(), $form->questions()->count());
 
         $validated = $request->validate([
-            'questions' => ['array', 'max:30'],
+            'questions' => ['array', 'max:'.$most],
             'questions.*.id' => ['nullable', 'integer'],
             'questions.*.title' => ['required', 'string', 'max:255'],
-            'questions.*.type' => ['required', Rule::in(EventFeedbackQuestion::TYPES)],
+            'questions.*.description' => ['nullable', 'string', 'max:255'],
+            'questions.*.type' => ['required', Rule::in([...array_keys(RatingStyle::answers()), EventFeedbackQuestion::TYPE_RATING])],
             'questions.*.required' => ['nullable', 'boolean'],
-        ], ['questions.*.title.required' => 'Write the question.']);
+        ], ['questions.*.title.required' => 'Write the question.', 'questions.max' => "A feedback form can have at most {$most} questions."]);
 
         $existing = $form->questions()->get()->keyBy('id');
         $kept = [];
@@ -142,9 +155,9 @@ class EventFeedbackManageController extends Controller
             if ($title === '') {
                 continue;
             }
-            $values = [
+            $values = RatingStyle::columns($row['type']) + [
                 'title' => $title,
-                'type' => $row['type'] ?? EventFeedbackQuestion::TYPE_RATING,
+                'description' => trim((string) ($row['description'] ?? '')) ?: null,
                 'required' => ! empty($row['required']),
                 'sort' => $sort += 10,
             ];

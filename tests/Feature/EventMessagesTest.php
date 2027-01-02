@@ -366,9 +366,10 @@ class EventMessagesTest extends TestCase
     {
         $event = $this->event();
         $this->registered($event);
-        foreach ([[[], false], [['email' => 'Email'], true]] as [$on, $waits]) {
+        // Switched off by the organisation; or no queue on the platform, which its settings can't change.
+        foreach ([[[], false, 'is switched off'], [['email' => 'Email'], true, 'message queue is off']] as [$on, $waits, $says]) {
             $this->channels($on, $waits);
-            $this->actingAs($this->admin)->get('/events/manage/'.$event->uid.'/attendees')->assertOk()->assertSee('is switched off');
+            $this->actingAs($this->admin)->get('/events/manage/'.$event->uid.'/attendees')->assertOk()->assertSee($says);
             $this->sendReminder($event)->assertStatus(422);
         }
 

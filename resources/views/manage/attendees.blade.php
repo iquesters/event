@@ -46,6 +46,8 @@
                             <p class="mb-3">{{ $reminder['count'] }} {{ \Illuminate\Support\Str::plural('registration', $reminder['count']) }} will get the reminder by {{ implode(' and ', $reminder['channels']) }}.</p>
                             {{-- Form schema event-send-reminder; {uid} = the event. --}}
                             @include('userinterface::components.form', ['id' => \Iquesters\Event\Support\EventForms::SEND_REMINDER, 'entity_uid' => $event->uid, 'formData' => json_encode(['last' => $reminder['last']])])
+                        @elseif ($reminder['waits_for_queue'])
+                            <p class="mb-0">Messages to everyone can't be sent yet: the platform's message queue is off. Only its administrator can switch it on.</p>
                         @else
                             <p class="mb-0">The message "Reminder before the event" is switched off. Switch it on in the organisation's notification settings first.</p>
                         @endif

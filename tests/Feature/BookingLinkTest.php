@@ -506,7 +506,7 @@ class BookingLinkTest extends TestCase
         $fields = collect(EventForms::details()['fields'])->keyBy('id');
         $this->assertSame(['url' => '/events/manage/options/booking', 'hideWhenEmpty' => true], $fields['booking_mode']['optionsFrom']);
         $here = ['field' => 'booking_mode', 'equals' => ['own', '']];
-        foreach (['features_section', 'features', 'limit_places', 'paid', 'is_paid', 'feedback', 'feedback_enabled', 'feedback_anonymous'] as $id) {
+        foreach (['features_section', 'features', 'limit_places', 'paid', 'is_paid', 'feedback', 'feedback_enabled'] as $id) {
             $this->assertSame($here, $fields[$id]['showWhen'], $id);
         }
         foreach (['food', 'meal_mode', 'venue_arrangement', 'online_url'] as $id) {

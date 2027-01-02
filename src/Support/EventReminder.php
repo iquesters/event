@@ -35,14 +35,17 @@ final class EventReminder
         return $event->registrations()->whereIn('status', EventRegistration::ACTIVE_STATUSES)->count();
     }
 
-    /** @return string[] how it goes out now, e.g. ["Email", "WhatsApp"]; empty: it is switched off */
+    /** Messages to everyone go out only with the platform's queue (notifications, setting use_queue): without it no organisation can switch this one on. */
+    public static function waitsForQueue(): bool
+    {
+        return ($type = self::type()) !== null && (self::RULES)::waitsForQueue($type);
+    }
+
+    /** @return string[] how it goes out now, e.g. ["Email", "WhatsApp"]; empty: it is switched off, or waitsForQueue() */
     public static function channels(Event $event): array
     {
-        if (! class_exists(self::CHANNELS) || ! class_exists(self::RULES) || ! class_exists(self::TYPES)) {
-            return [];
-        }
-        $type = app(self::TYPES)->get(self::MESSAGE);
-        if (! $type || (self::RULES)::waitsForQueue($type)) {
+        $type = self::type();
+        if ($type === null || self::waitsForQueue()) {
             return [];
         }
         $labels = [];
@@ -53,6 +56,12 @@ final class EventReminder
         }
 
         return $labels;
+    }
+
+    /** The message, as iquesters/notifications knows it; null without that module. */
+    private static function type(): ?array
+    {
+        return class_exists(self::CHANNELS) && class_exists(self::RULES) && class_exists(self::TYPES) ? app(self::TYPES)->get(self::MESSAGE) : null;
     }
 
     /**
