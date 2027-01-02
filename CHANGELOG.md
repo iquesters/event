@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A preview while it is written**: how many people get it, how many of them have an email and a mobile, and the email and the WhatsApp message as the first of them gets them.
 - **\*Bold\* and \_italic\_ as in a WhatsApp chat**, line breaks and links in the email. WhatsApp takes no line breaks inside a text, so its lines become one paragraph there; it starts on a line of its own.
 - **A test first**: *Only me, as a test* sends it to the organiser's own email and mobile, with *[Test]* before the subject. The window stays open, to send it to the others then.
+- **It says how many it reaches**: people without an address for the way chosen aren't counted, and when nobody has one nothing is sent (e.g. by WhatsApp alone for a free event, where no mobile is asked).
 - **A double click sends once**, and someone who cancelled meanwhile doesn't get it. The window shows when the last one went (`event_metas`, key `messaged_at`); the activity log keeps how many registrations and which ways, never the text. The reminder isn't touched: it still goes by itself.
 - With WhatsApp the text has at most 600 letters, else 5000. A way that is off for the organisation is greyed out with the reason; while the platform's message queue is off, nothing can be sent.
 - Needs user-interface 2.18 and, where it is installed, notifications 1.6. After the update run the seeders of this module and of notifications.

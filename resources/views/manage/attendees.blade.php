@@ -75,8 +75,10 @@
                             <p class="text-muted mb-2">Last sent: {{ \Iquesters\Foundation\Support\LocalTime::at($message['last'])->format(\Iquesters\Foundation\Support\LocalTime::style('datetime')) }}</p>
                         @endif
                         @if ($message['open'])
-                            {{-- Form schema event-message; {uid} = the event. --}}
+                            {{-- Form schema event-message; {uid} = the event. A template: the list of people loads when the window first opens, not with the page. --}}
+                            <template>
                             @include('userinterface::components.form', ['id' => \Iquesters\Event\Support\EventForms::MESSAGE, 'entity_uid' => $event->uid, 'formData' => json_encode(['last' => $message['last'], 'by' => array_slice($message['open'], 0, 1)])])
+                            </template>
                         @elseif ($message['waits_for_queue'])
                             <p class="mb-0">Messages to everyone can't be sent yet: the platform's message queue is off. Only its administrator can switch it on.</p>
                         @else
@@ -125,4 +127,14 @@
         <div class="alert alert-warning small mb-0">The list needs the user-interface module.</div>
     @endif
 </div>
+@if ($message && $message['open'])
+<script>
+    document.getElementById('send-message').addEventListener('show.bs.modal', (e) => {
+        const template = e.target.querySelector('template');
+        if (! template) return;
+        template.replaceWith(template.content);
+        setupForm(e.target.querySelector('form'));
+    });
+</script>
+@endif
 @endsection

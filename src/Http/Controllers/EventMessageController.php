@@ -101,12 +101,17 @@ class EventMessageController extends Controller
                 throw ValidationException::withMessages(['people' => 'The people chosen have cancelled. Please choose somebody who is registered.']);
             }
         }
-        $count = $only === null ? EventReminder::count($event) : count($only);
+        // By WhatsApp alone to people who gave no mobile, nobody would get it.
+        $count = EventMessage::reached($event, $message['channels'], $only);
+        if (! $count) {
+            return response()->json(['success' => false, 'message' => 'Nothing was sent: none of them has '.implode(' or ', array_filter([$email ? 'an email address' : '', $short ? 'a mobile number' : ''])).' to send it to.'], 422);
+        }
+        $without = ($only === null ? EventReminder::count($event) : count($only)) - $count;
         if (! EventMessage::send($event, $message, $only, $data['last'] ?? null, (int) $request->user()->id)) {
             return response()->json(['success' => false, 'message' => 'Nothing was sent now: a message already went out after this page was opened. Reload the page, then send yours if it is still needed.'], 422);
         }
         static::logInfo('Message sent', ['event' => $event->uid, 'to' => $data['to'], 'channels' => $message['channels'], 'registrations' => $count, 'by' => $request->user()->id]);
-        $says = 'Your message is on its way to '.$count.' '.Str::plural('person', $count).'.'.($left ? ' '.$left.' of those chosen cancelled meanwhile.' : '');
+        $says = 'Your message is on its way to '.$count.' '.Str::plural('person', $count).'.'.($without ? ' '.$without.' can\'t be reached this way.' : '').($left ? ' '.$left.' of those chosen cancelled meanwhile.' : '');
 
         return response()->json(['success' => true, 'message' => $says, 'redirect_url' => route('events.manage.attendees', $event->uid)]);
     }

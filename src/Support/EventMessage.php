@@ -91,7 +91,6 @@ final class EventMessage
      */
     public static function preview(Event $event, string $subject, string $message, array $by, ?array $only, ?Model $organiser = null): array
     {
-        $to = fn () => self::registrations($event)->when($only !== null, fn ($q) => $q->whereKey($only));
         $shown = [];
         $person = $message !== '' && $by && class_exists(self::PREVIEW) ? EventNotifications::everyone($event, ids: $only)->current() : null;
         if ($person) {
@@ -102,12 +101,31 @@ final class EventMessage
 
         return [
             'test' => $organiser !== null,
-            'people' => $to()->count(),
-            'email' => $to()->where(fn ($q) => $q->where('email', '<>', '')->orWhereHas('user', fn ($user) => $user->where('email', '<>', '')))->count(),
-            'phone' => $to()->where('phone', '<>', '')->count(),
+            'people' => self::to($event, $only)->count(),
+            'email' => self::reached($event, [self::EMAIL], $only),
+            'phone' => self::reached($event, ['phone'], $only),
             'name' => $person['name'] ?? null,
             'shown' => $shown,
         ];
+    }
+
+    /**
+     * How many have an address for at least one of the channels: email by email, all others by the
+     * mobile given at registration, as EventNotifications::everyone() hands them over.
+     *
+     * @param  string[]  $by
+     * @param  int[]|null  $only  these registrations; null: everyone
+     */
+    public static function reached(Event $event, array $by, ?array $only): int
+    {
+        return self::to($event, $only)->where(function ($q) use ($by) {
+            if (in_array(self::EMAIL, $by, true)) {
+                $q->where('email', '<>', '')->orWhereHas('user', fn ($user) => $user->where('email', '<>', ''));
+            }
+            if (array_diff($by, [self::EMAIL]) !== []) {
+                $q->orWhere('phone', '<>', '');
+            }
+        })->count();
     }
 
     /**
@@ -128,7 +146,7 @@ final class EventMessage
             $event->setMeta(Event::META_MESSAGED_AT, now()->toDateTimeString(), $by);
             // Never its text.
             ActivityLog::record('event.message_sent', $event, [
-                'registrations' => $only === null ? EventReminder::count($event) : count($only),
+                'registrations' => self::reached($event, $message['channels'], $only),
                 'channels' => implode(', ', $message['channels']),
             ], (int) $event->organisation_id);
             Hook::fire(self::MESSAGE, $event, $message + ['registrations' => $only]);
@@ -168,6 +186,12 @@ final class EventMessage
     public static function last(Event $event): ?string
     {
         return $event->metas()->where('meta_key', Event::META_MESSAGED_AT)->value('meta_value');
+    }
+
+    /** @param int[]|null $only these registrations; null: everyone */
+    private static function to(Event $event, ?array $only): HasMany
+    {
+        return self::registrations($event)->when($only !== null, fn ($q) => $q->whereKey($only));
     }
 
     /** Everyone with a place at the event, as EventNotifications::everyone(). */

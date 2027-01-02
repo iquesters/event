@@ -456,7 +456,7 @@ class EventMessagesTest extends TestCase
     public function test_a_message_that_is_not_complete_is_not_sent(): void
     {
         $this->channels(['email' => 'Email', 'whatsapp' => 'WhatsApp']);
-        $this->registered($event = $this->event());
+        $this->registered($event = $this->paidEvent());
         foreach ([
             ['by', ['by' => []]],
             ['to', ['to' => null]],
@@ -572,9 +572,24 @@ class EventMessagesTest extends TestCase
         $this->assertNothingWritten();
     }
 
+    /** A free event asks for no mobile. */
+    public function test_only_those_who_can_be_reached_are_counted_and_with_nobody_nothing_is_sent(): void
+    {
+        $this->channels(['email' => 'Email', 'whatsapp' => 'WhatsApp']);
+        $rahul = $this->registered($event = $this->event());
+        $mira = $this->registered($event);
+        $mira->forceFill(['phone' => '+91 9800000004'])->save();
+
+        $this->write($event, ['by' => ['whatsapp'], 'subject' => null, 'to' => 'chosen', 'people' => [$rahul->uid]])->assertStatus(422)
+            ->assertJsonPath('message', 'Nothing was sent: none of them has a mobile number to send it to.');
+        $this->assertNothingWritten();
+        $this->write($event, ['by' => ['whatsapp'], 'subject' => null])->assertOk()
+            ->assertJsonPath('message', "Your message is on its way to 1 person. 1 can't be reached this way.");
+    }
+
     public function test_the_window_starts_with_the_first_way_that_is_on(): void
     {
-        $this->registered($event = $this->event());
+        $this->registered($event = $this->paidEvent());
         foreach ([['email' => 'Email', 'whatsapp' => 'WhatsApp'], ['whatsapp' => 'WhatsApp']] as $on) {
             $this->channels($on);
             $this->actingAs($this->admin)->get('/events/manage/'.$event->uid.'/attendees')->assertOk()->assertSee('"by":["'.array_key_first($on).'"]');
