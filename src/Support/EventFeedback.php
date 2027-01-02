@@ -239,14 +239,17 @@ class EventFeedback
      */
     private function counted(Event $event): array
     {
-        $given = $event->feedbackResponses()->finished()->reorder()->orderByRaw('user_id is not null')->orderBy('completed_at')->orderBy('id')
+        $given = $event->feedbackResponses()->finished()->with('user')
+            ->reorder('completed_at')->orderBy('id')
             ->get(['id', 'event_feedback_form_id', 'user_id', 'matched_user_id', 'email', 'phone']);
         if ($given->isEmpty()) {
             return [];
         }
         $people = FeedbackPerson::at($event, $given);
 
+        // The last one of each person stays.
         return $given->filter($people->isRegistered(...))
+            ->sortBy(fn (EventFeedbackResponse $response) => $people->signedIn($response) !== null)
             ->keyBy(fn (EventFeedbackResponse $response) => $response->event_feedback_form_id.' '.$people->registered($response))
             ->pluck('id')->values()->all();
     }

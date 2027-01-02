@@ -97,6 +97,10 @@ class AccountDataTest extends TestCase
         ];
         $unmatched[1]->setMeta(EventFeedbackResponse::NAME, 'Asha Roy');
         $someone = EventFeedbackResponse::create(['event_id' => $pastEvent->id, 'email' => 'mira@example.test', 'phone' => '+91 98000 00045']);
+        // Another account's with the same mobile (a family's) is theirs.
+        $brother = $this->makeUser();
+        $shared = EventFeedbackResponse::create(['event_id' => $pastEvent->id, 'matched_user_id' => $brother->id, 'email' => 'arun@example.test', 'phone' => '+91 98000 00044']);
+        $shared->setMeta(EventFeedbackResponse::NAME, 'Arun Roy');
         $other = $this->registration($pastEvent, $this->makeUser()->id, ['name' => 'Mira Sen']);
 
         AccountLifecycle::erase($user->id);
@@ -120,6 +124,8 @@ class AccountDataTest extends TestCase
             $this->assertSame([true, null, null, 0], [$response->anonymous, $response->email, $response->phone, $response->metas()->count()]);
         }
         $this->assertSame('mira@example.test', $someone->fresh()->email);
+        $shared = $shared->fresh();
+        $this->assertSame([false, 'arun@example.test', null, $brother->id, 1], [$shared->anonymous, $shared->email, $shared->phone, (int) $shared->matched_user_id, $shared->metas()->count()]);
         $this->assertSame('Mira Sen', $other->fresh()->name);
     }
 

@@ -123,13 +123,18 @@ final class AccountData
         }
 
         // Their feedback stays without what identifies them, also what was typed without signing in
-        // (their email or mobile may stand in one that was never matched to the account).
+        // (their email or mobile may stand in one that was never matched to an account).
         $account = UserModel::query()->find($userId);
+        $email = mb_strtolower(trim((string) $account?->email));
+        $phones = filled($account?->phone) ? FeedbackPerson::spellings((string) $account->phone) : [];
         $feedback = EventFeedbackResponse::query()->where(fn ($q) => $q->where('user_id', $userId)->orWhere('matched_user_id', $userId)
-            ->when(filled($account?->email), fn ($q) => $q->orWhere('email', mb_strtolower(trim((string) $account->email))))
-            ->when(filled($account?->phone), fn ($q) => $q->orWhereIn('phone', FeedbackPerson::spellings((string) $account->phone))));
+            ->orWhere(fn ($q) => $q->whereNull('user_id')->whereNull('matched_user_id')
+                ->where(fn ($q) => $q->where('email', $email)->orWhereIn('phone', $phones))));
         EventFeedbackResponseMeta::query()->whereIn('ref_parent', (clone $feedback)->select('id'))->delete();
         $feedback->update(['anonymous' => true, 'email' => null, 'phone' => null, 'matched_user_id' => null]);
+        // Of another account's (a family's mobile) only that email or mobile goes: the rest is theirs.
+        EventFeedbackResponse::query()->where('email', $email)->update(['email' => null]);
+        EventFeedbackResponse::query()->whereIn('phone', $phones)->update(['phone' => null]);
         // With their duties; who checked someone in or gave food stays as a number.
         EventCrewMember::query()->where('user_id', $userId)->delete();
     }

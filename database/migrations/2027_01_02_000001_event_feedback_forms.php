@@ -139,14 +139,15 @@ return new class extends Migration
         }
     }
 
-    /** What the tables before can't hold goes: responses of people not signed in, and a second one of the same person. */
+    /** What the tables before can't hold goes: responses of people not signed in, and all but one of the same person (their first finished one, if any). */
     public function down(): void
     {
         // As in up(): each step by itself.
         if (! Schema::hasIndex(self::RESPONSES, self::ONCE)) {
             DB::table(self::RESPONSES)->whereNull('user_id')->delete();
-            $first = DB::table(self::RESPONSES)->groupBy('event_id', 'user_id')->selectRaw('min(id) as id')->pluck('id');
-            DB::table(self::RESPONSES)->whereNotIn('id', $first)->delete();
+            $kept = DB::table(self::RESPONSES)->groupBy('event_id', 'user_id')
+                ->selectRaw('coalesce(min(case when completed_at is not null then id end), min(id)) as id')->pluck('id');
+            DB::table(self::RESPONSES)->whereNotIn('id', $kept)->delete();
             Schema::table(self::RESPONSES, fn (Blueprint $table) => $table->unique(['event_id', 'user_id'], self::ONCE));
         }
         foreach ([self::QUESTIONS, self::RESPONSES] as $of) {

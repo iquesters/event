@@ -255,6 +255,22 @@ class PublicFeedbackApiTest extends TestCase
         $this->getJson(self::API.$this->event->uid)->assertNotFound();
     }
 
+    public function test_a_guest_of_a_registration_who_is_signed_in_counts_as_registered(): void
+    {
+        $pass = $this->registered($this->event, ['email' => 'asha@example.test']);
+        $pass->persons()->create(['position' => 1, 'name' => 'Ravi', 'email' => 'Ravi@example.test']);
+        $pass->persons()->create(['position' => 2, 'name' => 'Mira', 'phone' => '+91 98000 00012']);
+        foreach (['ravi@example.test' => '+919800000011', 'mira@example.test' => '+919800000012', 'nobody@example.test' => '+919800000013'] as $email => $phone) {
+            Sanctum::actingAs($this->account($email, $phone, 'Somebody'));
+            $mine = $this->start();
+            $this->answerAll($mine);
+            $this->send($mine, 'POST', '/submit')->assertOk();
+        }
+        $feedback = app(EventFeedback::class);
+        $this->assertSame(['average' => 4.0, 'responses' => 2], $feedback->summary($this->event));
+        $this->assertSame([2, 3], [$feedback->results($this->form, true)['responses'], $feedback->results($this->form)['responses']]);
+    }
+
     public function test_only_a_comment_of_someone_signed_in_and_registered_goes_on_without_approval(): void
     {
         $this->event->forceFill(['feature_screens' => true, 'screen_wall' => true, 'screen_approve' => false])->save();
@@ -334,6 +350,14 @@ class PublicFeedbackApiTest extends TestCase
         $csv = $this->get('/events/manage/feedback/'.$this->form->uid.'/results.csv')->streamedContent();
         $this->assertStringContainsString("'=cmd()", $csv);
         $this->assertStringNotContainsString('secret', $csv);
+
+        // Found by the name the list shows; the name of an account nobody registered is never said.
+        foreach (['rahul' => '+919800000031', 'mira' => '+919800000032'] as $name => $phone) {
+            $account = $this->account("{$name}@example.test", $phone, ucfirst($name).' Sen');
+            $typed[$name] = EventFeedbackResponse::create(['event_id' => $this->event->id, 'event_feedback_form_id' => $this->form->id, 'email' => "{$name}@example.test", 'phone' => '+91 98000 00039', 'matched_user_id' => $account->id]);
+        }
+        $this->registered($this->event, ['user_id' => $typed['rahul']->matched_user_id]);
+        $this->assertSame([['Rahul Sen', 'Registered']], array_map(fn (array $row) => [$row['name'], $row['who_label']], $list('Sen')->json(self::DATA)));
 
         // Another organisation's admin sees none of it.
         $this->actingAs($this->memberOf($this->makeOrganisation('Beta Club'), 'admin'));

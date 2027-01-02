@@ -13,6 +13,7 @@ use Iquesters\Event\Models\Event;
 use Iquesters\Event\Models\EventFeedbackForm;
 use Iquesters\Event\Models\EventFeedbackQuestion;
 use Iquesters\Event\Models\EventFeedbackResponse;
+use Iquesters\Event\Models\EventRegistration;
 use Iquesters\Event\Support\CsvCell;
 use Iquesters\Event\Support\EventAccess;
 use Iquesters\Event\Support\EventFeedback;
@@ -76,13 +77,17 @@ class EventFeedbackManageController extends Controller
             // Never one without a name: finding it by its name would say whose it is.
             $query->where('anonymous', false)->where(fn ($q) => $q->where('email', 'like', $like)->orWhere('phone', 'like', $like)
                 ->orWhereHas('user', fn ($u) => $u->where('name', 'like', $like)->orWhere('email', 'like', $like))
-                ->orWhereHas('metas', fn ($m) => $m->where('meta_key', EventFeedbackResponse::NAME)->where('meta_value', 'like', $like)));
+                ->orWhereHas('metas', fn ($m) => $m->where('meta_key', EventFeedbackResponse::NAME)->where('meta_value', 'like', $like))
+                // Not signed in: by the account's name only when the list says it, so of someone registered.
+                ->orWhere(fn ($m) => $m->whereHas('matchedUser', fn ($u) => $u->where('name', 'like', $like))
+                    ->whereIn('matched_user_id', $form->event->registrations()->where('status', EventRegistration::STATUS_REGISTERED)->whereNotNull('user_id')->select('user_id'))));
         }
         $offset = max(0, (int) $request->query('offset', 0));
         $length = min(100, max(1, (int) $request->query('length', 25)));
         $total = (clone $query)->count();
-        $people = FeedbackPerson::at($form->event);
-        $rows = $query->latest('id')->skip($offset)->take($length)->get()->map(fn (EventFeedbackResponse $r) => FeedbackCard::response($r, $people))->all();
+        $responses = $query->latest('id')->skip($offset)->take($length)->get();
+        $people = FeedbackPerson::at($form->event, $responses);
+        $rows = $responses->map(fn (EventFeedbackResponse $r) => FeedbackCard::response($r, $people))->all();
 
         return ApiResponse::success($rows, 'OK', 200, ['pagination' => ['total' => $total, 'offset' => $offset, 'length' => $length]]);
     }
@@ -92,7 +97,7 @@ class EventFeedbackManageController extends Controller
         $response = EventFeedbackResponse::query()->with(['event', 'form', 'answers', 'metas', 'user', 'matchedUser'])->where('uid', $uid)->firstOrFail();
         abort_unless($response->event && EventAccess::canManageEvent($request->user(), $response->event), 404);
 
-        return ApiResponse::success(FeedbackCard::openedResponse($response, FeedbackPerson::at($response->event), OrganisationAccess::isPlatformAdmin($request->user())));
+        return ApiResponse::success(FeedbackCard::openedResponse($response, FeedbackPerson::at($response->event, collect([$response])), OrganisationAccess::isPlatformAdmin($request->user())));
     }
 
     public function questions(Request $request, string $uid): View

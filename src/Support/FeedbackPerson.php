@@ -46,7 +46,11 @@ final class FeedbackPerson
             $rows = $rows->concat(DB::table('event_registration_people')->whereIn('registration_id', (clone $registered)->select('id'))
                 ->selectRaw('registration_id, position, null as user_id, email, phone')->get());
         }
-        $ends = $given?->pluck('phone')->filter()->mapWithKeys(fn ($phone) => [self::end($phone) => true]);
+        // The mobile of an account that is registered itself isn't needed.
+        $accounts = $rows->pluck('user_id')->filter()->flip();
+        $ends = $given?->toBase()
+            ->flatMap(fn (EventFeedbackResponse $response) => [$response->phone, $accounts->has((int) $response->user_id) ? null : $response->user?->phone])
+            ->filter()->mapWithKeys(fn ($phone) => [self::end($phone) => true]);
 
         $users = $emails = $phones = [];
         foreach ($rows as $row) {
@@ -74,11 +78,26 @@ final class FeedbackPerson
     /** Which person registered gave it, always the same for one person; null: nobody registered. */
     public function registered(EventFeedbackResponse $response): ?string
     {
-        return $this->users[(int) $response->user_id]
-            ?? $this->emails[(string) $response->email]
-            ?? ($response->phone !== null ? $this->phones[self::digits($response->phone)] ?? null : null)
+        return $this->signedIn($response)
+            ?? $this->reachedAt($response->email, $response->phone)
             ?? $this->users[(int) $response->matched_user_id]
             ?? null;
+    }
+
+    /**
+     * The person registered whose own account gave it, so not only an email or a mobile somebody typed:
+     * registered with the account, else with its email or mobile (somebody's guest, or added by an admin).
+     */
+    public function signedIn(EventFeedbackResponse $response): ?string
+    {
+        return $this->users[(int) $response->user_id] ?? $this->reachedAt($response->user?->email, $response->user?->phone);
+    }
+
+    /** The person registered with this email, else with this mobile. */
+    private function reachedAt(?string $email, ?string $phone): ?string
+    {
+        return $this->emails[mb_strtolower(trim((string) $email))]
+            ?? (filled($phone) ? $this->phones[self::digits($phone)] ?? null : null);
     }
 
     /** For the organiser: the person's name, else the email or mobile typed. */

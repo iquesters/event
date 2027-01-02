@@ -105,6 +105,18 @@ class StoppedMigrationsTest extends TestCase
         $forms->up();
     }
 
+    public function test_going_back_keeps_the_finished_feedback_of_a_person(): void
+    {
+        $event = $this->oldRow('events', []);
+        $ids = array_map(fn (array $row) => $this->oldRow('event_feedback_responses', ['event_id' => $event, 'user_id' => $row[0], 'completed_at' => $row[1]]), [
+            [5, null], [5, '2027-01-03 10:00:00'], [5, '2027-01-03 11:00:00'], [6, null], [6, null],
+        ]);
+        $forms = $this->migration('2027_01_02_000001_event_feedback_forms');
+        $forms->down();
+        $this->assertSame([$ids[1], $ids[3]], DB::table('event_feedback_responses')->where('event_id', $event)->orderBy('id')->pluck('id')->all());
+        $forms->up();
+    }
+
     public function test_rating_looks_and_names_on_the_screen_on_old_rows(): void
     {
         $event = $this->oldRow('events', []);
@@ -117,6 +129,8 @@ class StoppedMigrationsTest extends TestCase
         $looks->down();
         $names->down();
         $this->assertFalse(Schema::hasColumn('event_feedback_questions', 'rating_style') || Schema::hasColumn('event_feedback_responses', 'wall_name'));
+        // The version before would say the name.
+        $this->assertSame(1, (int) DB::table('event_feedback_responses')->where('id', $comment)->value('anonymous'));
 
         $this->stopAndRunAgain($looks, '/^update `event_feedback_questions`/');
         $this->assertSame([$rating => 'stars', $text => null], DB::table('event_feedback_questions')->where('event_id', $event)->orderBy('id')->pluck('rating_style', 'id')->all());

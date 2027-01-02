@@ -496,6 +496,8 @@
             const res = await fetch(DATA_URL, { headers: { Accept: 'application/json' }, cache: 'no-store' });
             if (res.status === 404) { $('status').textContent = 'This screen is off.'; return; }
             const body = await res.json();
+            // An error has no data: what was there stays.
+            if (!res.ok || !body.data) throw new Error(res.status);
             data = body.data;
             render();
             $('status').textContent = '';

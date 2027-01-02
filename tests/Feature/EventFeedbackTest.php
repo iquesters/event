@@ -320,14 +320,15 @@ class EventFeedbackTest extends TestCase
         $this->assertSame(2, $feedback->summary($event)['responses']);
 
         // Again and again, by email, by mobile however it is written, or signed in: one person, one counts. Their
-        // newest one signed in, also when somebody types their email afterwards.
-        foreach ([[['email' => 'asha@example.test'], 1], [['email' => 'other@example.test', 'phone' => '+919800000001'], 2], [['user_id' => $asha->id], 5], [['email' => 'asha@example.test'], 1]] as $i => [$who, $rating]) {
+        // newest one signed in, also when somebody types their email afterwards, or their mobile while signed in themselves.
+        $stranger = ['user_id' => $this->makeUser()->id, 'phone' => '+919800000001'];
+        foreach ([[$stranger, 1], [['email' => 'asha@example.test'], 1], [['email' => 'other@example.test', 'phone' => '+919800000001'], 2], [['user_id' => $asha->id], 5], [['email' => 'asha@example.test'], 1], [$stranger, 1]] as $i => [$who, $rating]) {
             EventFeedbackResponse::create($who + ['event_id' => $event->id, 'event_feedback_form_id' => $form->id, 'completed_at' => now()->addMinutes($i + 1)])
                 ->answers()->create(['event_feedback_question_id' => $question, 'rating' => $rating]);
         }
         $this->assertSame(['average' => 4.5, 'responses' => 2], $first());
         $this->assertSame(2, $feedback->summary($event)['responses']);
-        $this->assertSame(8, $feedback->results($form)['responses']);
+        $this->assertSame(10, $feedback->results($form)['responses']);
         // Another form of the event counts by itself.
         $food = $event->feedbackForms()->create(['title' => 'Food', 'status' => EventFeedbackForm::OPEN]);
         EventFeedbackResponse::create(['user_id' => $asha->id, 'event_id' => $event->id, 'event_feedback_form_id' => $food->id, 'completed_at' => now()->addHour()]);
