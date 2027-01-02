@@ -22,7 +22,7 @@ use Iquesters\Organisation\Models\Organisation;
 /**
  * The hooks the event module fires and the messages declared on them: each way a registration is
  * cancelled tells who did it, and the right message goes once; an event cancelled, moved or
- * starting soon tells everyone registered.
+ * starting soon tells everyone registered, and an organiser can write to them.
  */
 class EventMessagesTest extends TestCase
 {
@@ -381,6 +381,254 @@ class EventMessagesTest extends TestCase
         $this->assertSame(0, EventMeta::query()->where('meta_key', Event::META_REMINDED_AT)->count());
     }
 
+    /** Presses "Send" in the window "Send message": by email to everyone, unless $with says otherwise. */
+    private function write(Event $event, array $with = [], $by = null): TestResponse
+    {
+        return $this->actingAs($by ?? $this->admin)->postJson('/events/manage/'.$event->uid.'/message', $with + [
+            'by' => ['email'], 'to' => 'everyone', 'subject' => 'See you tomorrow', 'message' => 'Be ready for tomorrow!', 'last' => null,
+        ]);
+    }
+
+    /** No message of an organiser went, and none is noted. */
+    private function assertNothingWritten(): void
+    {
+        $this->assertSame([], $this->hooks('event.message'));
+        $this->assertSame(0, EventMeta::query()->where('meta_key', Event::META_MESSAGED_AT)->count());
+        $this->assertSame(0, Activity::query()->where('action', 'event.message_sent')->count());
+    }
+
+    public function test_an_organiser_writes_to_everyone_registered(): void
+    {
+        $this->channels(['email' => 'Email', 'whatsapp' => 'WhatsApp']);
+        $event = $this->paidEvent(['title' => 'Walk']);
+        $asha = $this->registered($event, ['name' => 'Asha Roy', 'email' => 'asha@example.test', 'phone' => '9800000002']);
+        $this->cancelAsPerson($this->registered($event, ['email' => 'gone@example.test', 'phone' => '9800000003']));
+        $this->registered($event);
+
+        $this->write($event, ['by' => ['email', 'whatsapp'], 'subject' => "See you\n tomorrow", 'message' => "Be ready!\r\nBring your pass."])->assertOk()
+            ->assertJsonPath('message', 'Your message is on its way to 2 people.')
+            ->assertJsonPath('redirect_url', route('events.manage.attendees', $event->uid));
+        $this->assertSame(['event.message', 'event.message'], $this->sent());
+        ['organisation' => $organisation, 'recipient' => $to, 'variables' => $values] = FakeNotifications::$sent[0];
+        $this->assertSame([$this->club->id, 'asha@example.test', $asha->phone, ['email', 'whatsapp']], [$organisation, $to['email'], $to['phone'], $to['channels']]);
+        $this->assertSame(['Asha Roy', 'Alpha Club', 'Walk', 'Library', 'See you tomorrow', "Be ready!\nBring your pass."],
+            [$values['name'], $values['organisation'], $values['event'], $values['place'], $values['subject'], $values['message']]);
+        $this->assertSame($event->starts_at->format('j M'), $this->dayIn($values['date']));
+        $this->assertStringContainsString($event->uid, $values['event_url']);
+        $this->assertSame(['rahul@example.test', 'Rahul Sen'], [FakeNotifications::$sent[1]['recipient']['email'], FakeNotifications::$sent[1]['variables']['name']]);
+
+        // Noted, by the organiser: how many and how, never what they wrote.
+        $meta = EventMeta::query()->where('meta_key', Event::META_MESSAGED_AT)->sole();
+        $this->assertSame([$event->id, $this->admin->id], [(int) $meta->ref_parent, (int) $meta->created_by]);
+        $entry = Activity::query()->where('action', 'event.message_sent')->sole();
+        $this->assertSame([$this->club->id, $this->admin->id], [(int) $entry->organisation_id, (int) $entry->user_id]);
+        $details = $entry->metas()->pluck('meta_value', 'meta_key');
+        $this->assertSame(['2', 'email, whatsapp'], [$details['registrations'], $details['channels']]);
+        $this->assertStringNotContainsString('ready', $details->implode(' '));
+        $this->assertStringNotContainsString('See you', $details->implode(' '));
+
+        // The second click of a double click: the page still shows that none was sent. Later, on purpose, another one.
+        $this->write($event)->assertStatus(422);
+        $this->assertCount(1, $this->hooks('event.message'));
+        $this->write($event, ['last' => $meta->meta_value])->assertOk();
+        $this->assertCount(2, $this->hooks('event.message'));
+    }
+
+    public function test_only_the_people_chosen_get_it(): void
+    {
+        $this->channels(['email' => 'Email']);
+        $event = $this->event();
+        $chosen = $this->registered($event);
+        $this->registered($event);
+        $cancelled = $this->registered($event);
+        $this->cancelAsPerson($cancelled);
+        $elsewhere = $this->registered($this->event(['title' => 'Walk']));
+
+        $this->write($event, ['to' => 'chosen', 'people' => [$cancelled->uid, $elsewhere->uid]])->assertStatus(422)->assertJsonValidationErrors('people');
+        $this->assertNothingWritten();
+
+        $this->write($event, ['to' => 'chosen', 'people' => [$cancelled->uid, $chosen->uid, $elsewhere->uid]])->assertOk()
+            ->assertJsonPath('message', 'Your message is on its way to 1 person. 2 of those chosen cancelled meanwhile.');
+        $this->assertSame([$chosen->user_id], array_column(array_column(FakeNotifications::$sent, 'recipient'), 'user_id'));
+        $this->assertSame('1', Activity::query()->where('action', 'event.message_sent')->sole()->metas()->where('meta_key', 'registrations')->value('meta_value'));
+    }
+
+    public function test_a_message_that_is_not_complete_is_not_sent(): void
+    {
+        $this->channels(['email' => 'Email', 'whatsapp' => 'WhatsApp']);
+        $this->registered($event = $this->paidEvent());
+        foreach ([
+            ['by', ['by' => []]],
+            ['to', ['to' => null]],
+            ['people', ['to' => 'chosen', 'people' => []]],
+            ['subject', ['subject' => null]],
+            ['message', ['message' => " \n "]],
+            ['message', ['by' => ['email', 'whatsapp'], 'message' => str_repeat('a', 601)]],
+        ] as [$field, $with]) {
+            $this->write($event, $with)->assertStatus(422)->assertJsonValidationErrors($field);
+        }
+        $this->assertNothingWritten();
+
+        // WhatsApp alone has no subject; an email can be longer.
+        $this->write($event, ['by' => ['whatsapp'], 'subject' => null, 'message' => str_repeat('a', 600)])->assertOk();
+        $this->assertSame([['whatsapp'], ''], [FakeNotifications::$sent[0]['recipient']['channels'], FakeNotifications::$sent[0]['variables']['subject']]);
+        $this->write($event, ['message' => str_repeat('a', 601), 'last' => $event->getMeta(Event::META_MESSAGED_AT)])->assertOk();
+        $this->assertCount(2, FakeNotifications::$sent);
+    }
+
+    public function test_an_organiser_sends_it_to_themselves_first_as_a_test(): void
+    {
+        $this->channels(['email' => 'Email', 'whatsapp' => 'WhatsApp']);
+        $event = $this->event(['title' => 'Walk']);
+        $this->registered($event);
+        $this->registered($event);
+
+        // Without a mobile on their account: not by WhatsApp alone; with both, only the email goes.
+        $this->write($event, ['to' => 'me', 'by' => ['whatsapp']])->assertStatus(422)->assertJsonPath('success', false);
+        $this->assertNothingWritten();
+        $this->write($event, ['to' => 'me', 'by' => ['email', 'whatsapp']])->assertOk()->assertJsonPath('message', 'The test is on its way to '.$this->admin->email.'.');
+        $this->assertSame([['email']], array_column(array_column(FakeNotifications::$sent, 'recipient'), 'channels'));
+
+        FakeNotifications::$sent = FakeNotifications::$hooks = [];
+        $this->admin->update(['phone' => '+91 9800000099']);
+        $this->write($event, ['to' => 'me', 'by' => ['email', 'whatsapp']])->assertOk()->assertJsonMissingPath('redirect_url')
+            ->assertJsonPath('message', 'The test is on its way to '.$this->admin->email.' and +91 9800000099.');
+        // To nobody else, in their own name, with what it says about the event.
+        $this->assertCount(1, FakeNotifications::$sent);
+        ['recipient' => $to, 'variables' => $values] = FakeNotifications::$sent[0];
+        $this->assertSame([$this->admin->id, $this->admin->email, '+91 9800000099', ['email', 'whatsapp']], [$to['user_id'], $to['email'], $to['phone'], $to['channels']]);
+        $this->assertSame([$this->admin->name, '[Test] See you tomorrow', 'Be ready for tomorrow!', 'Walk'], [$values['name'], $values['subject'], $values['message'], $values['event']]);
+
+        // Not noted as a message sent, so the real one goes right after it, as the page is.
+        FakeNotifications::$hooks = [];
+        $this->assertNothingWritten();
+        $this->write($event)->assertOk();
+        $this->assertCount(3, FakeNotifications::$sent);
+        $this->assertSame('See you tomorrow', FakeNotifications::$sent[1]['variables']['subject']);
+        $this->assertNotNull($event->getMeta(Event::META_MESSAGED_AT));
+    }
+
+    public function test_the_preview_shows_the_message_as_people_get_it_and_sends_nothing(): void
+    {
+        $this->channels(['email' => 'Email', 'whatsapp' => 'WhatsApp']);
+        $event = $this->paidEvent(['title' => 'Walk']);
+        $asha = $this->registered($event, ['name' => 'Asha Roy', 'email' => 'asha@example.test', 'phone' => '9800000002']);
+        // Only the account's email, and no mobile.
+        $this->registered($event)->update(['email' => null, 'phone' => null]);
+        $preview = fn (array $with = []) => $this->actingAs($this->admin)->postJson('/events/manage/'.$event->uid.'/message/preview', $with + [
+            'by' => ['email', 'whatsapp'], 'to' => 'everyone', 'subject' => 'See you', 'message' => 'Be <b>ready</b>!',
+        ])->assertOk()->json('data.html');
+
+        $html = $preview();
+        foreach (['2 people', '2 with an email', '1 with a mobile', 'As Asha Roy gets it', 'See you', 'Dear Asha Roy', '**Walk**', 'Walk (', 'Be &lt;b&gt;ready&lt;/b&gt;!'] as $text) {
+            $this->assertStringContainsString($text, $html);
+        }
+        $this->assertStringNotContainsString('<b>', $html);
+
+        $one = $preview(['to' => 'chosen', 'people' => [$asha->uid], 'by' => ['whatsapp']]);
+        $this->assertStringContainsString('1 person', $one);
+        $this->assertStringNotContainsString('Email preview', $one);
+        $me = $preview(['to' => 'me']);
+        $this->assertStringContainsString('Only you, as a test', $me);
+        $this->assertStringContainsString('As '.$this->admin->name.' gets it', $me);
+        $this->assertStringContainsString('Write your message', $preview(['message' => '']));
+        $this->assertNothingWritten();
+    }
+
+    public function test_the_ways_it_can_go_by_and_the_people_to_choose_from(): void
+    {
+        $event = $this->paidEvent();
+        $window = '/events/manage/'.$event->uid.'/message';
+        $page = '/events/manage/'.$event->uid.'/attendees';
+        $this->channels(['email' => 'Email']);
+
+        // Nobody registered yet: no button, and nothing is sent.
+        $this->actingAs($this->admin)->get($page)->assertOk()->assertDontSee('send-message', false);
+        $this->write($event)->assertStatus(422);
+
+        $rahul = $this->registered($event);
+        $asha = $this->registered($event, ['name' => 'Asha Roy', 'email' => 'asha@example.test', 'phone' => '9800000002']);
+        $this->cancelAsPerson($this->registered($event, ['email' => 'gone@example.test', 'phone' => '9800000003']));
+        $this->registered($this->event(['title' => 'Walk']));
+        $this->actingAs($this->admin)->get($page)->assertOk()->assertSee('data-bs-target="#send-message"', false);
+        $this->getJson($window.'/people')->assertOk()->assertJsonPath('data', [
+            ['value' => $asha->uid, 'label' => 'Asha Roy', 'hint' => 'asha@example.test · '.$asha->phone],
+            ['value' => $rahul->uid, 'label' => 'Rahul Sen', 'hint' => 'rahul@example.test · '.$rahul->phone],
+        ]);
+
+        // One that is off says why, and can't be used.
+        $this->getJson($window.'/channels')->assertOk()->assertJsonPath('data', [
+            ['value' => 'email', 'label' => 'Email'],
+            ['value' => 'whatsapp', 'label' => 'WhatsApp', 'disabled' => true, 'hint' => 'Switched off.'],
+        ]);
+        $this->write($event, ['by' => ['email', 'whatsapp']])->assertStatus(422)->assertJsonValidationErrors('by.1');
+
+        // All off; or no queue on the platform.
+        foreach ([[[], false, 'Messages are switched off.'], [['email' => 'Email'], true, "Messages to everyone can't be sent yet"]] as [$on, $waits, $says]) {
+            $this->channels($on, $waits);
+            $this->actingAs($this->admin)->get($page)->assertOk()->assertSee($says, false);
+            $this->write($event)->assertStatus(422);
+        }
+        $this->assertNothingWritten();
+    }
+
+    /** A free event asks for no mobile. */
+    public function test_only_those_who_can_be_reached_are_counted_and_with_nobody_nothing_is_sent(): void
+    {
+        $this->channels(['email' => 'Email', 'whatsapp' => 'WhatsApp']);
+        $rahul = $this->registered($event = $this->event());
+        $mira = $this->registered($event);
+        $mira->forceFill(['phone' => '+91 9800000004'])->save();
+
+        $this->write($event, ['by' => ['whatsapp'], 'subject' => null, 'to' => 'chosen', 'people' => [$rahul->uid]])->assertStatus(422)
+            ->assertJsonPath('message', 'Nothing was sent: none of them has a mobile number to send it to.');
+        $this->assertNothingWritten();
+        $this->write($event, ['by' => ['whatsapp'], 'subject' => null])->assertOk()
+            ->assertJsonPath('message', "Your message is on its way to 1 person. 1 can't be reached this way.");
+    }
+
+    public function test_the_window_starts_with_the_first_way_that_is_on(): void
+    {
+        $this->registered($event = $this->paidEvent());
+        foreach ([['email' => 'Email', 'whatsapp' => 'WhatsApp'], ['whatsapp' => 'WhatsApp']] as $on) {
+            $this->channels($on);
+            $this->actingAs($this->admin)->get('/events/manage/'.$event->uid.'/attendees')->assertOk()->assertSee('"by":["'.array_key_first($on).'"]');
+        }
+
+        // Email is off for the organisation: by WhatsApp alone.
+        $this->write($event, ['by' => ['whatsapp'], 'subject' => null])->assertOk();
+        $this->assertSame([['whatsapp']], array_column(array_column(FakeNotifications::$sent, 'recipient'), 'channels'));
+    }
+
+    public function test_it_can_go_after_the_start_too_and_the_reminder_still_goes_by_itself(): void
+    {
+        $this->channels(['email' => 'Email']);
+        $event = $this->event(['starts_at' => now()->addHours(20)]);
+        $this->registered($event);
+        $this->write($event)->assertOk();
+        $this->assertNull($event->getMeta(Event::META_REMINDED_AT));
+        $this->artisan('event:send-reminders')->assertSuccessful();
+        $this->assertCount(1, $this->hooks('event.reminder'));
+
+        $this->travel(2)->days();
+        $this->actingAs($this->admin)->get('/events/manage/'.$event->uid.'/attendees')->assertOk()->assertSee('data-bs-target="#send-message"', false)->assertSee('Last sent');
+        $this->write($event, ['last' => $event->getMeta(Event::META_MESSAGED_AT)])->assertOk();
+        $this->assertCount(2, $this->hooks('event.message'));
+    }
+
+    public function test_nobody_else_can_write_to_the_people_or_see_who_they_are(): void
+    {
+        $this->channels(['email' => 'Email']);
+        $this->registered($event = $this->event());
+        foreach ([$this->memberOf($this->club), $this->memberOf($this->makeOrganisation('Beta Club'), 'admin')] as $user) {
+            foreach ([['GET', '/channels'], ['GET', '/people'], ['POST', '/preview'], ['POST', '']] as [$how, $at]) {
+                $answer = $this->actingAs($user)->json($how, '/events/manage/'.$event->uid.'/message'.$at, ['by' => ['email'], 'to' => 'everyone', 'subject' => 'Hello', 'message' => 'Hello']);
+                $this->assertContains($answer->getStatusCode(), [403, 404], $how.$at);
+            }
+        }
+        $this->assertNothingWritten();
+    }
+
     public function test_no_reminder_goes_by_itself_when_the_setting_is_0(): void
     {
         ConfProvider::from(Module::EVENT)->update(['reminder_hours' => 0]);
@@ -467,15 +715,21 @@ class EventMessagesTest extends TestCase
             'event.cancelled' => [['email'], ['email'], true],
             'event.moved' => [['email'], ['email'], true],
             'event.reminder' => [[], [], true],
+            'event.message' => [['email', 'whatsapp'], [], true],
             'event.agenda_session.cancelled' => [[], [], true],
             'event.crew.added' => [['email'], ['email'], false],
         ], array_map(fn (array $message) => [$message['default'], $message['recommended'], $message['everyone']], $messages));
+
+        // What an organiser writes starts on a line of its own on WhatsApp, after the event in the first line.
+        $this->assertSame(['{{organisation}} about {{event}} ({{date}})', '{{message}}'], [$messages['event.message']['short']['from'], $messages['event.message']['short']['text']]);
+        // An organisation can't change the wording around what its organisers write.
+        $this->assertSame(['event.message'], array_keys(array_filter($messages, fn (array $message) => $message['platform'])));
 
         // Each wording uses only what it is given, and each email greets the person and is signed by the organisation.
         foreach ($messages as $key => $message) {
             $this->assertStringStartsWith("Dear {{name}},\n\n", $message['email']['body'], $key);
             $this->assertStringEndsWith("\n\n{{organisation}}", $message['email']['body'], $key);
-            preg_match_all('/{{(\w+)}}/', implode(' ', [...$message['email'], ...$message['short']]), $used);
+            preg_match_all('/{{(\w+)(?:\|formatted)?}}/', implode(' ', [...$message['email'], ...$message['short']]), $used);
             $this->assertSame([], array_diff($used[1], array_keys($message['variables'])), $key);
             $this->assertSame([], array_diff(array_keys($message['variables']), array_keys($message['sample'])), $key);
         }

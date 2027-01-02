@@ -52,6 +52,9 @@ class Event extends Model
     /** Its meta: when its reminder went out (Console\SendReminders). */
     public const META_REMINDED_AT = 'reminded_at';
 
+    /** When an organiser last wrote to the people registered (Support\EventMessage). */
+    public const META_MESSAGED_AT = 'messaged_at';
+
     /** How people book: here, or on the organiser's own website. */
     public const BOOKING_OWN = 'own';
 

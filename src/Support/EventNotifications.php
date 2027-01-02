@@ -260,6 +260,35 @@ After paying, send the UTR and a screenshot on the same page; we'll confirm by e
             ],
             'short' => ['text' => '{{event}} starts on {{date}} at {{place}}.', 'link' => '{{event_url}}'],
         ]);
+        Messages::declare(EventMessage::MESSAGE, [
+            'on' => EventMessage::MESSAGE,
+            ...$aboutEvent,
+            // To everyone or to some of them, by the channels chosen (EventMessage::send()); a test
+            // to the organiser alone (test()), with the first registration for what it says about the event.
+            'to' => function (Event $event, array $data) {
+                foreach (self::everyone($event, ids: $data['registrations']) as $person) {
+                    yield ['channels' => $data['channels']] + ($data['test'] ?? []) + $person;
+                    if (isset($data['test'])) {
+                        return;
+                    }
+                }
+            },
+            'values' => fn (Event $event, array $data, array $person) => ['name' => (string) $person['name'], 'subject' => $data['subject'], 'message' => $data['message']] + self::basics($person['registration']),
+            'label' => 'Message from the organiser',
+            'description' => 'An organiser writes to the people registered (Attendees, Send message). What it says about the event is always in it.',
+            'variables' => $basics['variables'] + ['subject' => 'Subject the organiser wrote', 'message' => 'Message the organiser wrote'],
+            'sample' => $basics['sample'] + ['subject' => 'See you tomorrow', 'message' => 'Be ready for tomorrow! Please bring your pass.'],
+            // Each time the organiser chooses; WhatsApp only where the organisation uses it.
+            'default' => ['email', 'whatsapp'],
+            // Its wording isn't the organisations' to change, so the event is always named in it.
+            'platform' => true,
+            'email' => [
+                'subject' => '{{subject}}',
+                'body' => "Dear {{name}},\n\n{{message|formatted}}\n\n**{{event}}**\n\n- {{date}}\n- {{place}}\n\n[See the event]({{event_url}})\n\n{{organisation}}",
+            ],
+            // The event in the first line, so the organiser's text starts on a new one.
+            'short' => ['from' => '{{organisation}} about {{event}} ({{date}})', 'text' => '{{message}}', 'link' => '{{event_url}}'],
+        ]);
         Messages::declare('event.agenda_session.cancelled', [
             'on' => 'event.agenda_session.cancelled',
             ...$aboutEvent,
@@ -350,11 +379,13 @@ After paying, send the UTR and a screenshot on the same page; we'll confirm by e
      * registration, read 100 at a time.
      *
      * @param  ?callable(EventRegistration): bool  $only
+     * @param  int[]|null  $ids  only these registrations
      * @return Generator<int, array<string, mixed>>
      */
-    private static function everyone(Event $event, ?callable $only = null): Generator
+    public static function everyone(Event $event, ?callable $only = null, ?array $ids = null): Generator
     {
-        foreach ($event->registrations()->whereIn('status', EventRegistration::ACTIVE_STATUSES)->with('user')->lazyById(100) as $registration) {
+        $registrations = $event->registrations()->whereIn('status', EventRegistration::ACTIVE_STATUSES)->when($ids !== null, fn ($q) => $q->whereKey($ids));
+        foreach ($registrations->with('user')->lazyById(100) as $registration) {
             $registration->setRelation('event', $event);
             if (! $only || $only($registration)) {
                 yield self::person($registration) + ['registration' => $registration];

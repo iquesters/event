@@ -10,6 +10,7 @@ use Iquesters\Event\Http\Controllers\EventController;
 use Iquesters\Event\Http\Controllers\EventFeedbackController;
 use Iquesters\Event\Http\Controllers\EventFeedbackManageController;
 use Iquesters\Event\Http\Controllers\EventManageController;
+use Iquesters\Event\Http\Controllers\EventMessageController;
 use Iquesters\Event\Http\Controllers\EventCheckInController;
 use Iquesters\Event\Http\Controllers\EventCodeController;
 use Iquesters\Event\Http\Controllers\EventCrewController;
@@ -96,6 +97,11 @@ Route::middleware('web')->group(function () use ($ulid) {
             Route::get('/registrations/{uid}/summary', [EventManageController::class, 'registrationSummary'])->where('uid', $ulid)->name('registrations.summary');
             // The reminder to everyone registered, with a button.
             Route::post('/{uid}/reminder', [EventManageController::class, 'sendReminder'])->where('uid', $ulid)->middleware('throttle:10,1,event-reminder')->name('reminder');
+            // A message an organiser writes, to everyone registered or to some of them (form event-message).
+            Route::get('/{uid}/message/channels', [EventMessageController::class, 'channels'])->where('uid', $ulid)->name('message.channels');
+            Route::get('/{uid}/message/people', [EventMessageController::class, 'people'])->where('uid', $ulid)->name('message.people');
+            Route::post('/{uid}/message/preview', [EventMessageController::class, 'preview'])->where('uid', $ulid)->middleware('throttle:120,1,event-message-preview')->name('message.preview');
+            Route::post('/{uid}/message', [EventMessageController::class, 'store'])->where('uid', $ulid)->middleware('throttle:10,1,event-message')->name('message');
             Route::get('/{uid}/attendees.csv', [EventManageController::class, 'export'])->where('uid', $ulid)->name('export');
             // Crew: who helps at the event (/list/{table event-crew}?event={uid}; forms event-crew-add, event-crew-edit).
             Route::get('/crew/data', [EventCrewController::class, 'data'])->name('crew.data');
